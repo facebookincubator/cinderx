@@ -5575,6 +5575,7 @@ class CodeChangeDeoptTests(unittest.TestCase):
         force_uncompile(foo)
 
 
+@skip_test_if_oss("xxclassloader")
 class StackArgumentAfterDoubleTest(StaticTestBase):
     @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
     def test_stack_argument_with_double_in_register(self) -> None:
