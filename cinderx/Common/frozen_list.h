@@ -19,10 +19,7 @@ class FrozenList {
  public:
   FrozenList() = default;
   ~FrozenList() {
-    if (ptr_) {
-      std::destroy_n(ptr_, size_);
-      std::allocator<T>{}.deallocate(ptr_, size_);
-    }
+    reset();
   }
 
   // Construct a frozen list from the given initializer list.
@@ -44,7 +41,7 @@ class FrozenList {
 
   FrozenList& operator=(FrozenList&& other) noexcept {
     if (this != &other) {
-      ensureUninitialized();
+      reset();
 
       ptr_ = std::exchange(other.ptr_, nullptr);
       size_ = std::exchange(other.size_, 0);
@@ -55,9 +52,8 @@ class FrozenList {
 
   FrozenList& operator=(const FrozenList& other) {
     if (this != &other) {
-      allocateAndConstruct(other.size_, [&other](T* storage) {
-        std::uninitialized_copy(other.begin(), other.end(), storage);
-      });
+      FrozenList copy(other);
+      *this = std::move(copy);
     }
 
     return *this;
@@ -114,6 +110,16 @@ class FrozenList {
   }
 
  private:
+  // Destroy any owned elements and release their storage.
+  void reset() noexcept {
+    if (ptr_) {
+      std::destroy_n(ptr_, size_);
+      std::allocator<T>{}.deallocate(ptr_, size_);
+      ptr_ = nullptr;
+      size_ = 0;
+    }
+  }
+
   // Raise an exception if the list already owns element storage.
   void ensureUninitialized() {
     if (ptr_ != nullptr) {

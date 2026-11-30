@@ -3,6 +3,7 @@
 
 #include "cinderx/Common/frozen_list.h"
 
+#include <any>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -126,6 +127,59 @@ TEST(FrozenListTest, MoveConstructorTransfersOwnership) {
   // constructor empties it, rather than leaving it merely unspecified.
   // NOLINTNEXTLINE(bugprone-use-after-move)
   EXPECT_EQ(source.size(), 0);
+}
+
+TEST(FrozenListTest, MoveAssignToEmptyTransfersOwnership) {
+  FrozenList<std::string> source{"a", "b"};
+  FrozenList<std::string> dest;
+  dest = std::move(source);
+
+  const std::vector<std::string> expected{"a", "b"};
+  EXPECT_EQ(std::vector<std::string>(dest.begin(), dest.end()), expected);
+  // NOLINTNEXTLINE(bugprone-use-after-move)
+  EXPECT_EQ(source.size(), 0);
+}
+
+TEST(FrozenListTest, MoveAssignToInitializedReplaces) {
+  FrozenList<std::string> source{"a", "b"};
+  FrozenList<std::string> dest{"x"};
+
+  dest = std::move(source);
+
+  const std::vector<std::string> expected{"a", "b"};
+  EXPECT_EQ(std::vector<std::string>(dest.begin(), dest.end()), expected);
+  // NOLINTNEXTLINE(bugprone-use-after-move)
+  EXPECT_EQ(source.size(), 0);
+}
+
+TEST(FrozenListTest, CopyAssignToInitializedReplaces) {
+  const FrozenList<std::string> source{"a", "b"};
+  FrozenList<std::string> dest{"x"};
+
+  dest = source;
+
+  const std::vector<std::string> expected{"a", "b"};
+  EXPECT_EQ(std::vector<std::string>(dest.begin(), dest.end()), expected);
+
+  const std::vector<std::string> untouched{"a", "b"};
+  EXPECT_EQ(std::vector<std::string>(source.begin(), source.end()), untouched);
+}
+
+// Regression test: copy-assignment must copy the list even when T can be
+// constructed from a FrozenList<T> (e.g. std::any). Building the temporary
+// with braces would pick the initializer_list constructor and produce a
+// one-element list instead.
+TEST(FrozenListTest, CopyAssignWhenElementConstructibleFromList) {
+  FrozenList<std::any> source;
+  source.initialize(3, std::any{42});
+  FrozenList<std::any> dest;
+  dest.initialize(1, std::any{7});
+
+  dest = source;
+
+  ASSERT_EQ(dest.size(), 3);
+  EXPECT_EQ(std::any_cast<int>(dest[0]), 42);
+  EXPECT_EQ(std::any_cast<int>(dest[2]), 42);
 }
 
 TEST(FrozenListTest, DestructorDestroysEveryElement) {
