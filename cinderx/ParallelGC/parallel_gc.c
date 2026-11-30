@@ -1171,6 +1171,7 @@ static void Ci_deduce_unreachable_parallel(
     PyGC_Head* unreachable);
 
 static int Ci_should_use_par_gc(Ci_ParGCState* par_gc, int gen);
+static int Ci_is_par_gc(Ci_PyGCImpl* impl);
 
 #if !defined(ENABLE_INCREMENTAL_GC) && PY_VERSION_HEX >= 0x030E0000
 // GENERATION_AUTO is passed to the GC impl (see _Py_RunGC); the impl must pick
@@ -1418,7 +1419,11 @@ gc_collect_main(
   cb_candidates = gc_list_size(young);
 #endif
 
-  Ci_ParGCState* par_gc = (Ci_ParGCState*)gc_impl;
+  // Python code run above (the "start" gc.callbacks on 3.14+, a sys.stderr
+  // write for DEBUG_STATS) may have disabled or replaced the parallel GC and
+  // freed gc_impl.
+  Ci_PyGCImpl* impl = Ci_PyGC_GetImpl(gcstate);
+  Ci_ParGCState* par_gc = Ci_is_par_gc(impl) ? (Ci_ParGCState*)impl : NULL;
   if (Ci_should_use_par_gc(par_gc, generation)) {
     Ci_deduce_unreachable_parallel(par_gc, young, &unreachable);
   } else {

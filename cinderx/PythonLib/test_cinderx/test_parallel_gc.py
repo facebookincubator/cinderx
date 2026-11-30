@@ -2,11 +2,19 @@
 
 # pyre-unsafe
 
+import gc
 import unittest
+from typing import Callable
+from unittest.mock import patch
 
 import cinderx
 import cinderx.jit
-from cinderx.test_support import has_cpython_test_package, passIf, passUnless
+from cinderx.test_support import (
+    has_cpython_test_package,
+    passIf,
+    passUnless,
+    run_in_fresh_process,
+)
 
 if has_cpython_test_package():
     # pyrefly: ignore [missing-import]
@@ -52,6 +60,109 @@ class ParallelGCAPITests(unittest.TestCase):
     def test_set_invalid_num_threads(self) -> None:
         with self.assertRaisesRegex(ValueError, "invalid num_threads"):
             cinderx.enable_parallel_gc(2, -1)
+
+
+NUM_CYCLES = 1000
+PARALLEL_SETTINGS = {"min_generation": 0, "num_threads": 4}
+
+
+def _make_cycles() -> None:
+    for _ in range(NUM_CYCLES):
+        cycle: list[object] = []
+        cycle.append(cycle)
+
+
+def _enable_parallel_gc_and_disable_automatic_gc() -> None:
+    # Keep automatic collections from collecting the cycles first.
+    gc.disable()
+    _restore_parallel_gc(PARALLEL_SETTINGS)
+
+
+def _collect_calling_on_start(func: Callable[[], None]) -> int:
+    def callback(phase: str, info: dict[str, int]) -> None:
+        if phase == "start":
+            func()
+
+    gc.callbacks.append(callback)
+    try:
+        _make_cycles()
+        return gc.collect()
+    finally:
+        gc.callbacks.remove(callback)
+
+
+class DisablesParallelGCOnWrite:
+    def write(self, s: str) -> int:
+        cinderx.disable_parallel_gc()
+        return len(s)
+
+    def flush(self) -> None:
+        pass
+
+
+class DisablesParallelGCOnDel:
+    def __init__(self) -> None:
+        self.cycle: object = self
+
+    def __del__(self) -> None:
+        cinderx.disable_parallel_gc()
+
+
+# Python code run by a collection (gc.callbacks, gc.DEBUG_STATS output,
+# finalizers) changes the parallel GC settings. Each test runs in a fresh
+# process so that a crash is reported as a failure and leaves no settings
+# behind.
+@passUnless(cinderx.has_parallel_gc(), "Testing the Parallel GC")
+class ParallelGCSettingsChangedDuringCollectionTest(unittest.TestCase):
+    @run_in_fresh_process
+    def test_disable_from_start_callback(self) -> None:
+        _enable_parallel_gc_and_disable_automatic_gc()
+        collected = _collect_calling_on_start(cinderx.disable_parallel_gc)
+
+        self.assertGreaterEqual(collected, NUM_CYCLES)
+        self.assertIsNone(cinderx.get_parallel_gc_settings())
+
+    @run_in_fresh_process
+    def test_reenable_from_start_callback(self) -> None:
+        def reenable() -> None:
+            cinderx.disable_parallel_gc()
+            cinderx.enable_parallel_gc(0, 2)
+
+        _enable_parallel_gc_and_disable_automatic_gc()
+        collected = _collect_calling_on_start(reenable)
+
+        self.assertGreaterEqual(collected, NUM_CYCLES)
+        self.assertEqual(
+            cinderx.get_parallel_gc_settings(),
+            {"min_generation": 0, "num_threads": 2},
+        )
+        _make_cycles()
+        self.assertGreaterEqual(gc.collect(), NUM_CYCLES)
+
+    @run_in_fresh_process
+    def test_disable_from_debug_stats_write(self) -> None:
+        _enable_parallel_gc_and_disable_automatic_gc()
+        _make_cycles()
+        with patch("sys.stderr", DisablesParallelGCOnWrite()):
+            gc.set_debug(gc.DEBUG_STATS)
+            try:
+                collected = gc.collect()
+            finally:
+                gc.set_debug(0)
+
+        self.assertGreaterEqual(collected, NUM_CYCLES)
+        self.assertIsNone(cinderx.get_parallel_gc_settings())
+
+    @run_in_fresh_process
+    def test_disable_from_finalizer(self) -> None:
+        _enable_parallel_gc_and_disable_automatic_gc()
+        DisablesParallelGCOnDel()
+        _make_cycles()
+
+        collected = gc.collect()
+
+        self.assertGreaterEqual(collected, NUM_CYCLES + 1)
+        self.assertIsNone(cinderx.get_parallel_gc_settings())
 
 
 # Run all the GC tests with parallel GC enabled
