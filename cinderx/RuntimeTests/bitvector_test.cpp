@@ -78,6 +78,26 @@ TEST(BitVectorTest, ShrinkToChunkMultiplePreservesLastChunk) {
   EXPECT_TRUE(shortvec.getBit(63));
 }
 
+TEST(BitVectorTest, ShrinkToZeroThenGrowDoesNotResurrectBits) {
+  // Truncating to zero bits discards every bit; growing again must yield an
+  // empty vector, not the bits that were present before the truncation.
+  BitVector shortvec(8);
+  shortvec.setBit(3);
+  shortvec.setBitWidth(0);
+  EXPECT_TRUE(shortvec.isEmpty());
+  shortvec.setBitWidth(8);
+  EXPECT_TRUE(shortvec.isEmpty());
+  EXPECT_EQ(shortvec.getPopCount(), 0);
+
+  BitVector longvec(100);
+  longvec.setBit(3);
+  longvec.setBit(99);
+  longvec.setBitWidth(0);
+  longvec.setBitWidth(100);
+  EXPECT_TRUE(longvec.isEmpty());
+  EXPECT_EQ(longvec.getPopCount(), 0);
+}
+
 TEST(BitVectorTest, Print) {
   std::ostringstream os;
   BitVector bv(13);

@@ -312,6 +312,11 @@ void BitVector::setBitWidth(size_t size) {
     bits = low_bits;
   }
 
+  if (num_bits_ == 0) {
+    bits = 0;
+    return;
+  }
+
   // Clear the unused upper bits of the last chunk.  Could use the BZHI
   // instruction, but this function is not frequently called, so it is okay.
   if (auto remainder = num_bits_ % kChunkBitWidth; remainder != 0) {
