@@ -78,13 +78,16 @@ TEST(SortedVecMapTest, IteratesInAscendingKeyOrder) {
 
 TEST(SortedVecMapTest, EmplaceDoesNotOverwriteExistingKey) {
   IntMap map;
+  map.emplace(0, "zero");
+  map.emplace(2, "two");
   auto [first_it, first_inserted] = map.emplace(1, "one");
   EXPECT_TRUE(first_inserted);
+  EXPECT_EQ(first_it, map.find(1));
 
   auto [second_it, second_inserted] = map.emplace(1, "uno");
   EXPECT_FALSE(second_inserted);
   EXPECT_EQ(first_it, second_it);
-  EXPECT_EQ(map.size(), 1);
+  EXPECT_EQ(map.size(), 3);
   EXPECT_EQ(map.find(1)->second, "one");
 }
 
