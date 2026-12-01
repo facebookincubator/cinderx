@@ -165,6 +165,35 @@ class ParallelGCSettingsChangedDuringCollectionTest(unittest.TestCase):
         self.assertIsNone(cinderx.get_parallel_gc_settings())
 
 
+@passUnless(cinderx.has_parallel_gc(), "Testing the Parallel GC")
+class ParallelGCWorkStealingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.old_par_gc_settings = cinderx.get_parallel_gc_settings()
+        cinderx.disable_parallel_gc()
+
+    def tearDown(self) -> None:
+        _restore_parallel_gc(self.old_par_gc_settings)
+
+    def test_collect_while_mark_deques_grow(self) -> None:
+        # Enough live objects that a worker's mark deque outgrows its initial
+        # 4096 slots while the other workers steal from it. The ordering this
+        # depends on is only observable on weakly ordered CPUs or under TSAN.
+        cinderx.enable_parallel_gc(0, 32)
+        # An automatic collection would find some of the cycles before the
+        # explicit one does.
+        if gc.isenabled():
+            gc.disable()
+            self.addCleanup(gc.enable)
+        live = [[i] for i in range(20000)]
+        for _ in range(20):
+            for _ in range(2000):
+                cycle = []
+                cycle.append(cycle)
+            del cycle
+            self.assertGreaterEqual(gc.collect(), 2000)
+        self.assertEqual([item[0] for item in live], list(range(20000)))
+
+
 # Run all the GC tests with parallel GC enabled
 
 

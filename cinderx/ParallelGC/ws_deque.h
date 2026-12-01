@@ -9,22 +9,19 @@
 #if HAVE_STD_ATOMIC
 
 // Consider adding necessary support to pycore_atomic.h so that we can drop the
-// requirement on C11 atomics. This will require adding support for:
-//
-// - The `consume` memory ordering.
-// - Some form of atomic compare and swap. Ideally
-// `compare_exchange_strong_explicit`.
+// requirement on C11 atomics. This will require adding support for some form
+// of atomic compare and swap, ideally `compare_exchange_strong_explicit`.
 //
 #include <stdatomic.h>
 
 #define atomic_load_acquire(addr) \
   atomic_load_explicit((addr), memory_order_acquire)
-#define atomic_load_consume(addr) \
-  atomic_load_explicit((addr), memory_order_consume)
 #define atomic_load_relaxed(addr) \
   atomic_load_explicit((addr), memory_order_relaxed)
 #define atomic_store_relaxed(addr, val) \
   atomic_store_explicit((addr), (val), memory_order_relaxed)
+#define atomic_store_release(addr, val) \
+  atomic_store_explicit((addr), (val), memory_order_release)
 
 // This implements the Chase-Lev work stealing deque first described in
 //
@@ -166,19 +163,13 @@ static inline void Ci_WSDeque_Push(Ci_WSDeque* deque, void* obj) {
   if (bot - top > arr->size - 1) {
     // Full, need to grow the underlying array.
     //
-    // NB: This differs from the paper. The paper's implementation
-    // is specified as the following pseudocode,
-    //
-    //     resize(q);
-    //     a = load_explicit(&q->array, relaxed);
-    //
-    // however, no implementation is provided for `resize`. Using a relaxed
-    // store here should be correct: all other threads will (eventually)
-    // see the update atomically and we don't have to worry about another
-    // thread growing the array concurrently as only the thread that owns
-    // the deque is allowed to do so.
+    // The paper leaves `resize` unspecified. Only the owner grows the array,
+    // but a thief that has not seen the latest `bot` can still load the new
+    // array and read from it, so the array must be published with release:
+    // its acquire load in Ci_WSDeque_Steal then sees the copied elements
+    // rather than the array's freshly zeroed memory.
     Ci_WSArray* new_arr = Ci_WSArray_Grow(arr, top, bot);
-    atomic_store_relaxed(&deque->arr, new_arr);
+    atomic_store_release(&deque->arr, new_arr);
     arr = atomic_load_relaxed(&deque->arr);
     atomic_fetch_add_explicit(&deque->num_resizes, 1, memory_order_relaxed);
   }
@@ -195,7 +186,9 @@ static inline void* Ci_WSDeque_Steal(Ci_WSDeque* deque) {
     void* res = NULL;
     if (top < bot) {
       // Not empty
-      Ci_WSArray* arr = atomic_load_consume(&deque->arr);
+      // Acquire rather than the paper's consume, which compilers implement as
+      // acquire anyway. Pairs with the release store in Ci_WSDeque_Push.
+      Ci_WSArray* arr = atomic_load_acquire(&deque->arr);
       res = Ci_WSArray_Get(arr, top);
       if (!atomic_compare_exchange_strong_explicit(
               &deque->top,
