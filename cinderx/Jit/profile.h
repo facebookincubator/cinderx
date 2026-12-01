@@ -2,12 +2,14 @@
 
 #pragma once
 
+#include "cinderx/Common/containers.h"
 #include "cinderx/Jit/bytecode_offsets.h"
 #include "cinderx/Jit/hir/type.h"
 #include "cinderx/Jit/inline_cache.h"
 
 #include <algorithm>
 #include <compare>
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -263,13 +265,15 @@ class ProfileCollector {
   // the GIL: profiling attribute/method caches takes strong references to
   // types.
   Profile snapshot() const;
-  // Drop all state for a location whose profile guard deopted: the profile
-  // entry that produced the guard is stale. Erases from both live and
-  // carried entries and records the location in the deopted set, so later
-  // snapshots suppress it via Profile::find even if a callee profile
-  // re-merges it; unknown locations are still recorded.
+  // Record a profile guard failure and invalidate its live and carried
+  // feedback. Snapshots suppress the location even if stale callee feedback
+  // is merged later; unknown locations are still recorded.
+  void recordGuardFailure(const ProfileLocation& location);
+  // Generation-local count, independent of diagnostic deopt statistics.
+  uint32_t guardFailureCount(const ProfileLocation& location) const;
+  // Invalidate feedback without recording a guard failure.
   void remove(const ProfileLocation& location);
-  // Whether remove() has already been called for a location.
+  // Whether feedback for a location has been invalidated.
   bool isRemoved(const ProfileLocation& location) const;
 
  private:
@@ -282,11 +286,10 @@ class ProfileCollector {
   // as live caches.
   std::unordered_map<ProfileLocation, std::vector<ProfileEntry>>
       secondary_entries_;
-  // Locations invalidated by guard failures. Copied into each snapshot so
-  // Profile::find suppresses them.
-  std::unordered_set<ProfileLocation> deopted_locations_;
-  // Serializes snapshot() against remove(): a guard can deopt on one thread
-  // while another snapshots for a recompile.
+  // Keys identify invalidated locations; counts belong to this generation
+  // and are not carried into profile snapshots.
+  UnorderedMap<ProfileLocation, uint32_t> guard_failure_counts_;
+  // A guard can deopt on one thread while another snapshots for a recompile.
   mutable std::mutex mutex_;
 #endif
 };

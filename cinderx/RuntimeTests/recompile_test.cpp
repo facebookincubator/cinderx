@@ -3,11 +3,13 @@
 
 #include "cinderx/Jit/compiler.h"
 #include "cinderx/Jit/config.h"
+#include "cinderx/Jit/deopt.h"
 #include "cinderx/Jit/frame.h"
 #include "cinderx/Jit/hir/builder.h"
 #include "cinderx/Jit/hir/parser.h"
 #include "cinderx/Jit/hir/printer.h"
 #include "cinderx/Jit/jit_rt.h"
+#include "cinderx/Jit/profile.h"
 #include "cinderx/Jit/pyjit.h"
 #include "cinderx/RuntimeTests/fixtures.h"
 
@@ -251,9 +253,58 @@ TEST_F(RecompileBackgroundTest, SpecializesAndCarriesBinaryOpProfile) {
   }
 
   auto strings = Ref<>::steal(Py_BuildValue("(ss)", "left", "right"));
+  Profile profile = compiled->snapshotProfile();
+  ASSERT_EQ(profile.entries().size(), 1);
+  const ProfileLocation location = profile.entries().begin()->first;
+  ProfileCollector& collector = *compiled->data()->profile_collector;
+  EXPECT_EQ(collector.guardFailureCount(location), 0);
   auto result = Ref<>::steal(PyObject_CallObject(func, strings));
   ASSERT_NE(result, nullptr);
   EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+  EXPECT_EQ(collector.guardFailureCount(location), 1);
+  runCode("import cinderx.jit\ncinderx.jit.get_and_clear_runtime_stats()");
+  EXPECT_EQ(collector.guardFailureCount(location), 1);
+  result = Ref<>::steal(PyObject_CallObject(func, strings));
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(collector.guardFailureCount(location), 2);
+}
+
+TEST_F(
+    RecompileBackgroundTest,
+    ProfileGuardFailuresStayWithExecutingGeneration) {
+  Ref<PyFunctionObject> func = compileAndGet(
+      "def inner(a): return a\ndef func(a): return inner(a)", "func");
+  ASSERT_NE(func, nullptr);
+  ASSERT_EQ(compileFunction(func), Result::OK);
+  auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  ASSERT_NE(initial, nullptr);
+  auto initial_data = Ref<CompiledFunctionData>::create(initial->data());
+  CodeRuntime* runtime = initial->runtime();
+  Ref<PyFunctionObject> inner{getGlobal("inner")};
+  ASSERT_NE(inner, nullptr);
+  BorrowedRef<PyCodeObject> inner_code{inner->func_code};
+  const ProfileLocation location{inner_code, BCOffset{2}};
+  DeoptMetadata meta;
+  meta.reason = DeoptReason::kGuardFailure;
+  meta.frame_meta.initialize(2);
+  meta.frame_meta[0].setCode(runtime->code());
+  meta.frame_meta[1].setCode(inner_code);
+  getContext()->guardFailed(runtime, meta);
+  EXPECT_EQ(initial_data->profile_collector->guardFailureCount(location), 0);
+  meta.frame_meta[1].set_profile_cause(BCIndex{1});
+  getContext()->guardFailed(runtime, meta);
+  EXPECT_EQ(initial_data->profile_collector->guardFailureCount(location), 1);
+
+  scheduleRecompile(func, initial);
+  drain();
+  auto replacement =
+      Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  ASSERT_NE(replacement, nullptr);
+  ASSERT_NE(replacement, initial);
+  getContext()->guardFailed(runtime, meta);
+  EXPECT_EQ(initial_data->profile_collector->guardFailureCount(location), 2);
+  EXPECT_EQ(
+      replacement->data()->profile_collector->guardFailureCount(location), 0);
 }
 
 TEST_F(RecompileBackgroundTest, SpecializesInlinedBinaryOpFromProfile) {

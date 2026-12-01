@@ -2,6 +2,7 @@
 
 #include "cinderx/Jit/profile.h"
 
+#include <limits>
 #include <optional>
 
 using namespace cinderx::jit::hir;
@@ -221,7 +222,30 @@ void ProfileCollector::remove(const ProfileLocation& location) {
   std::lock_guard<std::mutex> guard(mutex_);
   entries_.erase(location);
   secondary_entries_.erase(location);
-  deopted_locations_.insert(location);
+  guard_failure_counts_.try_emplace(location, 0);
+#endif
+}
+
+void ProfileCollector::recordGuardFailure(const ProfileLocation& location) {
+#ifndef ENABLE_PREFORK_MODEL
+  std::lock_guard<std::mutex> guard(mutex_);
+  entries_.erase(location);
+  secondary_entries_.erase(location);
+  uint32_t& count = guard_failure_counts_[location];
+  if (count != std::numeric_limits<uint32_t>::max()) {
+    count++;
+  }
+#endif
+}
+
+uint32_t ProfileCollector::guardFailureCount(
+    const ProfileLocation& location) const {
+#ifdef ENABLE_PREFORK_MODEL
+  return 0;
+#else
+  std::lock_guard<std::mutex> guard(mutex_);
+  auto it = guard_failure_counts_.find(location);
+  return it == guard_failure_counts_.end() ? 0 : it->second;
 #endif
 }
 
@@ -231,7 +255,7 @@ bool ProfileCollector::isRemoved(const ProfileLocation& location) const {
   return true;
 #else
   std::lock_guard<std::mutex> guard(mutex_);
-  return deopted_locations_.contains(location);
+  return guard_failure_counts_.contains(location);
 #endif
 }
 
@@ -243,7 +267,7 @@ Profile ProfileCollector::snapshot() const {
   std::unordered_map<ProfileLocation, ProfileEntry> entries;
   // Populate the uses first; live caches below overwrite them.
   for (const auto& [location, sources] : secondary_entries_) {
-    if (deopted_locations_.contains(location)) {
+    if (guard_failure_counts_.contains(location)) {
       continue;
     }
     std::vector<ProfileEntry> observed;
@@ -268,7 +292,7 @@ Profile ProfileCollector::snapshot() const {
     // nothing, so the next compile stays generic.
   }
   for (const auto& [location, sources] : entries_) {
-    if (deopted_locations_.contains(location)) {
+    if (guard_failure_counts_.contains(location)) {
       continue;
     }
     std::vector<ProfileEntry> observed;
@@ -293,10 +317,13 @@ Profile ProfileCollector::snapshot() const {
   for (const auto& [location, entry] : entries) {
     collectOwnedRefs(entry, owned_refs);
   }
+  std::unordered_set<ProfileLocation> deopted_locations;
+  deopted_locations.reserve(guard_failure_counts_.size());
+  for (const auto& [location, count] : guard_failure_counts_) {
+    deopted_locations.insert(location);
+  }
   return Profile(
-      std::move(entries),
-      std::move(owned_refs),
-      std::unordered_set<ProfileLocation>(deopted_locations_));
+      std::move(entries), std::move(owned_refs), std::move(deopted_locations));
 #endif
 }
 

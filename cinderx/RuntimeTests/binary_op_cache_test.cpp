@@ -146,7 +146,7 @@ TEST_F(BinaryOpCacheCodegenTest, ProfileCollectionDisabled) {
   const BCOffset offset{24};
   collector.add(
       ProfileLocation{nullptr, offset}, BinaryOpProfile{TLong, TLong, TLong});
-  collector.remove(ProfileLocation{nullptr, BCOffset{48}});
+  collector.recordGuardFailure(ProfileLocation{nullptr, BCOffset{48}});
   Profile profile = collector.snapshot();
   EXPECT_TRUE(profile.entries().empty());
   EXPECT_FALSE(profile.isDeopted(ProfileLocation{nullptr, BCOffset{48}}));
@@ -336,7 +336,7 @@ TEST_F(BinaryOpCacheCodegenTest, ProfileMergesDuplicateCarriedUses) {
   EXPECT_EQ(profile.find<BinaryOpProfile>(disagreeing_location), nullptr);
 }
 
-TEST_F(BinaryOpCacheCodegenTest, ProfileCollectorRemovesEntries) {
+TEST_F(BinaryOpCacheCodegenTest, ProfileCollectorRecordsGuardFailures) {
   // Removing a location whose profile guard deopted drops both its live
   // caches and its carried uses; other locations are unaffected.
   PerCompilationStableStorage storage;
@@ -361,15 +361,22 @@ TEST_F(BinaryOpCacheCodegenTest, ProfileCollectorRemovesEntries) {
   Ref<> fresh_result = Ref<>::steal(BinaryOpCache::add(one, two, fresh_cache));
   ASSERT_NE(fresh_result, nullptr);
 
-  collector.remove(stale_location);
+  collector.recordGuardFailure(stale_location);
 
   Profile profile = collector.snapshot();
   ASSERT_EQ(profile.entries().size(), 1);
+  EXPECT_EQ(collector.guardFailureCount(stale_location), 1);
+  EXPECT_EQ(
+      collector.guardFailureCount(ProfileLocation{nullptr, fresh_offset}), 0);
   EXPECT_EQ(profile.find<BinaryOpProfile>(stale_location), nullptr);
   EXPECT_NE(profile.find<BinaryOpProfile>(nullptr, fresh_offset), nullptr);
 
-  // Unknown locations are ignored.
-  collector.remove(ProfileLocation{nullptr, BCOffset{24}});
+  collector.recordGuardFailure(stale_location);
+  EXPECT_EQ(collector.guardFailureCount(stale_location), 2);
+
+  collector.recordGuardFailure(ProfileLocation{nullptr, BCOffset{24}});
+  EXPECT_EQ(
+      collector.guardFailureCount(ProfileLocation{nullptr, BCOffset{24}}), 1);
 }
 
 TEST_F(BinaryOpCacheCodegenTest, ProfileDeoptedLocationsSuppressFindAndMerge) {
@@ -391,7 +398,7 @@ TEST_F(BinaryOpCacheCodegenTest, ProfileDeoptedLocationsSuppressFindAndMerge) {
   collector.add(
       stale_location, ProfileEntry{BinaryOpProfile{TLong, TLong, TLong}});
 
-  collector.remove(stale_location);
+  collector.recordGuardFailure(stale_location);
 
   Profile profile = collector.snapshot();
   EXPECT_TRUE(profile.isDeopted(stale_location));
@@ -1743,27 +1750,32 @@ def test(a, b):
 
   Context* ctx = getContext();
   ASSERT_NE(ctx, nullptr);
-  BorrowedRef<CompiledFunction> first = ctx->lookupFunc(func);
+  auto first = Ref<CompiledFunction>::create(ctx->lookupFunc(func));
   ASSERT_NE(first, nullptr);
   Profile profile = first->snapshotProfile();
   ASSERT_EQ(profile.entries().size(), 1);
 
   CompiledFunctionData recompiled = recompileWithProfile(func, profile);
+  auto replacement =
+      CompiledFunction::create(std::move(recompiled), *ctx, false);
+  ASSERT_NE(replacement, nullptr);
+  ctx->adoptRecompile(func, first, replacement);
 
-  // Contradicting types fail the profile guards and deopt back to the
-  // interpreter. The recompiled code is never installed, so the deopt
-  // attributes the stale entry to the installed compilation and drops it
-  // from that collector.
   auto left_float = Ref<>::steal(PyFloat_FromDouble(1.5));
   auto right_float = Ref<>::steal(PyFloat_FromDouble(2.5));
   PyObject* float_args[] = {left_float.get(), right_float.get()};
-  auto float_result = Ref<>::steal(recompiled.vectorcall_entry(
+  auto float_result = Ref<>::steal(func->vectorcall(
       reinterpret_cast<PyObject*>(func.get()), float_args, 2, nullptr));
   ASSERT_NE(float_result, nullptr);
   EXPECT_EQ(PyFloat_AsDouble(float_result), 4.0);
 
-  Profile after = first->snapshotProfile();
+  Profile after = replacement->snapshotProfile();
   EXPECT_TRUE(after.entries().empty());
+  EXPECT_EQ(first->snapshotProfile().entries().size(), 1);
+  const ProfileLocation location = profile.entries().begin()->first;
+  EXPECT_EQ(
+      replacement->data()->profile_collector->guardFailureCount(location), 1);
+  EXPECT_EQ(first->data()->profile_collector->guardFailureCount(location), 0);
 }
 
 TEST_F(BinaryOpCacheCodegenTest, ProfileDropsContainsEntryOnGuardFailure) {
@@ -1788,29 +1800,29 @@ def test(a, b):
 
   Context* ctx = getContext();
   ASSERT_NE(ctx, nullptr);
-  BorrowedRef<CompiledFunction> first = ctx->lookupFunc(func);
+  auto first = Ref<CompiledFunction>::create(ctx->lookupFunc(func));
   ASSERT_NE(first, nullptr);
   Profile profile = first->snapshotProfile();
   ASSERT_EQ(profile.entries().size(), 1);
 
   CompiledFunctionData recompiled = recompileWithProfile(func, profile);
+  auto replacement =
+      CompiledFunction::create(std::move(recompiled), *ctx, false);
+  ASSERT_NE(replacement, nullptr);
+  ctx->adoptRecompile(func, first, replacement);
 
-  // A container of a different type fails the retained profile guard and
-  // deopts back to the interpreter, still answering correctly. The
-  // recompiled code is never installed, so the deopt attributes the stale
-  // entry to the installed compilation and drops it from that collector.
   auto list = Ref<>::steal(PyList_New(2));
   ASSERT_NE(list, nullptr);
   PyList_SET_ITEM(list.get(), 0, Ref<>::steal(PyLong_FromLong(1)).release());
   PyList_SET_ITEM(list.get(), 1, Ref<>::steal(PyLong_FromLong(2)).release());
   auto three = Ref<>::steal(PyLong_FromLong(3));
   PyObject* list_args[] = {three.get(), list.get()};
-  auto list_result = Ref<>::steal(recompiled.vectorcall_entry(
+  auto list_result = Ref<>::steal(func->vectorcall(
       reinterpret_cast<PyObject*>(func.get()), list_args, 2, nullptr));
   ASSERT_NE(list_result, nullptr);
   EXPECT_EQ(list_result.get(), Py_False);
 
-  Profile after = first->snapshotProfile();
+  Profile after = replacement->snapshotProfile();
   EXPECT_TRUE(after.entries().empty());
 }
 
@@ -1873,23 +1885,34 @@ TEST_F(BinaryOpCacheCodegenTest, ProfileGuardFailureDropsGuardsOnSameLocal) {
 
   Context* ctx = getContext();
   ASSERT_NE(ctx, nullptr);
-  BorrowedRef<CompiledFunction> first = ctx->lookupFunc(func);
+  auto first = Ref<CompiledFunction>::create(ctx->lookupFunc(func));
   ASSERT_NE(first, nullptr);
   Profile profile = first->snapshotProfile();
   std::vector<ProfileLocation> locations = sortedLocations(profile);
   ASSERT_EQ(locations.size(), 3);
 
   CompiledFunctionData recompiled = recompileWithProfile(func, profile);
-  failAddGuard(recompiled, func);
+  auto replacement =
+      CompiledFunction::create(std::move(recompiled), *ctx, false);
+  ASSERT_NE(replacement, nullptr);
+  ctx->adoptRecompile(func, first, replacement);
+  failAddGuard(*replacement->data(), func);
 
   // The failure at `a + b` also drops `a - b`, which guards `a` on the other
   // branch, but keeps `c * c`, which only guards `c`.
-  Profile after = first->snapshotProfile();
+  Profile after = replacement->snapshotProfile();
   EXPECT_TRUE(after.isDeopted(locations[0]));
   EXPECT_TRUE(after.isDeopted(locations[1]));
   EXPECT_FALSE(after.isDeopted(locations[2]));
   ASSERT_EQ(after.entries().size(), 1);
   EXPECT_EQ(after.entries().begin()->first, locations[2]);
+  EXPECT_EQ(first->snapshotProfile().entries().size(), 3);
+  EXPECT_EQ(
+      replacement->data()->profile_collector->guardFailureCount(locations[0]),
+      1);
+  EXPECT_EQ(
+      replacement->data()->profile_collector->guardFailureCount(locations[1]),
+      0);
 }
 
 TEST_F(
@@ -1902,23 +1925,28 @@ TEST_F(
 
   Context* ctx = getContext();
   ASSERT_NE(ctx, nullptr);
-  BorrowedRef<CompiledFunction> first = ctx->lookupFunc(func);
+  auto first = Ref<CompiledFunction>::create(ctx->lookupFunc(func));
   ASSERT_NE(first, nullptr);
   Profile profile = first->snapshotProfile();
   std::vector<ProfileLocation> locations = sortedLocations(profile);
   ASSERT_EQ(locations.size(), 3);
 
   CompiledFunctionData recompiled = recompileWithProfile(func, profile);
-  first->removeProfileEntry(locations[0]);
-  failAddGuard(recompiled, func);
+  auto replacement =
+      CompiledFunction::create(std::move(recompiled), *ctx, false);
+  ASSERT_NE(replacement, nullptr);
+  ctx->adoptRecompile(func, first, replacement);
+  replacement->removeProfileEntry(locations[0]);
+  failAddGuard(*replacement->data(), func);
 
   // The failing guard's entry was already gone, so the failure drops nothing
   // else.
-  Profile after = first->snapshotProfile();
+  Profile after = replacement->snapshotProfile();
   EXPECT_TRUE(after.isDeopted(locations[0]));
   EXPECT_FALSE(after.isDeopted(locations[1]));
   EXPECT_FALSE(after.isDeopted(locations[2]));
   EXPECT_EQ(after.entries().size(), 2);
+  EXPECT_EQ(first->snapshotProfile().entries().size(), 3);
 }
 
 TEST_F(BinaryOpCacheCodegenTest, RecompileSpecializesInlinedBinaryOp) {
