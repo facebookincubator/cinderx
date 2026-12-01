@@ -1775,14 +1775,14 @@ Register* simplifyPrimitiveUnaryOp(Env& env, const PrimitiveUnaryOp* instr) {
   // !(a CMP b) --> a !CMP b.
   if (value_instr->isPrimitiveCompare()) {
     auto compare = static_cast<const PrimitiveCompare*>(value_instr);
-    PrimitiveCompareOp op = compare->op();
-    bool is_equality =
-        op == PrimitiveCompareOp::kEqual || op == PrimitiveCompareOp::kNotEqual;
+    PrimitiveCompareOp compare_op = compare->op();
+    bool is_equality = compare_op == PrimitiveCompareOp::kEqual ||
+        compare_op == PrimitiveCompareOp::kNotEqual;
     if (is_equality ||
         (!compare->left()->type().couldBe(TCDouble) &&
          !compare->right()->type().couldBe(TCDouble))) {
       return env.emit<PrimitiveCompare>(
-          negateCompareOp(op), compare->left(), compare->right());
+          negateCompareOp(compare_op), compare->left(), compare->right());
     }
   }
 
