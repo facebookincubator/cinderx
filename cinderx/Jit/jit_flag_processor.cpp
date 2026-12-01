@@ -28,12 +28,15 @@ bool parseNonNegativeSizeT(const std::string& flag_value, size_t& value) {
   if (first != std::string::npos && flag_value[first] == '-') {
     return false;
   }
+  size_t pos = 0;
   try {
-    value = std::stoull(flag_value);
+    value = std::stoull(flag_value, &pos);
   } catch (const std::exception&) {
     return false;
   }
-  return true;
+  // stoull() stops at the first unparseable character; anything other than
+  // trailing whitespace after the digits makes the value invalid.
+  return flag_value.find_first_not_of(" \t\n\v\f\r", pos) == std::string::npos;
 }
 
 bool FlagProcessor::hasOptions() {

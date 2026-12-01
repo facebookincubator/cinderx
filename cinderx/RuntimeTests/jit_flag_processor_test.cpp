@@ -326,6 +326,38 @@ TEST_F(JITFlagProcessorTest, SizeTBindingRejectsNegative) {
       [&value]() { ASSERT_EQ(value, size_t{42}); });
 }
 
+TEST_F(JITFlagProcessorTest, SizeTCallbackRejectsTrailingJunk) {
+  auto flag_processor = FlagProcessor();
+  size_t value = 42;
+
+  flag_processor.addOption(
+      "test-size-t-flag",
+      "SIZETFLAG",
+      [&value](size_t flag_value) { value = flag_value; },
+      "test flag");
+
+  try_flag_and_envvar_effect(
+      flag_processor,
+      L"test-size-t-flag=123abc",
+      "SIZETFLAG=123abc",
+      [&value]() { value = 42; },
+      [&value]() { ASSERT_EQ(value, size_t{42}); });
+}
+
+TEST_F(JITFlagProcessorTest, SizeTBindingRejectsTrailingJunk) {
+  auto flag_processor = FlagProcessor();
+  size_t value = 42;
+
+  flag_processor.addOption("test-size-t-flag", "SIZETFLAG", value, "test flag");
+
+  try_flag_and_envvar_effect(
+      flag_processor,
+      L"test-size-t-flag=123abc",
+      "SIZETFLAG=123abc",
+      [&value]() { value = 42; },
+      [&value]() { ASSERT_EQ(value, size_t{42}); });
+}
+
 TEST_F(JITFlagProcessorTest, FlagWithNoEnvVar) {
   // some flags have no environment variable associated with them
   auto flag_processor = FlagProcessor();
