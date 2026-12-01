@@ -118,10 +118,7 @@ void Printer::print(std::ostream& out, const Operand& operand) {
       out << PhyLocation(operand.getStackSlot());
       break;
     case Operand::kMem:
-      // Don't stream the pointer: that formatting is implementation-defined,
-      // and std::hex does not apply to it.  libstdc++ writes 0x5 where the
-      // MSVC STL writes 0000000000000005, which the parser -- which wants a
-      // 0x-prefixed address -- cannot read back.
+      // Pointer stream formatting differs between standard libraries.
       fmt::print(
           out,
           "[{:#x}]",

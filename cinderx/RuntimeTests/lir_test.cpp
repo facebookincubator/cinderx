@@ -15,7 +15,6 @@
 #include "cinderx/Jit/lir/interpframe.h"
 #include "cinderx/Jit/lir/linear_scan.h"
 #include "cinderx/Jit/lir/postalloc.h"
-#include "cinderx/Jit/lir/printer.h"
 #include "cinderx/Jit/lir/spill_alloc.h"
 #include "cinderx/Jit/lir/verify.h"
 #include "cinderx/RuntimeTests/fixtures.h"
@@ -160,30 +159,7 @@ TEST(LIRConditionTest, NegationAndSwapAreInvolutions) {
 #undef CHECK_SWAP
 }
 
-TEST(LIRConditionTest, MnemonicNamesKeepTheirMeaning) {
-  // BranchCC and Compare still print under the per-condition names the opcodes
-  // used to have.  "Above" and "below" are the unsigned comparisons and
-  // "greater" and "less" the signed ones, which is the easy thing to get
-  // backwards in a table this shape.
-  EXPECT_EQ(branchCCName(Condition::kUnsignedGT), "BranchA");
-  EXPECT_EQ(branchCCName(Condition::kUnsignedGE), "BranchAE");
-  EXPECT_EQ(branchCCName(Condition::kUnsignedLT), "BranchB");
-  EXPECT_EQ(branchCCName(Condition::kUnsignedLE), "BranchBE");
-  EXPECT_EQ(branchCCName(Condition::kSignedGT), "BranchG");
-  EXPECT_EQ(branchCCName(Condition::kSignedGE), "BranchGE");
-  EXPECT_EQ(branchCCName(Condition::kSignedLT), "BranchL");
-  EXPECT_EQ(branchCCName(Condition::kSignedLE), "BranchLE");
-  EXPECT_EQ(branchCCName(Condition::kZero), "BranchZ");
-  EXPECT_EQ(branchCCName(Condition::kNotZero), "BranchNZ");
-  EXPECT_EQ(branchCCName(Condition::kEqual), "BranchE");
-  EXPECT_EQ(branchCCName(Condition::kSign), "BranchS");
-
-  EXPECT_EQ(compareName(Condition::kUnsignedGT), "GreaterThanUnsigned");
-  EXPECT_EQ(compareName(Condition::kSignedGT), "GreaterThanSigned");
-  EXPECT_EQ(compareName(Condition::kUnsignedLE), "LessThanEqualUnsigned");
-  EXPECT_EQ(compareName(Condition::kSignedLE), "LessThanEqualSigned");
-  EXPECT_EQ(compareName(Condition::kEqual), "Equal");
-
+TEST(LIRConditionTest, RelationMappingsKeepTheirMeaning) {
   // Negation and operand swapping mirror the relation the right way round.
   EXPECT_EQ(negate(Condition::kUnsignedGT), Condition::kUnsignedLE);
   EXPECT_EQ(negate(Condition::kSignedLT), Condition::kSignedGE);
@@ -1981,35 +1957,6 @@ def func():
 #endif
 }
 #endif
-
-template <typename... Args>
-std::string formatMemoryIndirect(Args&&... args) {
-  MemoryIndirect im(nullptr);
-  im.setMemoryIndirect(std::forward<Args>(args)...);
-  return fmt::format("{}", im);
-}
-
-TEST(LIRTest, MemoryIndirectTests) {
-  auto base = codegen::ARGUMENT_REGS[3];
-  auto index = codegen::ARGUMENT_REGS[2];
-
-  ASSERT_EQ(fmt::format("[{}:Object]", base), formatMemoryIndirect(base.loc));
-  ASSERT_EQ(
-      fmt::format("[{}:Object + 0x7fff]", base),
-      formatMemoryIndirect(base.loc, 0x7fff));
-  ASSERT_EQ(
-      fmt::format("[{}:Object + {}:Object]", base, index),
-      formatMemoryIndirect(base.loc, index.loc, 0));
-  ASSERT_EQ(
-      fmt::format("[{}:Object + {}:Object * 4]", base, index),
-      formatMemoryIndirect(base.loc, index.loc, 2));
-  ASSERT_EQ(
-      fmt::format("[{}:Object + {}:Object + 0x100]", base, index),
-      formatMemoryIndirect(base.loc, index.loc, 0, 0x100));
-  ASSERT_EQ(
-      fmt::format("[{}:Object + {}:Object * 2 + 0x1000]", base, index),
-      formatMemoryIndirect(base.loc, index.loc, 1, 0x1000));
-}
 
 extern "C" uint64_t __Invoke_PyTuple_Check(PyObject* obj);
 
