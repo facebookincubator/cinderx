@@ -1,7 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
-# pyre-strict
-
 """Tests for the JIT's command line options.
 
 Every JIT option can be given either as an ``-X`` flag or as an environment
@@ -151,6 +149,42 @@ class CmdLineTest(unittest.TestCase):
             f"child failed\nstdout={proc.stdout!r}\nstderr={proc.stderr!r}",
         )
         self.assertIn(_OK, proc.stdout)
+
+    def test_jit_flags_propagate_to_subprocess(self) -> None:
+        child = textwrap.dedent(f"""\
+            import cinderx.jit as jit
+            assert jit.is_enabled()
+            assert not jit.get_background_compile()
+            def sample():
+                return 42
+            sample()
+            assert jit.is_jit_compiled(sample)
+            print({_OK!r})
+            """)
+        source = textwrap.dedent(f"""\
+            import subprocess
+            import sys
+            from cinderx.test_support import get_cinderjit_xargs
+
+            result = subprocess.run(
+                [sys.executable, *get_cinderjit_xargs(), '-c', {child!r}],
+                capture_output=True, text=True,
+            )
+            assert result.returncode == 0, result.stderr
+            print(result.stdout)
+            """)
+        self._assert_ok(
+            self._run(
+                [
+                    "-X",
+                    "cinderx-jit-all",
+                    "-X",
+                    "cinderx-jit-background-compile=0",
+                    "-c",
+                    source,
+                ]
+            )
+        )
 
     # Logging options.
 

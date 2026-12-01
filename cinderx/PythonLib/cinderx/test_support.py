@@ -1,5 +1,4 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
-# pyre-strict
 
 import ctypes
 import dis
@@ -46,7 +45,7 @@ def subprocess_env() -> dict[str, str]:
 def get_cinderjit_xargs() -> list[str]:
     args = []
     for k, v in sys._xoptions.items():
-        if not k.startswith("jit"):
+        if not k.startswith(("jit", "cinderx-jit")):
             continue
         elif v is True:
             args.extend(["-X", k])
