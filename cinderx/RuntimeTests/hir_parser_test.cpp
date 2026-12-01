@@ -256,6 +256,38 @@ TEST_F(HIRParserTest, ParsesHIR) {
   ASSERT_EQ(blocks_it, blocks_end);
 }
 
+TEST_F(HIRParserTest, ParsesTypedRegisterNames) {
+  const char* hir_source = R"(fun test {
+  bb 0 {
+    v0:Object = LoadArg<0>
+    v1:CInt64[42] = LoadConst<CInt64[42]>
+    v2:Bottom = Assign v1:CInt64[42]
+    Return v2:Bottom
+  }
+}
+)";
+  const char* expected_hir = R"(fun test {
+  bb 0 {
+    v0 = LoadArg<0>
+    v1 = LoadConst<CInt64[42]>
+    v2 = Assign v1
+    Return v2
+  }
+}
+)";
+  auto func = HIRParser{}.parseHIR(hir_source);
+  EXPECT_EQ(HIRPrinter{}.toString(*func), expected_hir);
+}
+
+TEST_F(HIRParserTest, RejectsTrailingJunkInRegisterId) {
+  for (const char* reg_name : {"v1x", "v1x:Object"}) {
+    const std::string hir_source = fmt::format(
+        "fun test {{ bb 0 {{ {} = LoadArg<0> Return v1 }} }}", reg_name);
+    EXPECT_DEATH(
+        HIRParser{}.parseHIR(hir_source.c_str()), "Cannot parse register");
+  }
+}
+
 TEST_F(HIRParserTest, ParsesFrameState) {
   const char* ir = R"(fun test {
   bb 0 {

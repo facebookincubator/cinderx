@@ -64,6 +64,19 @@ TEST(UtilTestNoFixture, RoundUpRejectsOverflow) {
   EXPECT_DEATH(roundUp(uint8_t{1}, size_t{512}), "roundUp overflow");
 }
 
+TEST(UtilTestNoFixture, ParseNumberRequiresFullConsumption) {
+  EXPECT_EQ(parseNumber<int>("42"), std::optional{42});
+  EXPECT_EQ(parseNumber<int>("-7"), std::optional{-7});
+  EXPECT_EQ(parseNumber<double>("1.5"), std::optional{1.5});
+
+  // Trailing junk must not be silently ignored.
+  EXPECT_FALSE(parseNumber<int>("42x").has_value());
+  EXPECT_FALSE(parseNumber<int>("4x2").has_value());
+  EXPECT_FALSE(parseNumber<double>("1.5x").has_value());
+  EXPECT_FALSE(parseNumber<int>("").has_value());
+  EXPECT_FALSE(parseNumber<int>("x").has_value());
+}
+
 TEST(UtilTest, CombineHash) {
   EXPECT_EQ(combineHash(123, 456), 0x9e379a24);
   EXPECT_EQ(combineHash(123, 456, 789), 0x28cd9c7673);
