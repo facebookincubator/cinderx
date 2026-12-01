@@ -62,9 +62,15 @@ TEST(BumpArenaTest, AllocateHonorsAlignmentAndSizeTrait) {
 
   auto value = arena.allocate<AlignedValue, LargeSizeTrait>();
   value->value = 42;
+  auto next = arena.allocate<AlignedValue, LargeSizeTrait>();
 
-  EXPECT_EQ(
-      reinterpret_cast<uintptr_t>(value) % alignof(AlignedValue), uintptr_t{0});
+  const auto value_addr = reinterpret_cast<uintptr_t>(value);
+  const auto next_addr = reinterpret_cast<uintptr_t>(next);
+  EXPECT_EQ(value_addr % alignof(AlignedValue), uintptr_t{0});
+  EXPECT_EQ(next_addr % alignof(AlignedValue), uintptr_t{0});
+  EXPECT_GE(
+      value_addr < next_addr ? next_addr - value_addr : value_addr - next_addr,
+      LargeSizeTrait::size());
   EXPECT_EQ(value->value, 42);
 }
 
