@@ -351,6 +351,7 @@ class LinearScanAllocator : public RegisterAllocator {
   FRIEND_TEST(LinearScanAllocatorTest, RegAllocationNoSpill);
   FRIEND_TEST(LinearScanAllocatorTest, RegAllocation);
   FRIEND_TEST(LinearScanAllocatorTest, RewriteSpilledMoveInputAsLoad);
+  FRIEND_TEST(LinearScanAllocatorTest, RewriteSelectAfterOutputSplitCopies);
   FRIEND_TEST(
       LinearScanAllocatorTest,
       ArbitraryExecutionCallReservesAllRegistersInFreeThreadedBuild);

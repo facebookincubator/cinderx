@@ -1243,7 +1243,7 @@ void LinearScanAllocator::rewriteLIR() {
 
       if (process_input) {
         // phi node inputs have to be handled by its predecessor
-        if (!instr->isPhi()) {
+        if (!instr->isPhi() && !instr->inputsLiveAcross()) {
           rewriteInstrInputs(instr, mapping, &last_use_vregs);
 
           if (instr->output()->isInd()) {
@@ -1251,6 +1251,11 @@ void LinearScanAllocator::rewriteLIR() {
           }
         }
       } else {
+        // Output-position split copies execute before the instruction too.
+        // Live-across inputs must use the mapping after those copies.
+        if (instr->inputsLiveAcross()) {
+          rewriteInstrInputs(instr, mapping, &last_use_vregs);
+        }
         rewriteInstrOutput(instr, mapping, &last_use_vregs);
 
         if (instr->isNop()) {

@@ -406,6 +406,74 @@ TEST_F(LinearScanAllocatorTest, RewriteSpilledMoveInputAsLoad) {
   EXPECT_TRUE(move->getInput(0)->isStack());
 }
 
+TEST_F(LinearScanAllocatorTest, RewriteSelectAfterOutputSplitCopies) {
+  for (bool condition_value : {false, true}) {
+    SCOPED_TRACE(condition_value);
+    const size_t selected_arm = condition_value ? 1 : 2;
+    Function function;
+    BasicBlock* block = function.allocateBasicBlock();
+    Instruction* check = block->allocateInstr(
+        Opcode::kMove, nullptr, OutVReg{DataType::kObject}, Imm{111});
+    Instruction* kwargs = block->allocateInstr(
+        Opcode::kMove, nullptr, OutVReg{DataType::kObject}, Imm{222});
+    Instruction* condition = block->allocateInstr(
+        Opcode::kMove, nullptr, OutVReg{DataType::k8bit}, Imm{condition_value});
+    Instruction* select = block->allocateInstr(
+        Opcode::kSelect, nullptr, OutVReg{DataType::kObject}, VReg{condition});
+    for (size_t arm = 1; arm <= 2; ++arm) {
+      if (arm == selected_arm) {
+        select->allocateLinkedInput(kwargs);
+      } else {
+        select->allocateImmediateInput(333);
+      }
+    }
+    Instruction* sum = block->allocateInstr(
+        Opcode::kAdd, nullptr, OutVReg{}, VReg{select}, VReg{check});
+    block->allocateInstr(Opcode::kReturn, nullptr, VReg{sum});
+
+    LinearScanAllocator allocator{&function};
+    allocator.calculateLiveIntervals();
+    const auto allocate = [&](Instruction* instruction,
+                              PhyLocation before,
+                              std::optional<PhyLocation> after = std::nullopt) {
+      auto interval = std::make_unique<LiveInterval>(
+          allocator.getInterval(instruction->output()));
+      interval->allocateTo(before);
+      if (after.has_value()) {
+        // Select reads at 7 and defines its output at 8. Its inputs remain live
+        // across the output, but may move between those two locations.
+        auto tail = interval->splitAt(8);
+        ASSERT_NE(tail, nullptr);
+        tail->allocateTo(*after);
+        allocator.allocated_.push_back(std::move(tail));
+      }
+      allocator.allocated_.push_back(std::move(interval));
+    };
+    allocate(check, PhyLocation{0}, PhyLocation{1});
+    allocate(kwargs, PhyLocation{1}, PhyLocation{-kPointerSize});
+    allocate(condition, PhyLocation{2, 8});
+    allocate(select, PhyLocation{0});
+    allocate(sum, PhyLocation{0});
+    std::sort(
+        allocator.allocated_.begin(),
+        allocator.allocated_.end(),
+        [](const auto& lhs, const auto& rhs) {
+          return lhs->startLocation() < rhs->startLocation();
+        });
+
+    allocator.rewriteLIR();
+
+    // The split copies spill kwargs and overwrite register 1 with check before
+    // Select executes. Its selected arm must read the spill, not register 1.
+    const Operand* selected = select->getInput(selected_arm);
+    EXPECT_TRUE(selected->isStack()) << lirFuncString(function);
+    if (selected->isStack()) {
+      EXPECT_EQ(selected->getStackSlot(), -kPointerSize);
+    }
+    EXPECT_EQ(sum->getInput(1)->getPhyRegister(), 1);
+  }
+}
+
 TEST_F(LinearScanAllocatorTest, FullRunHandlesCriticalEdgePhiSlots) {
   Function function;
   BasicBlock* phi_block = buildCriticalEdgePhiLIR(function);
