@@ -48,6 +48,18 @@ void JITList::parseFile(const char* filename) {
 }
 
 bool JITList::parseLine(std::string_view line) {
+  // Leading and trailing whitespace is ignored.
+  auto is_whitespace = [](char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' ||
+        c == '\f';
+  };
+  while (!line.empty() && is_whitespace(line.front())) {
+    line.remove_prefix(1);
+  }
+  while (!line.empty() && is_whitespace(line.back())) {
+    line.remove_suffix(1);
+  }
+
   if (line.empty() || line.starts_with('#')) {
     return true;
   }

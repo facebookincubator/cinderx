@@ -82,6 +82,22 @@ TEST_F(JITListTest, ParseLine) {
   EXPECT_FALSE(jitlist->parseLine("foo"));
 }
 
+TEST_F(JITListTest, ParseLineTrimsWhitespace) {
+  auto jitlist = JITList::create();
+  ASSERT_NE(jitlist, nullptr);
+
+  // Leading/trailing whitespace is ignored, so the stored entry must match
+  // the unpadded names on lookup, not padded copies of them.
+  EXPECT_TRUE(jitlist->parseLine("    foo:bar   "));
+  EXPECT_TRUE(jitlist->parseLine("\t# indented comment"));
+
+  auto foo = Ref<>::steal(PyUnicode_FromString("foo"));
+  ASSERT_NE(foo, nullptr);
+  auto bar = Ref<>::steal(PyUnicode_FromString("bar"));
+  ASSERT_NE(bar, nullptr);
+  EXPECT_TRUE(jitlist->lookupName(foo, bar));
+}
+
 TEST_F(JITListTest, LookupName) {
   auto jitlist = JITList::create();
   ASSERT_NE(jitlist, nullptr);
