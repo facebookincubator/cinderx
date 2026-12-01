@@ -3,7 +3,11 @@
 # pyre-unsafe
 
 import gc
+import os
+import signal
+import threading
 import unittest
+import warnings
 from typing import Callable
 from unittest.mock import patch
 
@@ -11,6 +15,7 @@ import cinderx
 import cinderx.jit
 from cinderx.test_support import (
     has_cpython_test_package,
+    is_sanitizer_build,
     passIf,
     passUnless,
     run_in_fresh_process,
@@ -164,6 +169,15 @@ class ParallelGCSettingsChangedDuringCollectionTest(unittest.TestCase):
         self.assertGreaterEqual(collected, NUM_CYCLES + 1)
         self.assertIsNone(cinderx.get_parallel_gc_settings())
 
+    @run_in_fresh_process
+    def test_collect_after_enabling_thread_exited(self) -> None:
+        thread = threading.Thread(target=_enable_parallel_gc_and_disable_automatic_gc)
+        thread.start()
+        thread.join()
+        _make_cycles()
+
+        self.assertGreaterEqual(gc.collect(), NUM_CYCLES)
+
 
 @passUnless(cinderx.has_parallel_gc(), "Testing the Parallel GC")
 class ParallelGCWorkStealingTests(unittest.TestCase):
@@ -192,6 +206,35 @@ class ParallelGCWorkStealingTests(unittest.TestCase):
             del cycle
             self.assertGreaterEqual(gc.collect(), 2000)
         self.assertEqual([item[0] for item in live], list(range(20000)))
+
+
+@passUnless(cinderx.has_parallel_gc(), "Testing the Parallel GC")
+class ParallelGCForkTest(unittest.TestCase):
+    # TSAN does not let the child of a multi-threaded fork start threads.
+    @passIf(is_sanitizer_build(), "the child cannot start threads")
+    def test_collect_in_child_forked_from_another_thread(self) -> None:
+        # The child's workers must not use the thread state of the parent's
+        # main thread, which does not survive the fork.
+        self.addCleanup(_restore_parallel_gc, cinderx.get_parallel_gc_settings())
+        _restore_parallel_gc(PARALLEL_SETTINGS)
+        statuses: list[int] = []
+
+        def fork_and_collect() -> None:
+            pid = os.fork()
+            if pid == 0:
+                signal.alarm(30)
+                _make_cycles()
+                gc.collect()
+                os._exit(0)
+            statuses.append(os.waitpid(pid, 0)[1])
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            thread = threading.Thread(target=fork_and_collect)
+            thread.start()
+            thread.join()
+
+        self.assertEqual([os.waitstatus_to_exitcode(s) for s in statuses], [0])
 
 
 # Run all the GC tests with parallel GC enabled

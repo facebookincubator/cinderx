@@ -2267,8 +2267,6 @@ static Ci_ParGCState* Ci_ParGCState_New(size_t min_gen, size_t num_threads) {
     Ci_ParGCWorker_Init(&par_gc->workers[i], par_gc, i);
   }
 
-  par_gc->tstate = PyThreadState_GET();
-
   CI_DLOG("Enabling parallel gc with %zu threads", num_threads);
 
   return par_gc;
@@ -2538,6 +2536,8 @@ static void Ci_deduce_unreachable_parallel(
 
   CI_DLOG("Starting parallel collection of %d objects", num_objects);
 
+  // The thread that enabled the parallel GC may have exited since.
+  par_gc->tstate = _PyThreadState_GET();
   atomic_store(&par_gc->num_workers_marking, par_gc->num_workers);
   Ci_assign_worker_slices(
       par_gc->workers, par_gc->num_workers, base, num_objects);
