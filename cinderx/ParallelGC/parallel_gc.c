@@ -45,6 +45,10 @@
 
 #include <stdatomic.h>
 
+#ifdef Py_DEBUG
+atomic_int Ci_WSArray_TestAllocFails = 0;
+#endif
+
 #if PY_VERSION_HEX >= 0x030E0000
 // Renamed to private export prefix in Meta Python 3.14.
 #define Ci_PyGCImpl _Ci_PyGCImpl
@@ -1847,6 +1851,9 @@ struct Ci_ParGCState {
   // after mark_barrier.
   atomic_int start_failed;
 
+  // Set when a worker's deque could not grow during marking.
+  atomic_int mark_failed;
+
   // The thread state that kicked off the GC
   PyThreadState* tstate;
 
@@ -1948,7 +1955,10 @@ static int Ci_queue_obj_for_marking(PyObject* op, Ci_ParGCWorker* worker) {
   // Mark the object as being processed and reachable
   CI_TRACE("%p marked and queued", op);
   Ci_gc_mark_reachable_and_clear_collecting_atomic(gc, is_finalized);
-  Ci_WSDeque_Push(&worker->deque, op);
+  if (Ci_WSDeque_Push(&worker->deque, op) < 0) {
+    // op will not be traversed, so the marking is incomplete.
+    atomic_store(&worker->par_gc->mark_failed, 1);
+  }
 
   return 0;
 }
@@ -2205,18 +2215,21 @@ static void Ci_ParGCWorker_Run(Ci_ParGCWorker* worker) {
   atomic_fetch_sub(&par_gc->num_workers_active, 1);
 }
 
-static void Ci_ParGCWorker_Init(
+static int Ci_ParGCWorker_Init(
     Ci_ParGCWorker* worker,
     Ci_ParGCState* par_gc,
     unsigned int seed) {
+  if (Ci_WSDeque_Init(&worker->deque) < 0) {
+    return -1;
+  }
   worker->gc_slice.start = NULL;
   worker->gc_slice.end = NULL;
-  Ci_WSDeque_Init(&worker->deque);
   worker->subtract_refs_load = 0;
   worker->mark_load = 0;
   worker->par_gc = par_gc;
   worker->seed = seed;
   worker->thread_id = 0;
+  return 0;
 }
 
 static void Ci_ParGCWorker_Fini(Ci_ParGCWorker* worker) {
@@ -2269,6 +2282,22 @@ static Ci_ParGCState* Ci_ParGCState_New(size_t min_gen, size_t num_threads) {
     PyErr_SetString(PyExc_MemoryError, "out of memory");
     return NULL;
   }
+#ifdef Py_DEBUG
+  const char* fail_queues = getenv("CINDERX_PARALLEL_GC_TEST_FAIL_QUEUES");
+  atomic_store(
+      &Ci_WSArray_TestAllocFails,
+      fail_queues != NULL && strcmp(fail_queues, "enable") == 0);
+#endif
+  for (size_t i = 0; i < num_threads; i++) {
+    if (Ci_ParGCWorker_Init(&par_gc->workers[i], par_gc, (unsigned int)i) < 0) {
+      for (size_t j = 0; j < i; j++) {
+        Ci_ParGCWorker_Fini(&par_gc->workers[j]);
+      }
+      PyMem_RawFree(par_gc);
+      PyErr_SetString(PyExc_MemoryError, "out of memory");
+      return NULL;
+    }
+  }
 
   par_gc->gc_impl.collect = gc_collect_main;
   par_gc->gc_impl.finalize = (Ci_gc_finalize_t)Ci_ParGCState_Destroy;
@@ -2286,9 +2315,12 @@ static Ci_ParGCState* Ci_ParGCState_New(size_t min_gen, size_t num_threads) {
   atomic_store(&par_gc->num_workers_active, 0);
 
   par_gc->num_workers = num_threads;
-  for (size_t i = 0; i < num_threads; i++) {
-    Ci_ParGCWorker_Init(&par_gc->workers[i], par_gc, i);
-  }
+#ifdef Py_DEBUG
+  // "grow": the queues start out fine but cannot grow during marking.
+  atomic_store(
+      &Ci_WSArray_TestAllocFails,
+      fail_queues != NULL && strcmp(fail_queues, "grow") == 0);
+#endif
 
   CI_DLOG("Enabling parallel gc with %zu threads", num_threads);
 
@@ -2591,6 +2623,17 @@ static void Ci_deduce_unreachable_parallel(
   }
 
   Ci_Barrier_Wait(&par_gc->done_barrier);
+
+  if (atomic_load(&par_gc->mark_failed)) {
+    CI_DLOG("Could not finish marking. Collecting serially.");
+    atomic_store(&par_gc->mark_failed, 0);
+    for (size_t i = 0; i < par_gc->num_workers; i++) {
+      workers[i].deque.grow_failed = 0;
+    }
+    Ci_restore_prev_ptrs(base);
+    deduce_unreachable(base, unreachable);
+    return;
+  }
 
   gc_list_init(unreachable);
   Ci_move_unreachable_parallel(base, unreachable);

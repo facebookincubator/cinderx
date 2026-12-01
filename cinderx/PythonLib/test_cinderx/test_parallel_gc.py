@@ -8,8 +8,10 @@ import os
 import signal
 import sys
 import threading
+import tracemalloc
 import unittest
 import warnings
+import weakref
 from typing import Callable
 from unittest.mock import patch
 
@@ -288,6 +290,65 @@ class ParallelGCWorkerStartFailureTest(unittest.TestCase):
         self.assertEqual(cinderx.get_parallel_gc_settings(), PARALLEL_SETTINGS)
 
 
+class Referent:
+    pass
+
+
+def _run_with_failing_queues(
+    mode: str,
+) -> Callable[[Callable[..., None]], Callable[..., None]]:
+    # Debug builds of the parallel GC read this when it is enabled: "grow"
+    # makes every work queue growth fail, "enable" makes the initial queue
+    # allocations fail.
+    def decorate(func: Callable[..., None]) -> Callable[..., None]:
+        return run_in_fresh_process(
+            func, additional_env={"CINDERX_PARALLEL_GC_TEST_FAIL_QUEUES": mode}
+        )
+
+    return decorate
+
+
+@passUnless(cinderx.has_parallel_gc(), "Testing the Parallel GC")
+class ParallelGCAllocationFailureTest(unittest.TestCase):
+    @passUnless(hasattr(sys, "gettotalrefcount"), "needs a debug build")
+    @_run_with_failing_queues("grow")
+    def test_collect_when_mark_queue_cannot_grow(self) -> None:
+        _enable_parallel_gc_and_disable_automatic_gc()
+        # Marking from this list pushes its items on one worker's queue faster
+        # than other workers steal them, so the queue has to grow. Each item
+        # holds an object that is reachable only through it; a collection that
+        # missed it would clear the weak reference to it.
+        items = [[Referent()] for _ in range(50_000)]
+        refs = [weakref.ref(item[0]) for item in items]
+        for _ in range(3):
+            _make_cycles()
+            self.assertGreaterEqual(gc.collect(), NUM_CYCLES)
+
+        self.assertTrue(all(ref() is not None for ref in refs))
+
+    @passUnless(hasattr(sys, "gettotalrefcount"), "needs a debug build")
+    @_run_with_failing_queues("enable")
+    def test_enable_when_queues_cannot_be_allocated(self) -> None:
+        with self.assertRaises(MemoryError):
+            cinderx.enable_parallel_gc(0, 4)
+
+        self.assertIsNone(cinderx.get_parallel_gc_settings())
+        _make_cycles()
+        self.assertGreaterEqual(gc.collect(), NUM_CYCLES)
+
+    @run_in_fresh_process
+    def test_collect_with_tracemalloc(self) -> None:
+        # Queue growth runs on worker threads, which must not call allocator
+        # hooks that need the GIL.
+        tracemalloc.start()
+        _enable_parallel_gc_and_disable_automatic_gc()
+        items = [[] for _ in range(50_000)]
+        _make_cycles()
+
+        self.assertGreaterEqual(gc.collect(), NUM_CYCLES)
+        self.assertEqual(len(items), 50_000)
+
+
 # Run all the GC tests with parallel GC enabled
 
 
@@ -338,6 +399,9 @@ def setUpModule() -> None:
         cinderx.enable_parallel_gc(0, 8)
     except RuntimeError:
         # Parallel GC isn't available on this build
+        pass
+    except MemoryError:
+        # CINDERX_PARALLEL_GC_TEST_FAIL_QUEUES=enable
         pass
 
 

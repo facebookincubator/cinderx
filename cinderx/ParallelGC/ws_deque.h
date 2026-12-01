@@ -41,12 +41,28 @@ typedef struct Ci_WSArray {
   atomic_uintptr_t buf[];
 } Ci_WSArray;
 
+#ifdef Py_DEBUG
+// Test hook for debug builds (defined in parallel_gc.c): while set, new arrays
+// cannot be allocated.
+extern atomic_int Ci_WSArray_TestAllocFails;
+#endif
+
 static inline Ci_WSArray* Ci_WSArray_New(size_t size) {
   // size must be a power of two > 0
   assert(size > 0 && (size & (size - 1)) == 0);
 
+#ifdef Py_DEBUG
+  if (atomic_load_relaxed(&Ci_WSArray_TestAllocFails)) {
+    return NULL;
+  }
+#endif
+  // Not PyMem_RawCalloc: this runs on worker threads, where allocator hooks
+  // such as tracemalloc's would need the GIL that the collecting thread holds.
   Ci_WSArray* arr =
       calloc(1, sizeof(Ci_WSArray) + sizeof(atomic_uintptr_t) * size);
+  if (arr == NULL) {
+    return NULL;
+  }
   arr->size = size;
   return arr;
 }
@@ -73,6 +89,9 @@ Ci_WSArray_Grow(Ci_WSArray* arr, size_t top, size_t bot) {
   assert(new_size > arr->size);
 
   Ci_WSArray* new_arr = Ci_WSArray_New(new_size);
+  if (new_arr == NULL) {
+    return NULL;
+  }
   new_arr->next = arr;
 
   for (size_t i = top; i < bot; i++) {
@@ -100,10 +119,18 @@ typedef struct {
   };
   _Atomic(Ci_WSArray*) arr;
   atomic_int num_resizes;
+  // Set by the owner when growing failed, so that later pushes fail without
+  // retrying the allocation.
+  int grow_failed;
 } Ci_WSDeque;
 
-static inline void Ci_WSDeque_Init(Ci_WSDeque* deque) {
+// Returns -1 if the deque's array cannot be allocated.
+// NOLINTNEXTLINE(facebook-hte-NamespaceScopedStaticDeclaration)
+static inline int Ci_WSDeque_Init(Ci_WSDeque* deque) {
   Ci_WSArray* arr = Ci_WSArray_New(kCiParGCInitialArrSize);
+  if (arr == NULL) {
+    return -1;
+  }
   atomic_store_relaxed(&deque->arr, arr);
   // This fixes a small bug in the paper. When these are initialized to 0,
   // attempting to `take` on a newly empty deque will succeed; subtracting 1
@@ -113,6 +140,8 @@ static inline void Ci_WSDeque_Init(Ci_WSDeque* deque) {
   atomic_store_relaxed(&deque->top, 1);
   atomic_store_relaxed(&deque->bot, 1);
   atomic_store_relaxed(&deque->num_resizes, 0);
+  deque->grow_failed = 0;
+  return 0;
 }
 
 static inline void Ci_WSDeque_Fini(Ci_WSDeque* deque) {
@@ -153,7 +182,9 @@ static inline PyObject* Ci_WSDeque_Take(Ci_WSDeque* deque) {
   return res;
 }
 
-static inline void Ci_WSDeque_Push(Ci_WSDeque* deque, void* obj) {
+// Returns -1, leaving the deque unchanged, if it is full and cannot grow.
+// NOLINTNEXTLINE(facebook-hte-NamespaceScopedStaticDeclaration)
+static inline int Ci_WSDeque_Push(Ci_WSDeque* deque, void* obj) {
   size_t bot = atomic_load_relaxed(&deque->bot);
   size_t top = atomic_load_acquire(&deque->top);
   Ci_WSArray* arr = atomic_load_relaxed(&deque->arr);
@@ -168,7 +199,14 @@ static inline void Ci_WSDeque_Push(Ci_WSDeque* deque, void* obj) {
     // array and read from it, so the array must be published with release:
     // its acquire load in Ci_WSDeque_Steal then sees the copied elements
     // rather than the array's freshly zeroed memory.
+    if (deque->grow_failed) {
+      return -1;
+    }
     Ci_WSArray* new_arr = Ci_WSArray_Grow(arr, top, bot);
+    if (new_arr == NULL) {
+      deque->grow_failed = 1;
+      return -1;
+    }
     atomic_store_release(&deque->arr, new_arr);
     arr = atomic_load_relaxed(&deque->arr);
     atomic_fetch_add_explicit(&deque->num_resizes, 1, memory_order_relaxed);
@@ -176,6 +214,7 @@ static inline void Ci_WSDeque_Push(Ci_WSDeque* deque, void* obj) {
   Ci_WSArray_Put(arr, bot, obj);
   atomic_thread_fence(memory_order_release);
   atomic_store_relaxed(&deque->bot, bot + 1);
+  return 0;
 }
 
 static inline void* Ci_WSDeque_Steal(Ci_WSDeque* deque) {
@@ -251,7 +290,7 @@ static Ci_WSArray* Ci_WSArray_Grow(Ci_WSArray* arr, size_t top, size_t bot) {
 typedef struct {
 } Ci_WSDeque;
 
-static inline void Ci_WSDeque_Init(Ci_WSDeque* deque) {
+static inline int Ci_WSDeque_Init(Ci_WSDeque* deque) {
   Ci_unimpl()
 }
 
@@ -259,7 +298,7 @@ static inline void* Ci_WSDeque_Take(Ci_WSDeque* deque) {
   Ci_unimpl()
 }
 
-static inline void Ci_WSDeque_Push(Ci_WSDeque* deque, void* obj) {
+static inline int Ci_WSDeque_Push(Ci_WSDeque* deque, void* obj) {
   Ci_unimpl()
 }
 
