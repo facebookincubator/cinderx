@@ -233,6 +233,37 @@ class AsyncLazyValueCoroTest(unittest.TestCase):
         self.assertEqual(alv.alv_state, "running")
         self.assert_iteration_raises_type_error(alv)
 
+    def test_compute_cannot_be_reused_after_it_finished(self) -> None:
+        async def g() -> int:
+            return 1
+
+        compute = AsyncLazyValue(g).__await__()
+        with self.assertRaises(StopIteration) as ctx:
+            compute.send(None)
+        self.assertEqual(ctx.exception.value, 1)
+        with self.assertRaisesRegex(RuntimeError, "cannot reuse"):
+            compute.send(None)
+
+    def test_compute_cannot_be_reused_after_close(self) -> None:
+        async def g(fut: "asyncio.Future[None]") -> int:
+            await fut
+            return 2
+
+        fut = asyncio.Future()
+        alv = AsyncLazyValue(g, fut)
+        closed = alv.__await__()
+        closed.send(None)
+        closed.close()
+        # pyrefly: ignore [missing-attribute]
+        self.assertEqual(alv.alv_state, "not_started")
+
+        fut.set_result(None)
+        with self.assertRaises(StopIteration) as ctx:
+            alv.__await__().send(None)
+        self.assertEqual(ctx.exception.value, 2)
+        with self.assertRaisesRegex(RuntimeError, "cannot reuse"):
+            closed.send(None)
+
 
 class AsyncLazyValueTest(unittest.TestCase):
     def setUp(self) -> None:

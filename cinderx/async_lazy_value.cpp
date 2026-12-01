@@ -1062,6 +1062,11 @@ static PyObject* AsyncLazyValueCompute_itersend_(
     PyThreadState* tstate,
     PyObject* sentValue,
     int* pReturn) {
+  if (self->alvc_target == nullptr) {
+    PyErr_SetString(
+        PyExc_RuntimeError, "cannot reuse already awaited AsyncLazyValue");
+    return nullptr;
+  }
   if (self->alvc_coroobj == nullptr) {
     // here alvc_coroobj coroutine object was not created yet -
     // call coroutine and set coroutine object for subsequent sends
@@ -1198,9 +1203,7 @@ static PyObject* AsyncLazyValueCompute_close(
     AsyncLazyValueComputeObj* self,
     PyObject* Py_UNUSED(arg)) {
   PyObject* res = AsyncLazyValueCompute_close_(self);
-  if (res == nullptr) {
-    AsyncLazyValueCompute_clear(self);
-  }
+  AsyncLazyValueCompute_clear(self);
   return res;
 }
 
