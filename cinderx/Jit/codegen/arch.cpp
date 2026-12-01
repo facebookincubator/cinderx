@@ -2,6 +2,8 @@
 
 #include "cinderx/Jit/codegen/arch.h"
 
+#include "cinderx/Common/util.h"
+
 #if defined(CINDER_AARCH64)
 
 using namespace asmjit;
@@ -137,6 +139,15 @@ void add_signed_immediate(
 #endif
 
 namespace cinderx::jit::codegen {
+
+FrameBaseConfig FrameBaseConfig::getConfig([[maybe_unused]] int code_flags) {
+#if defined(CINDER_AARCH64)
+  if (code_flags & kCoFlagsAnyGenerator) {
+    return FrameBaseConfig{X27};
+  }
+#endif
+  return FrameBaseConfig{};
+}
 
 std::ostream& operator<<(std::ostream& out, const PhyLocation& loc) {
   return out << loc.toString();

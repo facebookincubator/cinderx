@@ -202,6 +202,34 @@ void add_signed_immediate(
 
 namespace cinderx::jit::codegen {
 
+// Selects the register that stack slots and generator footer fields are
+// addressed from. A default-constructed config uses the native frame pointer.
+class FrameBaseConfig {
+ public:
+  constexpr FrameBaseConfig() = default;
+
+  // Returns the config for code with the given `co_flags`. ARM64 generators
+  // and coroutines use X27 so that X29 remains a native stack frame pointer;
+  // all other code uses the native frame pointer.
+  static FrameBaseConfig getConfig(int code_flags);
+
+  constexpr PhyLocation frameBase() const {
+    return frame_base_;
+  }
+
+  constexpr PhyRegisterSet reservedRegs() const {
+    return frame_base_ == arch::reg_frame_pointer_loc
+        ? PhyRegisterSet{}
+        : PhyRegisterSet{frame_base_};
+  }
+
+ private:
+  explicit constexpr FrameBaseConfig(PhyLocation frame_base)
+      : frame_base_{frame_base} {}
+
+  PhyLocation frame_base_{arch::reg_frame_pointer_loc};
+};
+
 std::ostream& operator<<(std::ostream& out, const PhyLocation& loc);
 
 } // namespace cinderx::jit::codegen

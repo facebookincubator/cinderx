@@ -598,7 +598,10 @@ class FrameInitPlan {
 
 } // namespace
 
-void PopulateResumeEntryBlock(BasicBlock* bb, Py_ssize_t gi_jit_data_offset) {
+void PopulateResumeEntryBlock(
+    BasicBlock* bb,
+    Py_ssize_t gi_jit_data_offset,
+    codegen::FrameBaseConfig frame_base) {
   using DT = DataType;
 
   auto gen_reg = codegen::ARGUMENT_REGS[0];
@@ -610,6 +613,7 @@ void PopulateResumeEntryBlock(BasicBlock* bb, Py_ssize_t gi_jit_data_offset) {
   PhyLocation scratch{kWindowsX64 ? 10 : 8, 64}; // r10 or r8/x8
   PhyLocation jit_data_reg{kWindowsX64 ? 11 : 9, 64}; // r11 or r9/x9
   auto fp_reg = codegen::arch::reg_frame_pointer_loc;
+  const auto frame_base_reg = frame_base.frameBase();
 
   auto gi_off = static_cast<int32_t>(gi_jit_data_offset);
   auto link_off = static_cast<int32_t>(offsetof(GenDataFooter, linkAddress));
@@ -651,9 +655,9 @@ void PopulateResumeEntryBlock(BasicBlock* bb, Py_ssize_t gi_jit_data_offset) {
       OutInd(jit_data_reg, orig_fp_off),
       PhyReg(fp_reg));
 
-  // fp = jit_data  (switch to generator's frame storage)
+  // Switch the frame base to the footer.
   bb->allocateInstr(
-      Opcode::kMove, nullptr, OutPhyReg(fp_reg), PhyReg(jit_data_reg));
+      Opcode::kMove, nullptr, OutPhyReg(frame_base_reg), PhyReg(jit_data_reg));
 
 #if defined(CINDER_AARCH64) && CINDER_CAN_IDENTIFY_JIT_FRAMES
   // footer->frame_header.tstate = tstate.  A generator can be resumed on a
@@ -664,17 +668,20 @@ void PopulateResumeEntryBlock(BasicBlock* bb, Py_ssize_t gi_jit_data_offset) {
   bb->allocateInstr(
       Opcode::kStore,
       nullptr,
-      OutInd(fp_reg, fh_tstate_off),
+      OutInd(frame_base_reg, fh_tstate_off),
       PhyReg(codegen::ARGUMENT_REGS[3]));
 #endif
 
   // scratch = footer->yieldPoint
   bb->allocateInstr(
-      Opcode::kLoad, nullptr, OutPhyReg(scratch), Ind(fp_reg, yp_off));
+      Opcode::kLoad, nullptr, OutPhyReg(scratch), Ind(frame_base_reg, yp_off));
 
   // footer->yieldPoint = NULL
   bb->allocateInstr(
-      Opcode::kStore, nullptr, OutInd(fp_reg, yp_off, DT::kObject), Imm(0));
+      Opcode::kStore,
+      nullptr,
+      OutInd(frame_base_reg, yp_off, DT::kObject),
+      Imm(0));
 
   // Jump to yieldPoint->resumeTarget
   bb->allocateInstr(Opcode::kBranch, nullptr, Ind(scratch, rt_off));
@@ -1586,7 +1593,7 @@ void LIRGenerator::generateExitBlocks() {
       Opcode::kLoad,
       nullptr,
       OutVReg{},
-      Ind{codegen::arch::reg_frame_pointer_loc,
+      Ind{env_->frame_base.frameBase(),
           static_cast<int32_t>(offsetof(GenDataFooter, gen))});
 
   auto* gi_store = block->allocateInstr(
@@ -1618,14 +1625,12 @@ void LIRGenerator::generateExitBlocks() {
 
   block = exit_epilogue_;
 
-  // Restore original frame pointer. Must come after rt::unlinkFrame
-  // (if present) since changing RBP makes regalloc spill slots
-  // inaccessible.
+  // Restore the stack frame base after unlinking the heap frame.
   block->allocateInstr(
       Opcode::kLoad,
       nullptr,
-      OutPhyReg{codegen::arch::reg_frame_pointer_loc},
-      Ind{codegen::arch::reg_frame_pointer_loc,
+      OutPhyReg{env_->frame_base.frameBase()},
+      Ind{env_->frame_base.frameBase(),
           static_cast<int32_t>(offsetof(GenDataFooter, originalFramePointer))});
 
   epilogue_end_ =
@@ -3887,9 +3892,7 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         auto hir_instr = &i.as<InitialYield>();
 
         Instruction* footer = bbb.appendInstr(
-            OutVReg{},
-            Opcode::kMove,
-            PhyReg{codegen::arch::reg_frame_pointer_loc});
+            OutVReg{}, Opcode::kMove, PhyReg{env_->frame_base.frameBase()});
         Instruction* gen_obj = bbb.appendInstr(
             OutVReg{},
             Opcode::kLoad,
@@ -5722,7 +5725,7 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         auto* gen_ptr = bbb.appendInstr(
             OutVReg{},
             Opcode::kLoad,
-            Ind{codegen::arch::reg_frame_pointer_loc,
+            Ind{env_->frame_base.frameBase(),
                 static_cast<int32_t>(offsetof(GenDataFooter, gen))});
         static_assert(sizeof(PyGenObject::gi_frame_state) == 1);
         auto* gi_store = bbb.appendInstr(
@@ -6738,29 +6741,20 @@ void LIRGenerator::emitLoadFrame(BasicBlockBuilder& bbb) {
         env_->asm_func,
         Imm{reinterpret_cast<uint64_t>(env_->code_rt)},
         PhyReg{codegen::arch::reg_frame_pointer_loc});
-    // Swap RBP to point at the generator data so spills go there.
-    bbb.annotateNext("Set frame pointer to GenDataFooter");
+    bbb.annotateNext("Set frame base to GenDataFooter");
     bbb.appendInstr(
-        OutPhyReg{codegen::arch::reg_frame_pointer_loc},
-        Opcode::kMove,
-        VReg{footer});
+        OutPhyReg{env_->frame_base.frameBase()}, Opcode::kMove, VReg{footer});
     env_->asm_interpreter_frame = frame;
 #if defined(Py_GIL_DISABLED) && defined(ENABLE_LIGHTWEIGHT_FRAMES)
-    // Now that FP points at the heap-allocated GenDataFooter, compute the
-    // deopt_idx address.  This must happen after the FP swap above —
-    // the kLea uses FP as its base register.
-    // TranslateOneBasicBlock reuses this for all deopt index stores.
-    //
-    // The deopt index sits at a positive offset from FP, so this is an indirect
-    // rather than a Stk operand.  A PhyLocation only reads as a stack slot when
-    // its offset is negative.
+    // The deopt index has a positive offset from the heap frame base, so it
+    // needs an indirect operand rather than a negative stack slot.
     int32_t deopt_idx_offset = static_cast<int32_t>(
         offsetof(GenDataFooter, frame_header) +
         offsetof(FrameHeader, deopt_idx));
     deopt_idx_addr_ = bbb.appendInstr(
         OutVReg{DataType::k64bit},
         Opcode::kLea,
-        Ind{codegen::arch::reg_frame_pointer_loc, deopt_idx_offset});
+        Ind{env_->frame_base.frameBase(), deopt_idx_offset});
 #endif
   } else {
 #if defined(Py_GIL_DISABLED) && defined(ENABLE_LIGHTWEIGHT_FRAMES)
@@ -7196,9 +7190,11 @@ void GenerateDeoptTrampolineBlocks(
       OutPhyReg{saved_rip_reg},
       Ind(sp_reg, frame_offset));
 
-  // For generators, restore original frame pointer while fp still points
-  // to the generator data footer.
-  if (generator_mode) {
+  // A generator whose frame base is fp arrives here with fp pointing at its
+  // data footer, so restore the original frame pointer first.
+  if (generator_mode &&
+      codegen::FrameBaseConfig::getConfig(kCoFlagsAnyGenerator).frameBase() ==
+          fp_reg) {
     constexpr auto orig_fp_off =
         static_cast<int32_t>(offsetof(GenDataFooter, originalFramePointer));
     block->allocateInstr(

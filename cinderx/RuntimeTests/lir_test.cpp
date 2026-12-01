@@ -946,7 +946,11 @@ class LIRGeneratorTest : public RuntimeTest {
         verifyPostRegAllocInvariants(lir_func.get(), verification_errors))
         << verification_errors.str();
 
-    PopulateResumeEntryBlock(resume_entry, 0);
+    PopulateResumeEntryBlock(
+        resume_entry,
+        0,
+        codegen::FrameBaseConfig::getConfig(
+            lir_func->hirFunc()->code->co_flags));
     EXPECT_TRUE(resume_entry->successors().empty());
     Instruction* dispatch = resume_entry->getLastInstr();
     ASSERT_NE(dispatch, nullptr);

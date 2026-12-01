@@ -10,33 +10,33 @@
 
 namespace cinderx::jit {
 
-// In a regular JIT function spill-data is stored at negative offsets from the
-// frame pointer and the frame pointer points into the system stack. In JIT
-// generators spilled data is still stored backwards from the frame pointer, but
-// the frame pointer points to a heap allocated block and this persists when the
-// generator is suspended.
+// JIT spill data is stored at negative offsets from the frame-base register
+// selected by FrameBaseConfig. Regular functions use the native frame pointer.
+// Generators use a heap data area that persists while suspended: x64 swaps its
+// frame pointer to the GenDataFooter, while ARM64 uses x27 and keeps x29 on the
+// native stack.
 //
 // While the content of spill data is arbitrary depending on the function, we
 // also have a few items of data about the current generator we want to access
-// quickly. We can do this via positive offsets from the frame pointer into the
-// GenDataFooter struct defined below.
+// quickly. We can do this via positive offsets from the frame-base register
+// into the GenDataFooter struct defined below.
 //
 // Together the spill data and GenDataFooter make up the complete JIT-specific
 // data needed for a generator. PyGenObject::gi_jit_data points above the _top_
 // of the spill data (i.e. at the start of the footer). This allows us to
-// easily set the frame pointer to the pointer value on generator resume.
+// easily set the selected frame-base register on generator resume.
 //
 // Both live in the generator object's own variable-length tail rather than in
 // a separate heap block, so they are freed along with the generator.  The
 // number of spill bytes is a property of the compiled code, not of any one
 // generator, and is held by CodeRuntime::spillSize().
 struct GenDataFooter {
-  // Tools which examine/walk the stack expect the following two values to be
-  // ahead of the frame pointer.
+  // Copy of the native frame record. On x64, stack walkers read it through the
+  // frame pointer while it points to this footer.
   uint64_t linkAddress{};
   uint64_t returnAddress{};
 
-  // The frame pointer that was swapped out to point to this spill-data.
+  // Native stack frame pointer of the current creation or resume invocation.
   uint64_t originalFramePointer{};
 
   // Static data specific to the current yield point. Only non-null when we are

@@ -249,6 +249,49 @@ TEST_F(LinearScanAllocatorTest, RegAllocationNoSpill) {
   }
 }
 
+#if defined(CINDER_AARCH64)
+TEST_F(LinearScanAllocatorTest, GeneratorFrameBaseIsReservedUnderPressure) {
+  for (bool is_generator : {false, true}) {
+    SCOPED_TRACE(is_generator);
+    Function function;
+    BasicBlock* entry = function.allocateBasicBlock();
+    BasicBlock* epilogue = function.allocateBasicBlock();
+    entry->addSuccessor(epilogue);
+    std::vector<Instruction*> values;
+    const int num_values = codegen::NUM_GP_REGS + 8;
+    for (int i = 0; i < num_values; i++) {
+      values.push_back(entry->allocateInstr(
+          Opcode::kMove,
+          nullptr,
+          OutVReg{DataType::k64bit},
+          Imm{static_cast<uint64_t>(i)}));
+    }
+    Instruction* sum = values.front();
+    for (int i = 1; i < num_values; i++) {
+      sum = entry->allocateInstr(
+          Opcode::kAdd,
+          nullptr,
+          OutVReg{DataType::k64bit},
+          VReg{sum},
+          VReg{values[i]});
+    }
+    entry->allocateInstr(Opcode::kReturn, nullptr, VReg{sum});
+
+    const auto config =
+        codegen::FrameBaseConfig::getConfig(is_generator ? CO_GENERATOR : 0);
+    LinearScanAllocator allocator{&function, 0, config};
+    allocator.run();
+    EXPECT_GT(allocator.getFrameSize(), 0);
+    EXPECT_EQ(allocator.getChangedRegs().has(codegen::X27), !is_generator);
+    for (const auto& interval : allocator.intervalList()) {
+      if (is_generator && interval->isRegisterAllocated()) {
+        EXPECT_NE(interval->allocatedLoc().loc, codegen::X27.loc);
+      }
+    }
+  }
+}
+#endif
+
 TEST_F(LinearScanAllocatorTest, RegAllocation) {
   Function lir_func;
   BasicBlock* entry = lir_func.allocateBasicBlock();

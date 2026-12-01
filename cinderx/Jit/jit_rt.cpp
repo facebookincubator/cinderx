@@ -930,8 +930,8 @@ std::pair<_PyInterpreterFrame*, GenDataFooter*> allocateGenAndInterpreterFrame(
         1);
 
   // Copy any data the register allocator may have spilled to the stack frame
-  // into the generator's data area. After the caller swaps the frame pointer
-  // to point to the footer, spill slot reloads will read from the generator's
+  // into the generator's data area. After the caller points the selected frame
+  // base at the footer, spill slot reloads will read from the generator's
   // memory instead of the stack. This copy ensures those reloads find the
   // correct values.
   if (spill_size > 0) {

@@ -876,4 +876,25 @@ TEST_F(LIRPostAllocRewriteTest, AdjacentIndirectStoresBecomeStorePair) {
 
 #endif // CINDER_AARCH64
 
+#if defined(CINDER_AARCH64)
+TEST_F(LIRPostAllocRewriteTest, PairedSpillsUseSelectedFrameBase) {
+  for (bool is_generator : {false, true}) {
+    SCOPED_TRACE(is_generator);
+    Function function;
+    BasicBlock* block = function.allocateBasicBlock();
+    block->allocateInstr(
+        Opcode::kLoad, nullptr, OutPhyReg{X0}, Stk{PhyLocation{-16}});
+    block->allocateInstr(
+        Opcode::kLoad, nullptr, OutPhyReg{X1}, Stk{PhyLocation{-8}});
+
+    runPostRegAllocPeephole(
+        &function, FrameBaseConfig::getConfig(is_generator ? CO_GENERATOR : 0));
+    ASSERT_EQ(block->instructions().size(), 1);
+    const Instruction* pair = block->instructions().front().get();
+    ASSERT_TRUE(pair->isLoadPair());
+    EXPECT_EQ(pair->getInput(1)->getPhyRegister(), is_generator ? X27 : X29);
+  }
+}
+#endif
+
 } // namespace cinderx::jit::lir

@@ -310,6 +310,7 @@ struct DeoptMetadata {
 class MemoryView {
  public:
   explicit MemoryView(const uint64_t* regs);
+  MemoryView(const uint64_t* regs, uintptr_t spill_base);
 
   BorrowedRef<> readBorrowed(const LiveValue& value) const;
   Ref<> readOwned(const LiveValue& value) const;
@@ -318,6 +319,7 @@ class MemoryView {
 
  private:
   const uint64_t* regs_;
+  uintptr_t spill_base_;
 
   // Objects materialized for primitive live values, keyed by the value they
   // came from.  Holds a reference for as long as this view is alive.

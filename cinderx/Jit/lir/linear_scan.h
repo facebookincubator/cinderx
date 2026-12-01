@@ -160,7 +160,10 @@ class LinearScanAllocator : public RegisterAllocator {
  public:
   using IntervalList = std::vector<std::unique_ptr<LiveInterval>>;
 
-  explicit LinearScanAllocator(Function* func, int reserved_stack_space = 0);
+  explicit LinearScanAllocator(
+      Function* func,
+      int reserved_stack_space = 0,
+      codegen::FrameBaseConfig frame_base = {});
 
   void run() override;
 
@@ -311,6 +314,7 @@ class LinearScanAllocator : public RegisterAllocator {
       std::unique_ptr<CopyGraphWithOperand> false_copies);
 
   Function* func_;
+  codegen::PhyRegisterSet reserved_regs_;
 
   // Allocator-local IDs and dense state for virtual registers.
   UnorderedMap<const Operand*, RegAllocVRegId> vreg_ids_;

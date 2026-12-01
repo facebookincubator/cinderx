@@ -47,9 +47,8 @@ struct Environ {
   // named by their (negative) FP offset but are much cheaper to address
   // through SP, so translators consult this to pick a base.
   //
-  // Always kSpPositionUnknown for generators: they re-point FP at the
-  // heap-allocated GenDataFooter, so FP and SP no longer address the same
-  // memory region and no delta between them exists. See is_generator.
+  // Always kSpPositionUnknown for generators: their frame base addresses the
+  // heap-allocated GenDataFooter rather than the native stack.
   int32_t sp_to_fp_delta{arch::kSpPositionUnknown};
 #endif
 
@@ -322,6 +321,10 @@ struct Environ {
 
   // True if the function being compiled is a generator or coroutine.
   bool is_generator{false};
+
+  // Register that stack slots and the generator data footer are addressed
+  // from.
+  FrameBaseConfig frame_base;
 
 #if defined(CINDER_AARCH64)
   // Constant pool for large immediate values. translateMovConstPool populates

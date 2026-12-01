@@ -151,10 +151,10 @@ bool isScratchRegister(PhyLocation loc) {
 }
 
 std::optional<std::pair<PhyLocation, int32_t>> pairMemoryLocation(
-    const Operand* operand) {
+    const Operand* operand,
+    codegen::FrameBaseConfig frame_base) {
   if (operand->isStack()) {
-    return std::make_pair(
-        codegen::arch::reg_frame_pointer_loc, operand->getStackSlot().loc);
+    return std::make_pair(frame_base.frameBase(), operand->getStackSlot().loc);
   }
   if (operand->isInd()) {
     MemoryIndirect* ind = operand->getMemoryIndirect();
@@ -171,7 +171,9 @@ std::optional<std::pair<PhyLocation, int32_t>> pairMemoryLocation(
   return std::nullopt;
 }
 
-std::optional<PairCandidate> describePairCandidate(const Instruction* instr) {
+std::optional<PairCandidate> describePairCandidate(
+    const Instruction* instr,
+    codegen::FrameBaseConfig frame_base) {
   // Can only pair Load-Load and Store-Store.
   if (!instr->isLoad() && !instr->isStore()) {
     return std::nullopt;
@@ -200,7 +202,7 @@ std::optional<PairCandidate> describePairCandidate(const Instruction* instr) {
   }
 
   if (out->isReg()) {
-    auto loc = pairMemoryLocation(in);
+    auto loc = pairMemoryLocation(in, frame_base);
     if (!loc.has_value()) {
       return std::nullopt;
     }
@@ -208,7 +210,7 @@ std::optional<PairCandidate> describePairCandidate(const Instruction* instr) {
   }
 
   if (in->isReg()) {
-    auto loc = pairMemoryLocation(out);
+    auto loc = pairMemoryLocation(out, frame_base);
     if (!loc.has_value()) {
       return std::nullopt;
     }
@@ -228,7 +230,9 @@ std::optional<PairCandidate> describePairCandidate(const Instruction* instr) {
 // about ordering without needing an aliasing check — nothing runs in between,
 // so the only reordering is between the two accesses themselves, and they
 // cover disjoint memory.
-void pairAdjacentMemoryOps(BasicBlock* block) {
+void pairAdjacentMemoryOps(
+    BasicBlock* block,
+    codegen::FrameBaseConfig frame_base) {
   auto& instrs = block->instructions();
 
   for (auto it = instrs.begin(); it != instrs.end();) {
@@ -237,8 +241,8 @@ void pairAdjacentMemoryOps(BasicBlock* block) {
       break;
     }
 
-    auto first_desc = describePairCandidate(it->get());
-    auto second_desc = describePairCandidate(second->get());
+    auto first_desc = describePairCandidate(it->get(), frame_base);
+    auto second_desc = describePairCandidate(second->get(), frame_base);
     if (!first_desc.has_value() || !second_desc.has_value() ||
         !first_desc->isAdjacentLoad(*second_desc)) {
       ++it;
@@ -1769,9 +1773,11 @@ void PostRegAllocRewrite::registerRewrites() {
 }
 
 #if defined(CINDER_AARCH64)
-void runPostRegAllocPeephole(Function* func) {
+void runPostRegAllocPeephole(
+    Function* func,
+    codegen::FrameBaseConfig frame_base) {
   for (auto& block : func->basicBlocks()) {
-    pairAdjacentMemoryOps(block);
+    pairAdjacentMemoryOps(block, frame_base);
   }
 }
 #endif

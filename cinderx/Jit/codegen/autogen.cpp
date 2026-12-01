@@ -125,13 +125,19 @@ arch::Gp getReg(const lir::Operand* operand) {
   JIT_ABORT("Unexpected operand size {}", size);
 }
 
+// Returns the register that stack slots are addressed from.
+arch::Gp getFrameBaseReg(FrameBaseConfig frame_base) {
+  return AutoTranslator::getGp(DataType::k64bit, frame_base.frameBase());
+}
+
 // Returns an arch::Mem for a given memory operand (stack, mem, or indirect).
-arch::Mem getMem(const lir::Operand* operand) {
+arch::Mem getMem(const lir::Operand* operand, FrameBaseConfig frame_base) {
 #if defined(CINDER_X86_64)
   size_t size = operand->sizeInBytes();
   asmjit::x86::Mem memptr;
   if (operand->isStack()) {
-    memptr = asmjit::x86::ptr(asmjit::x86::rbp, operand->getStackSlot().loc);
+    memptr = asmjit::x86::ptr(
+        getFrameBaseReg(frame_base), operand->getStackSlot().loc);
   } else if (operand->isMem()) {
     memptr = asmjit::x86::ptr(
         reinterpret_cast<uint64_t>(operand->getMemoryAddress()));
@@ -148,7 +154,7 @@ arch::Mem getMem(const lir::Operand* operand) {
   }
   int32_t loc = operand->getStackSlot().loc;
   JIT_CHECK(loc >= -256 && loc < 256, "Stack slot out of range");
-  return arch::ptr_offset(arch::fp, loc);
+  return arch::ptr_offset(getFrameBaseReg(frame_base), loc);
 #else
   CINDER_UNSUPPORTED
   return arch::Mem();
@@ -195,7 +201,8 @@ asmjit::a64::Mem getStackSlotPtr(
       return opt.value();
     }
   }
-  return ptr_resolve(env->as, arch::fp, loc, scratch, access_size);
+  return ptr_resolve(
+      env->as, getFrameBaseReg(env->frame_base), loc, scratch, access_size);
 }
 
 #endif
@@ -584,7 +591,7 @@ void translateSelect(Environ* env, const Instruction* instr) {
   } else if (false_op->isReg()) {
     as->mov(output, getReg(false_op));
   } else {
-    as->mov(output, getMem(false_op));
+    as->mov(output, getMem(false_op, env->frame_base));
   }
 
   auto condition = getReg(instr->getInput(0));
@@ -598,7 +605,7 @@ void translateSelect(Environ* env, const Instruction* instr) {
   if (true_op->isReg()) {
     as->cmovnz(output, getReg(true_op));
   } else {
-    as->cmovnz(output, getMem(true_op));
+    as->cmovnz(output, getMem(true_op, env->frame_base));
   }
 #elif defined(CINDER_AARCH64)
   auto* as = env->as;
@@ -692,13 +699,13 @@ void emitLoadResumedYieldInputs(
   arch::Builder* as = env->as;
 #if defined(CINDER_X86_64)
   PhyLocation tstate = instr->getInput(0)->getStackSlot();
-  as->mov(x86::ptr(x86::rbp, tstate.loc), tstate_reg);
+  as->mov(x86::ptr(getFrameBaseReg(env->frame_base), tstate.loc), tstate_reg);
 
   const lir::Operand* target = instr->output();
 
   if (target->isStack()) {
     as->mov(
-        x86::ptr(x86::rbp, target->getStackSlot().loc),
+        x86::ptr(getFrameBaseReg(env->frame_base), target->getStackSlot().loc),
         x86::gpq(sent_in_source_loc.loc));
     return;
   }
@@ -774,7 +781,9 @@ void translateLoadThreadState(Environ* env, const Instruction* instr) {
   }
 
   if (output->isStack()) {
-    as->mov(x86::ptr(x86::rbp, output->getStackSlot().loc), dst);
+    as->mov(
+        x86::ptr(getFrameBaseReg(env->frame_base), output->getStackSlot().loc),
+        dst);
   }
 
 #elif defined(CINDER_AARCH64)
@@ -824,7 +833,7 @@ void translateStoreGenYieldPoint(Environ* env, const Instruction* instr) {
       env,
       instr,
       env->pending_yield_resume_label,
-      x86::rbp,
+      getFrameBaseReg(env->frame_base),
       scratch_r,
       false);
 #elif defined(CINDER_AARCH64)
@@ -836,7 +845,7 @@ void translateStoreGenYieldPoint(Environ* env, const Instruction* instr) {
       env,
       instr,
       env->pending_yield_resume_label,
-      arch::fp,
+      getFrameBaseReg(env->frame_base),
       scratch_r,
       false);
 #else
@@ -854,7 +863,7 @@ void translateStoreGenYieldFromPoint(Environ* env, const Instruction* instr) {
       env,
       instr,
       env->pending_yield_resume_label,
-      x86::rbp,
+      getFrameBaseReg(env->frame_base),
       scratch_r,
       true);
 #elif defined(CINDER_AARCH64)
@@ -866,7 +875,7 @@ void translateStoreGenYieldFromPoint(Environ* env, const Instruction* instr) {
       env,
       instr,
       env->pending_yield_resume_label,
-      arch::fp,
+      getFrameBaseReg(env->frame_base),
       scratch_r,
       true);
 #else
@@ -963,7 +972,10 @@ void translateEpilogueEnd(Environ* env, const Instruction* instr) {
     // Move return value to ABI return register
     if (is_double) {
       if (ret_val->isStack()) {
-        as->movsd(x86::xmm0, x86::ptr(x86::rbp, ret_val->getStackSlot().loc));
+        as->movsd(
+            x86::xmm0,
+            x86::ptr(
+                getFrameBaseReg(env->frame_base), ret_val->getStackSlot().loc));
       } else if (
           ret_val->isReg() &&
           ret_val->getPhyRegister().loc != arch::reg_double_return_loc.loc) {
@@ -972,7 +984,10 @@ void translateEpilogueEnd(Environ* env, const Instruction* instr) {
       }
     } else {
       if (ret_val->isStack()) {
-        as->mov(x86::rax, x86::ptr(x86::rbp, ret_val->getStackSlot().loc));
+        as->mov(
+            x86::rax,
+            x86::ptr(
+                getFrameBaseReg(env->frame_base), ret_val->getStackSlot().loc));
       } else if (
           ret_val->isReg() &&
           ret_val->getPhyRegister().loc != arch::reg_general_return_loc.loc) {
@@ -1252,13 +1267,7 @@ void translateSetupFrame(Environ* env, const Instruction*) {
       a64::sp,
       a64::sp,
       static_cast<uint64_t>(env->resume_frame_total_size));
-  // A generator's body runs with FP pointing at its heap-allocated
-  // GenDataFooter rather than at the machine stack (see
-  // LIRGenerator::emitLoadFrame), so there is no delta to track and SP-relative
-  // frame slots would address unrelated memory. The FP swap already invalidates
-  // the delta via the SP/FP write guard in AutoTranslator::translateInstr, but
-  // never establish one in the first place so that a future change which
-  // re-establishes it mid-body can't silently resurrect the hazard.
+  // Generator data lives on the heap, so its slots cannot use SP addressing.
   env->sp_to_fp_delta = env->is_generator ? arch::kSpPositionUnknown
                                           : env->resume_frame_total_size;
   env->addAnnotation(std::string("Allocate stack frame"), alloc_cursor);
@@ -1310,6 +1319,9 @@ void translateSetupFrame(Environ* env, const Instruction*) {
     }
   }
   env->addAnnotation(std::string("Save callee-saved registers"), save_cursor);
+  if (env->frame_base.frameBase() != arch::reg_frame_pointer_loc) {
+    as->mov(getFrameBaseReg(env->frame_base), arch::fp);
+  }
 #else
   CINDER_UNSUPPORTED
 #endif
@@ -1426,12 +1438,11 @@ getPairPtr(Environ* env, PhyLocation base_reg, int32_t offset) {
     return (off & (kPointerSize - 1)) == 0 && Support::isInt7(off >> 3);
   };
 
-  if (base_reg == arch::reg_frame_pointer_loc) {
+  if (base_reg == env->frame_base.frameBase()) {
     if (env->sp_to_fp_delta != arch::kSpPositionUnknown) {
       // pairMemoryLocation() reports the same base for real frame slots and for
-      // genuine FP-relative indirects (which a generator uses to reach its
-      // GenDataFooter). Only the former may be rewritten, and the delta is only
-      // ever known while FP is a real frame pointer, so assert that here.
+      // frame-base-relative indirects into a generator footer. Only the former
+      // may be rewritten, and the delta is only known for native stack data.
       JIT_DCHECK(
           offset < 0,
           "Frame slot offsets must be negative FP offsets, got {}",
@@ -1866,7 +1877,10 @@ void translateLea(Environ* env, const Instruction* instr) {
 
   if (input->isStack()) {
     arch::add_signed_immediate(
-        as, getGpOrSP(output), arch::fp, input->getStackSlot().loc);
+        as,
+        getGpOrSP(output),
+        getFrameBaseReg(env->frame_base),
+        input->getStackSlot().loc);
   } else if (input->isMem()) {
     auto address = reinterpret_cast<uint64_t>(input->getMemoryAddress());
     as->mov(getGpOrSP(output), address);
@@ -2307,7 +2321,11 @@ void translateSext(Environ* env, const Instruction* instr) {
       as->ldrsw(
           output,
           arch::ptr_resolve(
-              as, arch::fp, loc, arch::reg_scratch_0, arch::AccessSize::k32));
+              as,
+              getFrameBaseReg(env->frame_base),
+              loc,
+              arch::reg_scratch_0,
+              arch::AccessSize::k32));
     } else {
       JIT_THROW("Unsupported operand type for '{}'", *instr);
     }
@@ -2733,9 +2751,8 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
 
 #if defined(CINDER_AARCH64)
   // Addressing frame slots through SP is only valid while SP and FP both hold
-  // their frame positions, so writing either one gives up on it. Generators
-  // are the reason this is not just a prologue/epilogue concern: they re-point
-  // FP at the heap-allocated GenDataFooter partway through the function.
+  // their frame positions, so writing either one gives up on it. Generator
+  // slots are addressed from the heap through x27 and never through SP.
   // Translators that re-establish a known position (kSetupFrame, kPush, kPop)
   // do so after this runs.
   if (instr->getNumOutputs() > 0) {
@@ -2827,7 +2844,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       if (input->isLabel()) {
         translateLeaLabel(env, instr);
       } else {
-        env->as->lea(getReg(output), getMem(input));
+        env->as->lea(getReg(output), getMem(input, env->frame_base));
       }
       return;
     }
@@ -2851,7 +2868,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
         if (input->isReg()) {
           env->as->mov(output_reg, getReg(input));
         } else {
-          env->as->mov(output_reg, getMem(input));
+          env->as->mov(output_reg, getMem(input, env->frame_base));
         }
         return;
       }
@@ -2859,7 +2876,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       if (input->isReg()) {
         env->as->movzx(getReg(output), getReg(input));
       } else {
-        env->as->movzx(getReg(output), getMem(input));
+        env->as->movzx(getReg(output), getMem(input, env->frame_base));
       }
       return;
     }
@@ -2879,7 +2896,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
         if (input->isReg()) {
           env->as->movsxd(getReg(output), getReg(input));
         } else {
-          env->as->movsxd(getReg(output), getMem(input));
+          env->as->movsxd(getReg(output), getMem(input, env->frame_base));
         }
         return;
       }
@@ -2887,7 +2904,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       if (input->isReg()) {
         env->as->movsx(getReg(output), getReg(input));
       } else {
-        env->as->movsx(getReg(output), getMem(input));
+        env->as->movsx(getReg(output), getMem(input, env->frame_base));
       }
       return;
     }
@@ -2905,13 +2922,13 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
         if (in2->isReg()) {
           env->as->idiv(getReg(in0), getReg(in1), getReg(in2));
         } else {
-          env->as->idiv(getReg(in0), getReg(in1), getMem(in2));
+          env->as->idiv(getReg(in0), getReg(in1), getMem(in2, env->frame_base));
         }
       } else {
         if (in1->isReg()) {
           env->as->idiv(getReg(in0), getReg(in1));
         } else {
-          env->as->idiv(getReg(in0), getMem(in1));
+          env->as->idiv(getReg(in0), getMem(in1, env->frame_base));
         }
       }
       return;
@@ -2927,13 +2944,13 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
         if (in2->isReg()) {
           env->as->div(getReg(in0), getReg(in1), getReg(in2));
         } else {
-          env->as->div(getReg(in0), getReg(in1), getMem(in2));
+          env->as->div(getReg(in0), getReg(in1), getMem(in2, env->frame_base));
         }
       } else {
         if (in1->isReg()) {
           env->as->div(getReg(in0), getReg(in1));
         } else {
-          env->as->div(getReg(in0), getMem(in1));
+          env->as->div(getReg(in0), getMem(in1, env->frame_base));
         }
       }
       return;
@@ -2946,7 +2963,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       } else if (input->isImm()) {
         env->as->push(getImm(input));
       } else {
-        env->as->push(getMem(input));
+        env->as->push(getMem(input, env->frame_base));
       }
       return;
     }
@@ -2956,7 +2973,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       if (output->isReg()) {
         env->as->pop(getReg(output));
       } else {
-        env->as->pop(getMem(output));
+        env->as->pop(getMem(output, env->frame_base));
       }
       return;
     }
@@ -3003,7 +3020,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       auto* input = instr->getInput(0);
 
       if (isMemoryMoveOperand(input)) {
-        env->as->inc(getMem(input));
+        env->as->inc(getMem(input, env->frame_base));
       } else {
         env->as->inc(getReg(input));
       }
@@ -3013,7 +3030,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       auto* input = instr->getInput(0);
 
       if (isMemoryMoveOperand(input)) {
-        env->as->dec(getMem(input));
+        env->as->dec(getMem(input, env->frame_base));
       } else {
         env->as->dec(getReg(input));
       }
@@ -3116,7 +3133,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
           env->as->mov(getReg(output), asmjit::Imm(-input->getConstant()));
         } else {
           if (input->isStack()) {
-            env->as->mov(getReg(output), getMem(input));
+            env->as->mov(getReg(output), getMem(input, env->frame_base));
           } else {
             env->as->mov(getReg(output), getReg(input));
           }
@@ -3133,7 +3150,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
         env->as->mov(getReg(output), asmjit::Imm(~input->getConstant()));
       } else {
         if (input->isStack()) {
-          env->as->mov(getReg(output), getMem(input));
+          env->as->mov(getReg(output), getMem(input, env->frame_base));
         } else {
           env->as->mov(getReg(output), getReg(input));
         }
@@ -3182,7 +3199,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
         if (in1->isImm()) {
           emitOp(getReg(output), getImm(in1));
         } else if (in1->isStack()) {
-          emitOp(getReg(output), getMem(in1));
+          emitOp(getReg(output), getMem(in1, env->frame_base));
         } else {
           emitOp(getReg(output), getReg(in1));
         }
@@ -3193,7 +3210,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
         if (in1->isImm()) {
           emitOp(getReg(in0), getImm(in1));
         } else if (in1->isStack()) {
-          emitOp(getReg(in0), getMem(in1));
+          emitOp(getReg(in0), getMem(in1, env->frame_base));
         } else {
           emitOp(getReg(in0), getReg(in1));
         }
@@ -3215,7 +3232,8 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       if (input->isReg()) {
         env->as->cvtsi2sd(getVecD(instr->output()), getReg(input));
       } else {
-        env->as->cvtsi2sd(getVecD(instr->output()), getMem(input));
+        env->as->cvtsi2sd(
+            getVecD(instr->output()), getMem(input, env->frame_base));
       }
       return;
     }
@@ -3248,7 +3266,7 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       } else if (input->isLabel()) {
         env->as->call(getLabel(env, input));
       } else if (input->isStack()) {
-        env->as->call(getMem(input));
+        env->as->call(getMem(input, env->frame_base));
       } else {
         env->as->call(getReg(input));
       }
@@ -3334,9 +3352,9 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       }
 
       if (output->isVecD()) {
-        env->as->movsd(getVecD(output), getMem(input));
+        env->as->movsd(getVecD(output), getMem(input, env->frame_base));
       } else {
-        env->as->mov(getReg(output), getMem(input));
+        env->as->mov(getReg(output), getMem(input, env->frame_base));
       }
 
       return;
@@ -3369,11 +3387,11 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       }
 
       if (input->isReg() && input->isVecD()) {
-        env->as->movsd(getMem(output), getVecD(input));
+        env->as->movsd(getMem(output, env->frame_base), getVecD(input));
       } else if (input->isReg()) {
-        env->as->mov(getMem(output), getReg(input));
+        env->as->mov(getMem(output, env->frame_base), getReg(input));
       } else if (input->isImm()) {
-        env->as->mov(getMem(output), getImm(input));
+        env->as->mov(getMem(output, env->frame_base), getImm(input));
       } else {
         JIT_THROW("Store input must be Reg or Imm, have '{}'", *instr);
       }

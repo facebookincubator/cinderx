@@ -2,13 +2,17 @@
 #include <gtest/gtest.h>
 
 #include "cinderx/Common/ref.h"
+#include "cinderx/Jit/compiled_function.h"
 #include "cinderx/Jit/compiler.h"
 #include "cinderx/Jit/context.h"
 #include "cinderx/Jit/frame.h"
+#include "cinderx/Jit/gen_data_footer.h"
 #include "cinderx/Jit/generators_rt.h"
 #include "cinderx/Jit/pyjit.h"
+#include "cinderx/Jit/stack_walk.h"
 #include "cinderx/RuntimeTests/fixtures.h"
 
+#include <cstdint>
 #include <memory>
 
 namespace cinderx {
@@ -49,6 +53,20 @@ class FrameIPTest : public RuntimeTest {
 };
 
 namespace {
+
+#if defined(CINDER_AARCH64)
+[[maybe_unused]] PyObject* callCheckingGeneratorFrameBase(
+    unaryfunc operation,
+    PyObject* object) {
+  constexpr uintptr_t kCallerValue = 0x123456789abcdef;
+  register uintptr_t caller_value asm("x27") = kCallerValue;
+  asm volatile("" : "+r"(caller_value));
+  PyObject* result = operation(object);
+  asm volatile("" : "+r"(caller_value));
+  EXPECT_EQ(caller_value, kCallerValue);
+  return result;
+}
+#endif
 
 // Each function below reports the line it is stopped at relative to its own
 // `def`, so the expected value stays correct no matter where in this file the
@@ -149,9 +167,7 @@ TEST_F(FrameIPTest, ReifyingRunningJitGeneratorReportsLineBeingExecuted) {
 #endif
 }
 
-// A resumed generator runs with the frame pointer aimed at its heap-allocated
-// data, so reaching the frame that called it means walking through a frame
-// record that does not live on the stack.
+// Reification must reach the caller through a running generator.
 TEST_F(FrameIPTest, ReifyingJitFrameBelowRunningGeneratorReportsItsOwnLine) {
   runCode(kSource);
   compile("calls_generator");
@@ -159,5 +175,110 @@ TEST_F(FrameIPTest, ReifyingJitFrameBelowRunningGeneratorReportsItsOwnLine) {
 
   EXPECT_TRUE(isIntEquals(call("calls_generator"), 2));
 }
+
+#if CINDER_CAN_IDENTIFY_JIT_FRAMES
+TEST_F(FrameIPTest, RunningJitGeneratorKeepsNativeFramePointerOnStack) {
+  if constexpr (kBuildArch != Arch::kAarch64) {
+    SKIP("Requires ARM64 native generator frame pointers");
+  }
+
+  runCode(R"(
+def generator():
+    yield probe()
+    yield probe()
+)");
+  Ref<PyFunctionObject> func{getGlobal("generator")};
+  static PyMethodDef probe_def = {
+      "probe",
+      [](PyObject* self, PyObject*) -> PyObject* {
+        auto* func =
+            static_cast<PyFunctionObject*>(PyCapsule_GetPointer(self, nullptr));
+        if (func == nullptr) {
+          return nullptr;
+        }
+        auto* ctx = static_cast<Context*>(getModuleState()->jit_context.get());
+        Ref<CompiledFunction> compiled =
+            Ref<CompiledFunction>::create(ctx->lookupFunc(func));
+        EXPECT_NE(compiled, nullptr);
+        if (compiled == nullptr) {
+          Py_RETURN_NONE;
+        }
+
+        _PyInterpreterFrame* frame = currentFrame(PyThreadState_Get());
+        EXPECT_NE(frame, nullptr);
+        if (frame == nullptr) {
+          Py_RETURN_NONE;
+        }
+        EXPECT_EQ(frame->owner, FRAME_OWNED_BY_GENERATOR);
+        if (frame->owner != FRAME_OWNED_BY_GENERATOR) {
+          Py_RETURN_NONE;
+        }
+        GenDataFooter* footer =
+            jitGenDataFooter(_PyGen_GetGeneratorFromFrame(frame));
+        const StackBounds bounds = StackWalk::currentStackBounds();
+        EXPECT_TRUE(bounds.known());
+        EXPECT_FALSE(bounds.contains(footer, sizeof(*footer)));
+        EXPECT_TRUE(bounds.contains(
+            reinterpret_cast<const void*>(footer->originalFramePointer),
+            sizeof(StackFrame)));
+
+        const auto code = compiled->codeBuffer();
+        const uintptr_t code_start = reinterpret_cast<uintptr_t>(code.data());
+        const void* generator_fp = nullptr;
+        WalkResult result =
+            StackWalk::walkSelf([&](const void* frame_pointer, const void* pc) {
+              const uintptr_t address = reinterpret_cast<uintptr_t>(pc);
+              if (address < code_start || address - code_start >= code.size()) {
+                return true;
+              }
+              generator_fp = frame_pointer;
+              return false;
+            });
+        EXPECT_EQ(result, WalkResult::Completed);
+        EXPECT_NE(generator_fp, nullptr);
+        if (generator_fp != nullptr) {
+          EXPECT_TRUE(bounds.contains(generator_fp, sizeof(StackFrame)))
+              << "Generator FP: " << generator_fp
+              << ", heap footer: " << footer;
+          EXPECT_EQ(
+              reinterpret_cast<uintptr_t>(generator_fp),
+              footer->originalFramePointer);
+        }
+        return PyLong_FromLong(42);
+      },
+      METH_NOARGS,
+      nullptr};
+  Ref<> capsule = Ref<>::steal(PyCapsule_New(func.get(), nullptr, nullptr));
+  ASSERT_NE(capsule, nullptr);
+  Ref<> probe = Ref<>::steal(PyCFunction_New(&probe_def, capsule));
+  ASSERT_NE(probe, nullptr);
+  ASSERT_EQ(PyDict_SetItemString(func->func_globals, "probe", probe), 0);
+  compile("generator");
+
+#if defined(CINDER_AARCH64)
+  Ref<> gen =
+      Ref<>::steal(callCheckingGeneratorFrameBase(PyObject_CallNoArgs, func));
+#else
+  Ref<> gen = call("generator");
+#endif
+  ASSERT_NE(gen, nullptr);
+  ASSERT_TRUE(JitGen_CheckAny(gen.get()));
+  for (int resume = 0; resume < 3; resume++) {
+    SCOPED_TRACE(resume);
+#if defined(CINDER_AARCH64)
+    Ref<> result =
+        Ref<>::steal(callCheckingGeneratorFrameBase(PyIter_Next, gen));
+#else
+    Ref<> result = Ref<>::steal(PyIter_Next(gen));
+#endif
+    if (resume < 2) {
+      EXPECT_TRUE(isIntEquals(result, 42));
+    } else {
+      EXPECT_EQ(result, nullptr);
+    }
+  }
+  EXPECT_FALSE(PyErr_Occurred());
+}
+#endif
 
 } // namespace cinderx

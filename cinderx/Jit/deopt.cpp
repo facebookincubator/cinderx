@@ -404,7 +404,11 @@ const char* deoptReasonName(DeoptReason reason) {
   JIT_ABORT("Invalid DeoptReason {}", static_cast<int>(reason));
 }
 
-MemoryView::MemoryView(const uint64_t* regs) : regs_{regs} {}
+MemoryView::MemoryView(const uint64_t* regs)
+    : MemoryView(regs, regs[codegen::arch::reg_frame_pointer_loc.loc]) {}
+
+MemoryView::MemoryView(const uint64_t* regs, uintptr_t spill_base)
+    : regs_{regs}, spill_base_{spill_base} {}
 
 BorrowedRef<> MemoryView::readBorrowed(const LiveValue& value) const {
   JIT_CHECK(
@@ -463,9 +467,7 @@ uint64_t MemoryView::readRaw(const LiveValue& value) const {
   if (loc.isRegister()) {
     return regs_[loc.loc];
   }
-  uint64_t frame_pointer = regs_[codegen::arch::reg_frame_pointer_loc.loc];
-  // loc.loc is relative offset from RBP (i.e. negative as stack grows down)
-  return *(reinterpret_cast<uint64_t*>(frame_pointer + loc.loc));
+  return *(reinterpret_cast<uint64_t*>(spill_base_ + loc.loc));
 }
 
 Ref<> profileDeopt(const DeoptMetadata& meta, const MemoryView& mem) {
@@ -519,11 +521,14 @@ void reifyGeneratorFrame(
     const DeoptFrameMetadata& frame_meta,
     const void* base) {
   uint64_t regs[codegen::NUM_GP_REGS]{};
-  regs[codegen::arch::reg_frame_pointer_loc.loc] =
-      reinterpret_cast<uint64_t>(base);
   constexpr bool force_deopt = false;
   // Generators are never inlined, so one frame is the whole deopt.
-  reifyFrameImpl(frame, meta, frame_meta, force_deopt, MemoryView{regs});
+  reifyFrameImpl(
+      frame,
+      meta,
+      frame_meta,
+      force_deopt,
+      MemoryView{regs, reinterpret_cast<uintptr_t>(base)});
 }
 
 void releaseRefs(const DeoptMetadata& meta, const MemoryView& mem) {
@@ -552,9 +557,7 @@ void releaseRefs(const DeoptMetadata& meta, const MemoryView& mem) {
 
 void releaseRefs(const DeoptMetadata& meta, const void* base) {
   uint64_t regs[codegen::NUM_GP_REGS]{};
-  regs[codegen::arch::reg_frame_pointer_loc.loc] =
-      reinterpret_cast<uint64_t>(base);
-  releaseRefs(meta, MemoryView{regs});
+  releaseRefs(meta, MemoryView{regs, reinterpret_cast<uintptr_t>(base)});
 }
 
 void releaseGeneratorOwnedRefs(const DeoptMetadata& meta, const void* base) {
@@ -784,8 +787,7 @@ void visitLiveDeferredRefs(
     [[maybe_unused]] gcvisitobjects_t visit) {
 #ifdef Py_GIL_DISABLED
   uint64_t regs[codegen::NUM_GP_REGS]{};
-  regs[codegen::arch::reg_frame_pointer_loc.loc] = frame_base;
-  MemoryView mem{regs};
+  MemoryView mem{regs, frame_base};
 
   auto visit_live_value = [&](const LiveValue& live_value) {
     if (live_value.ref_kind != hir::RefKind::kOwned ||

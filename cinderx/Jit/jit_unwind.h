@@ -35,10 +35,10 @@ namespace cinderx::jit {
 //   `generateFunctionEntry` / `translatePrologue`), and the FDE's prologue
 //   rows describe exactly that sequence.  The resulting rule
 //   (CFA = frame pointer + 16, saved frame pointer at CFA-16, return address
-//   at CFA-8) also holds for generator bodies: after the frame-pointer swap
-//   the heap-allocated `GenDataFooter` carries `linkAddress` /
-//   `returnAddress` ahead of the frame pointer, so it reads as a frame
-//   record.  Deopt exit stubs preserve the frame pointer.
+//   at CFA-8) also holds for generator bodies. AArch64 keeps a native stack
+//   frame pointer and uses a separate register for heap data. On x86-64 the
+//   heap-allocated `GenDataFooter` carries `linkAddress` / `returnAddress`
+//   and reads as a frame record. Deopt exit stubs preserve the frame pointer.
 // - The emitted size is independent of the output buffer's address (padding
 //   is relative to the start of the frame), and a size mismatch fails closed
 //   instead of asserting: unwind registration must never fail a compile.

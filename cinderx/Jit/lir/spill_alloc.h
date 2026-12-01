@@ -38,7 +38,10 @@ namespace cinderx::jit::lir {
 // callee-saved registers ever need to be preserved.
 class SpillAllocator : public RegisterAllocator {
  public:
-  explicit SpillAllocator(Function* func, int reserved_stack_space = 0);
+  explicit SpillAllocator(
+      Function* func,
+      int reserved_stack_space = 0,
+      codegen::FrameBaseConfig frame_base = {});
 
   void run() override;
 
@@ -65,7 +68,7 @@ class SpillAllocator : public RegisterAllocator {
   // value's home slot.
   void rewriteBind(BasicBlock* block, instr_iter_t iter);
 
-  // Handle a generator frame migration into the frame data-base register
+  // Handle a generator frame migration into the frame-base register
   // (`iter`).  There are two kinds:
   //  - Forward (`Move fp, <footer vreg>`): the machine-stack frame is swapped
   //    for the heap generator frame.  The result of the preceding frame-setup
@@ -112,6 +115,7 @@ class SpillAllocator : public RegisterAllocator {
       bool is_fp);
 
   Function* func_;
+  codegen::FrameBaseConfig frame_base_;
 
   int initial_max_stack_slot_;
   int max_stack_slot_;

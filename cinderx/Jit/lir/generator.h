@@ -468,7 +468,10 @@ class LIRGenerator {
 // with post-regalloc instructions. This block uses only physical registers and
 // handles: prologue, frame setup, saving caller state into GenDataFooter, and
 // dispatching to the yield point's resume target.
-void PopulateResumeEntryBlock(BasicBlock* bb, Py_ssize_t gi_jit_data_offset);
+void PopulateResumeEntryBlock(
+    BasicBlock* bb,
+    Py_ssize_t gi_jit_data_offset,
+    codegen::FrameBaseConfig frame_base);
 
 // Populate the entry block with post-regalloc LIR instructions that load
 // arguments from the vectorcall args array into their assigned registers.

@@ -36,8 +36,10 @@ struct LiveRangeCompare {
   }
 };
 
-void markDisallowedRegisters(std::span<LIRLocation> locs) {
-  auto disallowed_registers = DISALLOWED_REGISTERS;
+void markDisallowedRegisters(
+    std::span<LIRLocation> locs,
+    PhyRegisterSet reserved_regs) {
+  auto disallowed_registers = DISALLOWED_REGISTERS | reserved_regs;
   while (!disallowed_registers.empty()) {
     auto reg = disallowed_registers.getFirst();
     disallowed_registers.removeFirst();
@@ -359,8 +361,10 @@ RegallocBlockState::RegallocBlockState(
 
 LinearScanAllocator::LinearScanAllocator(
     Function* func,
-    int reserved_stack_space)
+    int reserved_stack_space,
+    FrameBaseConfig frame_base)
     : func_{func},
+      reserved_regs_{frame_base.reservedRegs()},
       fixed_intervals_(NUM_REGS),
       fixed_phy_uses_(NUM_REGS),
       initial_max_stack_slot_{-reserved_stack_space},
@@ -925,7 +929,7 @@ bool LinearScanAllocator::tryAllocateFreeReg(
     }
   }
 
-  markDisallowedRegisters(freeUntilPos);
+  markDisallowedRegisters(freeUntilPos, reserved_regs_);
 
   PhyLocation reg;
   LIRLocation regFreeUntil = START_LOCATION;
@@ -1003,7 +1007,7 @@ void LinearScanAllocator::allocateBlockedReg(
     reg_inactive_intervals[allocated_loc].push_back(interval);
   }
 
-  markDisallowedRegisters(nextUsePos);
+  markDisallowedRegisters(nextUsePos, reserved_regs_);
 
   auto start = std::next(nextUsePos.begin(), is_fp ? VECD_REG_BASE : 0);
   auto end = std::prev(nextUsePos.end(), is_fp ? 0 : VECD_REG_BASE);

@@ -480,6 +480,39 @@ def test(x, y):
 }
 #endif
 
+TEST_F(ReifyFrameTest, ExplicitSpillBaseLeavesRegisterReadsUnchanged) {
+  uint64_t native_slots[] = {11, 0};
+  uint64_t heap_slots[] = {42, 0};
+  uint64_t regs[NUM_GP_REGS]{};
+  regs[arch::reg_frame_pointer_loc.loc] =
+      reinterpret_cast<uintptr_t>(native_slots + 1);
+  regs[ARGUMENT_REGS[0].loc] = 7;
+  LiveValue spilled{
+      PhyLocation{-static_cast<int>(sizeof(uint64_t))},
+      RefKind::kUncounted,
+      ValueKind::kUnsigned,
+      LiveValue::Source::kUnknown};
+  LiveValue in_register{
+      ARGUMENT_REGS[0],
+      RefKind::kUncounted,
+      ValueKind::kUnsigned,
+      LiveValue::Source::kUnknown};
+
+  MemoryView native{regs};
+  MemoryView heap{regs, reinterpret_cast<uintptr_t>(heap_slots + 1)};
+  EXPECT_EQ(native.readRaw(spilled), 11);
+  EXPECT_EQ(heap.readRaw(spilled), 42);
+  EXPECT_EQ(heap.readRaw(in_register), 7);
+  EXPECT_EQ(
+      heap.readRaw(
+          LiveValue{
+              arch::reg_frame_pointer_loc,
+              RefKind::kUncounted,
+              ValueKind::kUnsigned,
+              LiveValue::Source::kUnknown}),
+      regs[arch::reg_frame_pointer_loc.loc]);
+}
+
 TEST_F(ReifyFrameTest, ReadOwnedDoubleReinterpretsBits) {
   uint64_t regs[NUM_GP_REGS] = {};
 

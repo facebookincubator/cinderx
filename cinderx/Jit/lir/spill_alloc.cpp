@@ -34,8 +34,12 @@ bool isBlockTerminator(const Instruction* instr) {
 
 } // namespace
 
-SpillAllocator::SpillAllocator(Function* func, int reserved_stack_space)
+SpillAllocator::SpillAllocator(
+    Function* func,
+    int reserved_stack_space,
+    FrameBaseConfig frame_base)
     : func_{func},
+      frame_base_{frame_base},
       initial_max_stack_slot_{-reserved_stack_space},
       max_stack_slot_{initial_max_stack_slot_} {
   // Scratch registers are drawn only from the caller-save pool, so no
@@ -179,12 +183,11 @@ void SpillAllocator::rewriteInstr(BasicBlock* block, instr_iter_t iter) {
       !instr->isLoadPair(),
       "load pair can only be generated after register allocation");
 
-  // Generator frame migration swaps the data base between the machine stack
+  // Generator frame migration swaps the frame base between the machine stack
   // and heap data. Handle values that must cross the switch before rewriting
   // the switch's own operands.
   if ((instr->isMove() || instr->isLoad()) && instr->output()->isReg() &&
-      instr->output()->getPhyRegister() ==
-          codegen::arch::reg_frame_pointer_loc) {
+      instr->output()->getPhyRegister() == frame_base_.frameBase()) {
     handleFramePointerSwitch(block, iter);
   }
 

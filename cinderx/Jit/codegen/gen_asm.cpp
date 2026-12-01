@@ -363,10 +363,12 @@ PyObject* deoptAndResumeInInterpreter(
   PyThreadState* tstate = PyThreadState_GetUnchecked();
   bool is_instrumentation_deopt = false;
   _PyInterpreterFrame* frame = currentFrame(tstate);
-  uintptr_t fp = regs[arch::reg_frame_pointer_loc.loc];
+  const auto config =
+      FrameBaseConfig::getConfig(code_runtime->code()->co_flags);
+  const uintptr_t frame_base = regs[config.frameBase().loc];
 
-  size_t linked =
-      deepestLinkedDepth(fp, deopt_meta, deopt_meta.inline_depth(), frame);
+  size_t linked = deepestLinkedDepth(
+      frame_base, deopt_meta, deopt_meta.inline_depth(), frame);
 
   // Check JIT_FRAME_DEOPT_PATCHED on the outermost frame's header before
   // reification destroys it.
@@ -398,7 +400,7 @@ PyObject* deoptAndResumeInInterpreter(
 #endif
 
   frame = reifyLightweightFrames(
-      tstate, fp, deopt_meta, deopt_meta.inline_depth(), linked, frame);
+      tstate, frame_base, deopt_meta, deopt_meta.inline_depth(), linked, frame);
   if (frame == nullptr) {
     Py_FatalError("Cannot recover from OOM");
   }
@@ -408,7 +410,7 @@ PyObject* deoptAndResumeInInterpreter(
 
   // Shared by every frame of this deopt so that a live value referenced by
   // more than one of them is only boxed once.
-  MemoryView mem{regs};
+  MemoryView mem{regs, frame_base};
 
   // Iterate one past the inline depth because that is the caller frame.
   for (int i = deopt_meta.inline_depth(); i >= 0; i--) {
@@ -1006,6 +1008,7 @@ void* NativeGenerator::getVectorcallEntry() {
   env_.hard_exit_label = as_->newLabel();
   env_.gen_resume_entry_label = as_->newLabel();
   env_.is_generator = isGen();
+  env_.frame_base = FrameBaseConfig::getConfig(func_->code->co_flags);
 
   // Prepare the location for where our arguments will go.  This just
   // uses general purpose registers while available for non-floating
@@ -1181,11 +1184,11 @@ void* NativeGenerator::getVectorcallEntry() {
   switch (getConfig().reg_alloc) {
     case RegAllocKind::kLinearScan:
       allocator = std::make_unique<LinearScanAllocator>(
-          lir_func.get(), reserved_stack_space);
+          lir_func.get(), reserved_stack_space, env_.frame_base);
       break;
     case RegAllocKind::kSpill:
       allocator = std::make_unique<SpillAllocator>(
-          lir_func.get(), reserved_stack_space);
+          lir_func.get(), reserved_stack_space, env_.frame_base);
       break;
   }
 
@@ -1196,7 +1199,8 @@ void* NativeGenerator::getVectorcallEntry() {
   }
 
   env_.shadow_frames_and_spill_size = allocator->getFrameSize();
-  env_.changed_regs = allocator->getChangedRegs();
+  env_.changed_regs =
+      allocator->getChangedRegs() | env_.frame_base.reservedRegs();
   env_.exit_label = as_->newLabel();
   env_.can_deopt = getFunction()->canDeopt();
 
@@ -1220,7 +1224,7 @@ void* NativeGenerator::getVectorcallEntry() {
     ScopedTimer timer{
         getFunction()->compilation_phase_timer.get(),
         "Post Reg Alloc Peephole"};
-    runPostRegAllocPeephole(lir_func.get());
+    runPostRegAllocPeephole(lir_func.get(), env_.frame_base);
   }
 #endif
 
@@ -1500,8 +1504,7 @@ void NativeGenerator::generateStaticEntryPoint(
   size_t total_args = (size_t)getFunction()->numArgs();
 
   if (total_args + 1 > ARGUMENT_REGS.size()) {
-    // Capture the extra args pointer from the stack. For generators on 3.12+
-    // this must happen before frame linking replaces fp.
+    // Capture the extra args pointer above the native stack frame record.
     as_->add(a64::x10, arch::fp, arch::kFrameRecordSize);
   } else {
     as_->nop();
@@ -1733,7 +1736,7 @@ void NativeGenerator::generateCode(
         bb != nullptr,
         "Generator must have a resume entry block {}",
         lir_func_->hirFunc()->fullname);
-    lir::PopulateResumeEntryBlock(bb, env_.gi_jit_data_offset);
+    lir::PopulateResumeEntryBlock(bb, env_.gi_jit_data_offset, env_.frame_base);
     env_.block_label_map[bb] = env_.gen_resume_entry_label;
     lir_func_->basicBlocks().push_back(bb);
   }

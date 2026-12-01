@@ -128,14 +128,12 @@ const void** getIPStackAddr(_PyInterpreterFrame* frame, int frame_size) {
 // read it back from. Walk the native stack the unit lives on instead, looking
 // for the frame whose caller is the unit.
 const void** getIPStackAddr(_PyInterpreterFrame* frame, int) {
-  // The value the frame-pointer register holds while the unit runs. Resumed
-  // generators point it at their heap-allocated data so that spills survive
-  // suspension; every other unit leaves it at the base of the stack frame the
-  // interpreter frame is embedded in.
+  // Native frame record belonging to the executing unit.
   const StackFrame* unit_frame;
   if (isGeneratorFrame(frame)) {
     PyGenObject* gen = _PyGen_GetGeneratorFromFrame(frame);
-    unit_frame = reinterpret_cast<const StackFrame*>(jitGenDataFooter(gen));
+    unit_frame = reinterpret_cast<const StackFrame*>(
+        jitGenDataFooter(gen)->originalFramePointer);
   } else {
     unit_frame = reinterpret_cast<const StackFrame*>(
         getFrameBaseFromOnStackFrame(frame));
