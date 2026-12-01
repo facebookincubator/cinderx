@@ -139,6 +139,19 @@ int32_t decodeFramelessInitialExecOffset(const uint32_t* code) {
   return offset;
 }
 
+int32_t decodeX86FramelessInitialExecOffset(const uint8_t* code) {
+  const bool matches = code[0] == 0x64 && // %fs segment override
+      code[1] == 0x48 && code[2] == 0x8b && code[3] == 0x04 &&
+      code[4] == 0x25 && // movq disp32, %rax (bytes 0-8)
+      code[9] == 0xc3; // ret
+  if (!matches) {
+    return -1;
+  }
+  int32_t offset;
+  memcpy(&offset, code + 5, sizeof(offset));
+  return offset;
+}
+
 void initThreadStateOffset() {
   auto module_state = cinderx::getModuleState();
   if (module_state->tstate_offset_inited) {
@@ -153,6 +166,21 @@ void initThreadStateOffset() {
   uint8_t* ts_func = reinterpret_cast<uint8_t*>(&_PyThreadState_GetCurrent);
 
   module_state->tstate_offset = decodeInitialExecOffset(ts_func);
+  // Frameless initial-exec fallback: same TLS model as above but the getter
+  // was compiled without a frame-pointer prologue, as in optimized builds.
+  if (module_state->tstate_offset == -1) {
+    int32_t current_offset = decodeX86FramelessInitialExecOffset(ts_func);
+    if (current_offset != -1) {
+      // Verify the offset is correct by comparing against the actual function.
+      uintptr_t thread_ptr;
+      asm volatile("mov %%fs:0, %0" : "=r"(thread_ptr));
+      auto* from_offset =
+          *reinterpret_cast<PyThreadState**>(thread_ptr + current_offset);
+      if (from_offset == _PyThreadState_GetCurrent()) {
+        module_state->tstate_offset = current_offset;
+      }
+    }
+  }
 #ifdef __linux__
   if (module_state->tstate_offset != -1 &&
       !readsCurrentThreadState(module_state->tstate_offset)) {

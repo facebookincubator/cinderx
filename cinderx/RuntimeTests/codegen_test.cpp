@@ -542,4 +542,37 @@ TEST_F(CodegenTest, DecodeFramelessInitialExecTls) {
   EXPECT_EQ(decodeFramelessInitialExecOffset(no_ret), -1);
 }
 
+TEST_F(CodegenTest, DecodeX86FramelessInitialExecTls) {
+  // movq %fs:0xffffffffffffffe8, %rax
+  // ret
+  const uint8_t getter[] = {
+      0x64, 0x48, 0x8b, 0x04, 0x25, 0xe8, 0xff, 0xff, 0xff, 0xc3};
+  EXPECT_EQ(decodeX86FramelessInitialExecOffset(getter), -0x18);
+
+  // Positive offsets decode as-is.
+  const uint8_t positive[] = {
+      0x64, 0x48, 0x8b, 0x04, 0x25, 0x80, 0x09, 0x00, 0x00, 0xc3};
+  EXPECT_EQ(decodeX86FramelessInitialExecOffset(positive), 0x980);
+
+  // Framed getter: push %rbp; mov %rsp,%rbp; movq %fs:disp32,%rax.
+  const uint8_t framed[] = {
+      0x55, 0x48, 0x89, 0xe5, 0x64, 0x48, 0x8b, 0x04, 0x25, 0xe8};
+  EXPECT_EQ(decodeX86FramelessInitialExecOffset(framed), -1);
+
+  // Missing segment override: an absolute load, not a TLS one.
+  const uint8_t no_fs[] = {
+      0x90, 0x48, 0x8b, 0x04, 0x25, 0xe8, 0xff, 0xff, 0xff, 0xc3};
+  EXPECT_EQ(decodeX86FramelessInitialExecOffset(no_fs), -1);
+
+  // Loads into a register other than %rax.
+  const uint8_t rcx[] = {
+      0x64, 0x48, 0x8b, 0x0c, 0x25, 0xe8, 0xff, 0xff, 0xff, 0xc3};
+  EXPECT_EQ(decodeX86FramelessInitialExecOffset(rcx), -1);
+
+  // Missing trailing ret: could be a prefix of a longer function.
+  const uint8_t no_ret[] = {
+      0x64, 0x48, 0x8b, 0x04, 0x25, 0xe8, 0xff, 0xff, 0xff, 0x90};
+  EXPECT_EQ(decodeX86FramelessInitialExecOffset(no_ret), -1);
+}
+
 } // namespace cinderx::jit::codegen

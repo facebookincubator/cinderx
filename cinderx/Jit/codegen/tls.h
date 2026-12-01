@@ -29,6 +29,13 @@ int32_t decodeInitialExecOffset(const uint8_t* code);
 // Returns the TPIDR_EL0-relative offset ((hi << 12) + lo), or -1 if `code`
 // doesn't match. Pure word matching, so it is testable on any host.
 int32_t decodeFramelessInitialExecOffset(const uint32_t* code);
+
+// Decode the x86-64 frameless initial-exec form of _PyThreadState_GetCurrent:
+//   movq %fs:disp32, %rax
+//   ret
+// Returns the %fs-relative offset (disp32), or -1 if `code` doesn't match.
+// Pure byte matching, so it is testable on any host.
+int32_t decodeX86FramelessInitialExecOffset(const uint8_t* code);
 void initThreadStateOffset();
 
 // Whether compiled code should read the thread state through the TLS offset
