@@ -1746,6 +1746,14 @@ static void Ci_Barrier_Fini(Ci_Barrier* barrier) {
   COND_FINI(barrier->cond);
 }
 
+// Resets the barrier and unblocks everyone waiting on it. Called with the lock
+// held.
+static void Ci_Barrier_Lift(Ci_Barrier* barrier) {
+  barrier->num_left = barrier->capacity;
+  barrier->epoch++;
+  COND_BROADCAST(barrier->cond);
+}
+
 // Wait for all threads to reach the barrier before continuing.
 static void Ci_Barrier_Wait(Ci_Barrier* barrier) {
   MUTEX_LOCK(barrier->lock);
@@ -1753,14 +1761,22 @@ static void Ci_Barrier_Wait(Ci_Barrier* barrier) {
   if (barrier->num_left == 0) {
     // We were the last one to get to the barrier; reset it and unblock
     // everyone else.
-    barrier->num_left = barrier->capacity;
-    barrier->epoch++;
-    COND_BROADCAST(barrier->cond);
+    Ci_Barrier_Lift(barrier);
   } else {
     unsigned int epoch = barrier->epoch;
     while (epoch == barrier->epoch) {
       COND_WAIT(barrier->cond, barrier->lock);
     }
+  }
+  MUTEX_UNLOCK(barrier->lock);
+}
+
+// Counts `n` threads that will never arrive as having reached the barrier.
+static void Ci_Barrier_Skip(Ci_Barrier* barrier, unsigned int n) {
+  MUTEX_LOCK(barrier->lock);
+  barrier->num_left -= n;
+  if (barrier->num_left == 0) {
+    Ci_Barrier_Lift(barrier);
   }
   MUTEX_UNLOCK(barrier->lock);
 }
@@ -1826,6 +1842,10 @@ struct Ci_ParGCState {
   // Tracks the number of workers actively running. When this reaches zero
   // it is safe to destroy shared state.
   atomic_int num_workers_active;
+
+  // Set when a worker could not be started; the started workers then leave
+  // after mark_barrier.
+  atomic_int start_failed;
 
   // The thread state that kicked off the GC
   PyThreadState* tstate;
@@ -2160,7 +2180,6 @@ static void Ci_ParGCWorker_Run(Ci_ParGCWorker* worker) {
   _Ci_PySetTStateForGC(par_gc->tstate);
 #endif
 
-  atomic_fetch_add(&par_gc->num_workers_active, 1);
   CI_DLOG("Worker started");
 
   // Subtract outgoing references from all GC objects in the generation
@@ -2171,6 +2190,10 @@ static void Ci_ParGCWorker_Run(Ci_ParGCWorker* worker) {
   // Wait until all other workers are finished subtracting refs, then
   // mark all reachable objects from objects that are known to be live.
   Ci_Barrier_Wait(&par_gc->mark_barrier);
+  if (atomic_load(&par_gc->start_failed)) {
+    atomic_fetch_sub(&par_gc->num_workers_active, 1);
+    return;
+  }
   worker->mark_load = 0;
   worker->steal_attempts = 0;
   worker->steal_successes = 0;
@@ -2542,9 +2565,29 @@ static void Ci_deduce_unreachable_parallel(
   Ci_assign_worker_slices(
       par_gc->workers, par_gc->num_workers, base, num_objects);
   Ci_ParGCWorker* workers = par_gc->workers;
-  for (size_t i = 0; i < par_gc->num_workers; i++) {
-    workers[i].thread_id = PyThread_start_new_thread(
-        (void (*)(void*))Ci_ParGCWorker_Run, &workers[i]);
+  size_t num_started = 0;
+  for (; num_started < par_gc->num_workers; num_started++) {
+    atomic_fetch_add(&par_gc->num_workers_active, 1);
+    workers[num_started].thread_id = PyThread_start_new_thread(
+        (void (*)(void*))Ci_ParGCWorker_Run, &workers[num_started]);
+    if (workers[num_started].thread_id == PYTHREAD_INVALID_THREAD_ID) {
+      atomic_fetch_sub(&par_gc->num_workers_active, 1);
+      break;
+    }
+  }
+  if (num_started < par_gc->num_workers) {
+    CI_DLOG("Could not start a worker. Collecting serially.");
+    atomic_store(&par_gc->start_failed, 1);
+    Ci_Barrier_Skip(
+        &par_gc->mark_barrier,
+        (unsigned int)(par_gc->num_workers - num_started));
+    while (atomic_load(&par_gc->num_workers_active)) {
+      Ci_cpu_pause();
+    }
+    atomic_store(&par_gc->start_failed, 0);
+    Ci_restore_prev_ptrs(base);
+    deduce_unreachable(base, unreachable);
+    return;
   }
 
   Ci_Barrier_Wait(&par_gc->done_barrier);

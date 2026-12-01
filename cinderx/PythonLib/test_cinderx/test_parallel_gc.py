@@ -3,13 +3,20 @@
 # pyre-unsafe
 
 import gc
+import importlib
 import os
 import signal
+import sys
 import threading
 import unittest
 import warnings
 from typing import Callable
 from unittest.mock import patch
+
+try:
+    _testcapi = importlib.import_module("_testcapi")
+except ImportError:
+    _testcapi = None
 
 import cinderx
 import cinderx.jit
@@ -235,6 +242,50 @@ class ParallelGCForkTest(unittest.TestCase):
             thread.join()
 
         self.assertEqual([os.waitstatus_to_exitcode(s) for s in statuses], [0])
+
+
+@passUnless(cinderx.has_parallel_gc(), "Testing the Parallel GC")
+class ParallelGCWorkerStartFailureTest(unittest.TestCase):
+    @passUnless(sys.platform == "linux", "requires RLIMIT_NPROC")
+    @run_in_fresh_process
+    def test_collect_when_workers_cannot_start(self) -> None:
+        import resource
+
+        _enable_parallel_gc_and_disable_automatic_gc()
+        resource.setrlimit(resource.RLIMIT_NPROC, (1, 1))
+        try:
+            threading.Thread(target=lambda: None).start()
+        except RuntimeError:
+            pass
+        else:
+            self.skipTest("the process limit does not apply to this user")
+        _make_cycles()
+
+        self.assertGreaterEqual(gc.collect(), NUM_CYCLES)
+        self.assertEqual(cinderx.get_parallel_gc_settings(), PARALLEL_SETTINGS)
+
+    @passIf(_testcapi is None, "requires _testcapi")
+    @run_in_fresh_process
+    def test_collect_when_some_workers_cannot_start(self) -> None:
+        assert _testcapi is not None
+        _enable_parallel_gc_and_disable_automatic_gc()
+        live: list[object] = [[]]
+        # Fail one allocation at a time. On 3.12 starting a worker allocates,
+        # so this makes the first, a middle or the last worker fail to start
+        # after the others started.
+        for failing_allocation in range(16):
+            _make_cycles()
+            _testcapi.set_nomemory(failing_allocation, failing_allocation + 1)
+            try:
+                collected = gc.collect()
+            except MemoryError:
+                continue
+            finally:
+                _testcapi.remove_mem_hooks()
+            self.assertGreaterEqual(collected, NUM_CYCLES)
+
+        self.assertEqual(live, [[]])
+        self.assertEqual(cinderx.get_parallel_gc_settings(), PARALLEL_SETTINGS)
 
 
 # Run all the GC tests with parallel GC enabled
