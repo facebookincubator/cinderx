@@ -267,8 +267,9 @@ class ProfileCollector {
   Profile snapshot() const;
   // Record a profile guard failure and invalidate its live and carried
   // feedback. Snapshots suppress the location even if stale callee feedback
-  // is merged later; unknown locations are still recorded.
-  void recordGuardFailure(const ProfileLocation& location);
+  // is merged later; unknown locations are still recorded. Returns the updated
+  // count, or zero when profiling is disabled in prefork builds.
+  uint32_t recordGuardFailure(const ProfileLocation& location);
   // Generation-local count, independent of diagnostic deopt statistics.
   uint32_t guardFailureCount(const ProfileLocation& location) const;
   // Invalidate feedback without recording a guard failure.
@@ -277,6 +278,7 @@ class ProfileCollector {
   bool isRemoved(const ProfileLocation& location) const;
 
  private:
+  FRIEND_TEST(RecompileBackgroundTest, GuardFailureCountsSaturate);
 #ifndef ENABLE_PREFORK_MODEL
   std::unordered_map<ProfileLocation, std::vector<ProfileSource>> entries_;
   // Secondary entries: payloads carried forward from the previous profile.

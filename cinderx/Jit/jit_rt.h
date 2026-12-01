@@ -37,6 +37,7 @@ struct StaticCallFPReturn {
 };
 
 void checkRecompile(PyFunctionObject* func);
+void recoverFromGuardFailure(PyFunctionObject* func, CodeRuntime* runtime);
 
 PyThreadState* allocateAndLinkInterpreterFrame_Debug(
     PyFunctionObject* func,

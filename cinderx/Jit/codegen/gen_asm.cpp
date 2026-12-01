@@ -468,7 +468,15 @@ PyObject* deoptAndResumeInInterpreter(
       auto reason = deopt_meta.reason;
       switch (reason) {
         case DeoptReason::kGuardFailure: {
-          ctx->guardFailed(code_runtime, deopt_meta);
+          if (ctx->guardFailed(code_runtime, deopt_meta)) {
+            _PyInterpreterFrame* outer_frame = frame;
+            for (int i = 0; i < deopt_meta.inline_depth(); ++i) {
+              outer_frame = outer_frame->previous;
+            }
+            rt::recoverFromGuardFailure(
+                reinterpret_cast<PyFunctionObject*>(frameFunction(outer_frame)),
+                code_runtime);
+          }
           break;
         }
         case DeoptReason::kRaise:

@@ -226,8 +226,10 @@ void ProfileCollector::remove(const ProfileLocation& location) {
 #endif
 }
 
-void ProfileCollector::recordGuardFailure(const ProfileLocation& location) {
-#ifndef ENABLE_PREFORK_MODEL
+uint32_t ProfileCollector::recordGuardFailure(const ProfileLocation& location) {
+#ifdef ENABLE_PREFORK_MODEL
+  return 0;
+#else
   std::lock_guard<std::mutex> guard(mutex_);
   entries_.erase(location);
   secondary_entries_.erase(location);
@@ -235,6 +237,7 @@ void ProfileCollector::recordGuardFailure(const ProfileLocation& location) {
   if (count != std::numeric_limits<uint32_t>::max()) {
     count++;
   }
+  return count;
 #endif
 }
 

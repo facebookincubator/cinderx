@@ -12,6 +12,8 @@
 
 namespace cinderx::jit {
 
+inline constexpr uint32_t kProfileGuardFailureThreshold = 10;
+
 // Lifetime diagram of the JIT compiler:
 //
 //   NotInitialized <---------+
@@ -259,7 +261,8 @@ struct Config {
   // value at that point; raising it afterwards grows the pool on the
   // next scheduled compile, lowering it lets idle workers exit.
   size_t background_compile_workers{2};
-  // Calls before checking for a replacement compilation; zero disables checks.
+  // Calls before checking for a replacement compilation; zero disables
+  // checks and profile guard recovery.
   uint32_t recompile_threshold{0};
   // When a function is being compiled, this is the maximum number of dependent
   // functions called by it that can be compiled along with it.

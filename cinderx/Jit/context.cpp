@@ -515,7 +515,7 @@ void Context::setGuardFailureCallback(Context::GuardFailureCallback cb) {
   guard_failure_callback_ = cb;
 }
 
-void Context::guardFailed(
+bool Context::guardFailed(
     CodeRuntime* code_runtime,
     const DeoptMetadata& deopt_meta) {
   if (guard_failure_callback_) {
@@ -524,34 +524,34 @@ void Context::guardFailed(
   const DeoptFrameMetadata& frame_meta = deopt_meta.innermostFrame();
   std::optional<BCIndex> profile_cause = frame_meta.profile_cause();
   if (!profile_cause.has_value()) {
-    return;
+    return false;
   }
   BorrowedRef<CompiledFunctionData> compilation_data =
       code_runtime->compilationData();
   if (compilation_data == nullptr ||
       compilation_data->profile_collector == nullptr) {
-    return;
+    return false;
   }
   BorrowedRef<PyCodeObject> code = frame_meta.code();
   ProfileLocation location{code, *profile_cause};
   ProfileCollector& collector = *compilation_data->profile_collector;
   const bool was_removed = collector.isRemoved(location);
-  collector.recordGuardFailure(location);
-  if (was_removed) {
-    return;
-  }
-  // The profiled type of the guarded local is stale too, so also drop the
-  // entries behind every other profile guard on that local.
-  std::vector<size_t> locals = guiltyLocals(deopt_meta);
-  if (locals.empty()) {
-    return;
-  }
-  for (const DeoptMetadata& other : code_runtime->deoptMetadatas()) {
-    if (guardsAnyLocal(other, code, locals)) {
-      collector.remove(
-          ProfileLocation{code, *other.innermostFrame().profile_cause()});
+  const uint32_t count = collector.recordGuardFailure(location);
+  if (!was_removed) {
+    // The profiled type of the guarded local is stale too, so also drop the
+    // entries behind every other profile guard on that local.
+    std::vector<size_t> locals = guiltyLocals(deopt_meta);
+    if (!locals.empty()) {
+      for (const DeoptMetadata& other : code_runtime->deoptMetadatas()) {
+        if (guardsAnyLocal(other, code, locals)) {
+          collector.remove(
+              ProfileLocation{code, *other.innermostFrame().profile_cause()});
+        }
+      }
     }
   }
+  return getConfig().recompile_threshold != 0 &&
+      count >= kProfileGuardFailureThreshold && !PyErr_Occurred();
 }
 
 void Context::clearGuardFailureCallback() {

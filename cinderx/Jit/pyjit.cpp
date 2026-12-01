@@ -681,8 +681,7 @@ FlagProcessor initFlagProcessor() {
             }
           },
           "Check for background recompilation after <calls> calls; zero "
-          "disables "
-          "checks")
+          "disables recompilation and profile guard recovery")
       .withFlagParamName("calls");
 
   // HIR optimizations.
@@ -5299,10 +5298,9 @@ int initialize(BorrowedRef<> cinderx_module) {
   return 0;
 }
 
-void rt::checkRecompile(PyFunctionObject* func) {
-#if CINDER_CAN_IDENTIFY_JIT_FRAMES
-  CodeRuntime* runtime =
-      jitFrameGetCodeRuntime(currentFrame(PyThreadState_Get()));
+namespace {
+
+void requestRecompileForRuntime(PyFunctionObject* func, CodeRuntime* runtime) {
   try {
     Ref<CompiledFunction> expected;
     {
@@ -5320,7 +5318,21 @@ void rt::checkRecompile(PyFunctionObject* func) {
     JIT_DLOG("Recompilation request failed: {}", exn.what());
     PyErr_Clear();
   }
+}
+
+} // namespace
+
+void rt::checkRecompile(PyFunctionObject* func) {
+#if CINDER_CAN_IDENTIFY_JIT_FRAMES
+  requestRecompileForRuntime(
+      func, jitFrameGetCodeRuntime(currentFrame(PyThreadState_Get())));
 #endif
+}
+
+void rt::recoverFromGuardFailure(PyFunctionObject* func, CodeRuntime* runtime) {
+  if (!PyErr_Occurred()) {
+    requestRecompileForRuntime(func, runtime);
+  }
 }
 
 void scheduleRecompile(

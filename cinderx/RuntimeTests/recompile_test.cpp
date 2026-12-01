@@ -198,6 +198,68 @@ TEST_F(RecompileBackgroundTest, ThresholdPublishesToTriggeringFunction) {
 }
 
 #ifndef ENABLE_PREFORK_MODEL
+namespace jit {
+
+TEST_F(RecompileBackgroundTest, GuardFailureCountsSaturate) {
+  constexpr uint32_t max_count = std::numeric_limits<uint32_t>::max();
+  getMutableConfig().recompile_threshold = max_count;
+  Ref<PyFunctionObject> func = compileAndGet("def func(): return None", "func");
+  ASSERT_NE(func, nullptr);
+  ASSERT_EQ(compileFunction(func), Result::OK);
+  BorrowedRef<CompiledFunction> compiled = getContext()->lookupFunc(func);
+  ASSERT_NE(compiled, nullptr);
+  CodeRuntime* runtime = compiled->runtime();
+  const ProfileLocation location{runtime->code(), BCOffset{2}};
+  ProfileCollector& collector = *compiled->data()->profile_collector;
+  collector.guard_failure_counts_[location] = max_count - 2;
+  DeoptMetadata meta;
+  meta.reason = DeoptReason::kGuardFailure;
+  meta.frame_meta.initialize(1);
+  meta.frame_meta[0].setCode(runtime->code());
+  meta.frame_meta[0].set_profile_cause(BCIndex{1});
+
+  EXPECT_TRUE(getContext()->guardFailed(runtime, meta));
+  EXPECT_EQ(collector.guardFailureCount(location), max_count - 1);
+  EXPECT_TRUE(getContext()->guardFailed(runtime, meta));
+  EXPECT_EQ(collector.guardFailureCount(location), max_count);
+  EXPECT_TRUE(getContext()->guardFailed(runtime, meta));
+  EXPECT_EQ(collector.guardFailureCount(location), max_count);
+  getMutableConfig().recompile_threshold = 0;
+  EXPECT_FALSE(getContext()->guardFailed(runtime, meta));
+  EXPECT_EQ(collector.guardFailureCount(location), max_count);
+}
+
+} // namespace jit
+
+TEST_F(RecompileBackgroundTest, GuardFailureRecoveryUsesFixedFailureCount) {
+  for (uint32_t call_threshold :
+       {1U, 10000U, std::numeric_limits<uint32_t>::max()}) {
+    SCOPED_TRACE(call_threshold);
+    getMutableConfig().recompile_threshold = call_threshold;
+    Ref<PyFunctionObject> func =
+        compileAndGet("def func(): return None", "func");
+    ASSERT_NE(func, nullptr);
+    ASSERT_EQ(compileFunction(func), Result::OK);
+    BorrowedRef<CompiledFunction> compiled = getContext()->lookupFunc(func);
+    ASSERT_NE(compiled, nullptr);
+    CodeRuntime* runtime = compiled->runtime();
+    DeoptMetadata meta;
+    meta.reason = DeoptReason::kGuardFailure;
+    meta.frame_meta.initialize(1);
+    meta.frame_meta[0].setCode(runtime->code());
+    meta.frame_meta[0].set_profile_cause(BCIndex{1});
+    const ProfileLocation location{runtime->code(), BCOffset{2}};
+    ProfileCollector& collector = *compiled->data()->profile_collector;
+    for (uint32_t i = 1; i < kProfileGuardFailureThreshold; ++i) {
+      EXPECT_FALSE(getContext()->guardFailed(runtime, meta));
+      EXPECT_EQ(collector.guardFailureCount(location), i);
+    }
+    EXPECT_TRUE(getContext()->guardFailed(runtime, meta));
+    EXPECT_EQ(
+        collector.guardFailureCount(location), kProfileGuardFailureThreshold);
+  }
+}
+
 TEST_F(RecompileBackgroundTest, SpecializesAndCarriesBinaryOpProfile) {
   getMutableConfig().binary_op_caches = true;
   getMutableConfig().specialized_opcodes = false;
@@ -267,6 +329,115 @@ TEST_F(RecompileBackgroundTest, SpecializesAndCarriesBinaryOpProfile) {
   result = Ref<>::steal(PyObject_CallObject(func, strings));
   ASSERT_NE(result, nullptr);
   EXPECT_EQ(collector.guardFailureCount(location), 2);
+  drain();
+  EXPECT_EQ(getContext()->lookupFunc(func), compiled);
+  for (uint32_t i = 2; i < kProfileGuardFailureThreshold; ++i) {
+    result = Ref<>::steal(PyObject_CallObject(func, strings));
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+    drain();
+    if (i + 1 < kProfileGuardFailureThreshold) {
+      EXPECT_EQ(getContext()->lookupFunc(func), compiled);
+    }
+  }
+  auto recovered =
+      Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  ASSERT_NE(recovered, nullptr);
+  ASSERT_NE(recovered, compiled);
+  EXPECT_EQ(
+      collector.guardFailureCount(location), kProfileGuardFailureThreshold);
+  EXPECT_EQ(
+      recovered->hirOpcodeCounts()[static_cast<size_t>(Opcode::kBinaryOp)], 1);
+  EXPECT_EQ(
+      recovered->hirOpcodeCounts()[static_cast<size_t>(Opcode::kLongBinaryOp)],
+      0);
+  getContext()->clearDeoptStats();
+  for (int i = 0; i < 100; ++i) {
+    result = Ref<>::steal(PyObject_CallObject(func, strings));
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+    EXPECT_TRUE(isIntEquals(Ref<>::steal(PyObject_CallObject(func, args)), 3));
+  }
+  drain();
+  EXPECT_EQ(getContext()->lookupFunc(func), recovered);
+  EXPECT_EQ(
+      recovered->data()->profile_collector->guardFailureCount(location), 0);
+  runCode("assert not cinderx.jit.get_and_clear_runtime_stats()['deopt']");
+}
+
+TEST_F(RecompileBackgroundTest, GuardFailureRecoveryRetriesAfterOccupiedSlot) {
+  getMutableConfig().binary_op_caches = true;
+  getMutableConfig().specialized_opcodes = false;
+  Ref<PyFunctionObject> func =
+      compileAndGet("def func(a, b): return a + b", "func");
+  ASSERT_NE(func, nullptr);
+  ASSERT_EQ(compileFunction(func), Result::OK);
+  auto args = Ref<>::steal(Py_BuildValue("(ii)", 1, 2));
+  for (int i = 0; i < 2; ++i) {
+    EXPECT_TRUE(isIntEquals(Ref<>::steal(PyObject_CallObject(func, args)), 3));
+  }
+  drain();
+  auto compiled = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  ASSERT_NE(compiled, nullptr);
+  ASSERT_EQ(
+      compiled->hirOpcodeCounts()[static_cast<size_t>(Opcode::kLongBinaryOp)],
+      1);
+  auto strings = Ref<>::steal(Py_BuildValue("(ss)", "left", "right"));
+  CompilationKey key{func};
+  ASSERT_TRUE(getContext()->addActiveCompile(key));
+  for (uint32_t i = 0; i < kProfileGuardFailureThreshold; ++i) {
+    auto result = Ref<>::steal(PyObject_CallObject(func, strings));
+    EXPECT_NE(result, nullptr);
+    if (result != nullptr) {
+      EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+    }
+  }
+  getContext()->removeActiveCompile(key);
+  EXPECT_EQ(getContext()->lookupFunc(func), compiled);
+  auto result = Ref<>::steal(PyObject_CallObject(func, strings));
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+  drain();
+  auto recovered =
+      Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  ASSERT_NE(recovered, nullptr);
+  EXPECT_NE(recovered, compiled);
+  EXPECT_EQ(
+      recovered->hirOpcodeCounts()[static_cast<size_t>(Opcode::kBinaryOp)], 1);
+}
+
+TEST_F(RecompileBackgroundTest, GuardFailureRecoveryDisabledAtZeroThreshold) {
+  getMutableConfig().binary_op_caches = true;
+  getMutableConfig().specialized_opcodes = false;
+  Ref<PyFunctionObject> func =
+      compileAndGet("def func(a, b): return a + b", "func");
+  ASSERT_NE(func, nullptr);
+  ASSERT_EQ(compileFunction(func), Result::OK);
+  auto args = Ref<>::steal(Py_BuildValue("(ii)", 1, 2));
+  for (int i = 0; i < 2; ++i) {
+    EXPECT_TRUE(isIntEquals(Ref<>::steal(PyObject_CallObject(func, args)), 3));
+  }
+  drain();
+  auto compiled = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  ASSERT_NE(compiled, nullptr);
+  ASSERT_EQ(
+      compiled->hirOpcodeCounts()[static_cast<size_t>(Opcode::kLongBinaryOp)],
+      1);
+  Profile profile = compiled->snapshotProfile();
+  ASSERT_EQ(profile.entries().size(), 1);
+  getMutableConfig().recompile_threshold = 0;
+  auto strings = Ref<>::steal(Py_BuildValue("(ss)", "left", "right"));
+  for (int i = 0; i < 5; ++i) {
+    auto result = Ref<>::steal(PyObject_CallObject(func, strings));
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+  }
+  drain();
+  EXPECT_EQ(getContext()->lookupFunc(func), compiled);
+  EXPECT_EQ(
+      compiled->data()->profile_collector->guardFailureCount(
+          profile.entries().begin()->first),
+      5);
 }
 
 TEST_F(
@@ -289,10 +460,10 @@ TEST_F(
   meta.frame_meta.initialize(2);
   meta.frame_meta[0].setCode(runtime->code());
   meta.frame_meta[1].setCode(inner_code);
-  getContext()->guardFailed(runtime, meta);
+  EXPECT_FALSE(getContext()->guardFailed(runtime, meta));
   EXPECT_EQ(initial_data->profile_collector->guardFailureCount(location), 0);
   meta.frame_meta[1].set_profile_cause(BCIndex{1});
-  getContext()->guardFailed(runtime, meta);
+  EXPECT_FALSE(getContext()->guardFailed(runtime, meta));
   EXPECT_EQ(initial_data->profile_collector->guardFailureCount(location), 1);
 
   scheduleRecompile(func, initial);
@@ -301,8 +472,14 @@ TEST_F(
       Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_NE(replacement, nullptr);
   ASSERT_NE(replacement, initial);
-  getContext()->guardFailed(runtime, meta);
-  EXPECT_EQ(initial_data->profile_collector->guardFailureCount(location), 2);
+  for (uint32_t i = 1; i < kProfileGuardFailureThreshold - 1; ++i) {
+    EXPECT_FALSE(getContext()->guardFailed(runtime, meta));
+  }
+  ASSERT_TRUE(getContext()->guardFailed(runtime, meta));
+  rt::recoverFromGuardFailure(func, runtime);
+  EXPECT_EQ(
+      initial_data->profile_collector->guardFailureCount(location),
+      kProfileGuardFailureThreshold);
   EXPECT_EQ(
       replacement->data()->profile_collector->guardFailureCount(location), 0);
 }
@@ -339,6 +516,30 @@ TEST_F(RecompileBackgroundTest, SpecializesInlinedBinaryOpFromProfile) {
   result = Ref<>::steal(PyObject_CallObject(func, strings));
   ASSERT_NE(result, nullptr);
   EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+  for (uint32_t i = 1; i < kProfileGuardFailureThreshold; ++i) {
+    result = Ref<>::steal(PyObject_CallObject(func, strings));
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+  }
+  drain();
+  auto recovered =
+      Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  ASSERT_NE(recovered, nullptr);
+  ASSERT_NE(recovered, compiled);
+  EXPECT_EQ(recovered->inlinedFunctionsStats().num_inlined_functions, 1);
+  EXPECT_EQ(
+      recovered->hirOpcodeCounts()[static_cast<size_t>(Opcode::kBinaryOp)], 1);
+  EXPECT_EQ(
+      recovered
+          ->hirOpcodeCounts()[static_cast<size_t>(Opcode::kDoubleBinaryOp)],
+      0);
+  for (int i = 0; i < 20; ++i) {
+    result = Ref<>::steal(PyObject_CallObject(func, strings));
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+  }
+  drain();
+  EXPECT_EQ(getContext()->lookupFunc(func), recovered);
 }
 #endif
 
