@@ -14,10 +14,11 @@ import weakref
 from typing import Any, Callable, Coroutine, Generator
 
 try:
-    from _cinderx import AsyncLazyValue
+    # pyrefly: ignore [missing-module-attribute]
+    from _cinderx import AsyncLazyValue, AwaitableValue
 except ImportError:
     # pyrefly: ignore [missing-module-attribute]
-    from _asyncio import AsyncLazyValue
+    from _asyncio import AsyncLazyValue, AwaitableValue
 
 from functools import wraps
 from textwrap import dedent
@@ -471,6 +472,40 @@ class AsyncLazyValueTest(unittest.TestCase):
             table_type(task_type)
         with self.assertRaises(TypeError):
             type("Subclass", (table_type,), {})
+
+    def test_uninitialized_values_raise(self) -> None:
+        # `__new__` without `__init__` leaves the stored arguments unset.
+        alv = AsyncLazyValue.__new__(AsyncLazyValue)
+        with self.assertRaises(TypeError):
+            alv.__await__().send(None)
+
+        class Subclass(AsyncLazyValue):
+            pass
+
+        with self.assertRaises(TypeError):
+            Subclass.__new__(Subclass).__await__().send(None)
+
+        # The awaitable AsyncLazyValue hands out is only made internally.
+        with self.assertRaises(TypeError):
+            type(AsyncLazyValue(asyncio.sleep).__await__())()
+
+        av = AwaitableValue.__new__(AwaitableValue)
+        with self.assertRaises(TypeError):
+            av.value
+        with self.assertRaises(TypeError):
+            next(av)
+
+        # am_send, as PyIter_Send calls it: an error, with no result.
+        send = ctypes.PYFUNCTYPE(
+            ctypes.c_int,
+            ctypes.py_object,
+            ctypes.py_object,
+            ctypes.POINTER(ctypes.c_void_p),
+        )(("PyIter_Send", ctypes.pythonapi))
+        result = ctypes.c_void_p(1)
+        with self.assertRaises(TypeError):
+            send(av, None, ctypes.byref(result))
+        self.assertIsNone(result.value)
 
     def test_ensure_future_reuses_task_type(self) -> None:
         async def async_func(x: int) -> int:

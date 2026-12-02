@@ -982,6 +982,12 @@ static void forward_and_clear_pending_awaiter(AsyncLazyValueComputeObj* self) {
  */
 static PyObject* AsyncLazyValueCompute_create_and_set_subcoro(
     AsyncLazyValueComputeObj* self) {
+  if (self->alvc_target->alv_args == nullptr) {
+    // Made with `__new__` alone.
+    PyErr_SetString(
+        PyExc_TypeError, "AsyncLazyValue.__init__() was not called");
+    return nullptr;
+  }
   Py_ssize_t nargs = PyTuple_GET_SIZE(self->alvc_target->alv_args);
   PyObject** args = &PyTuple_GET_ITEM(self->alvc_target->alv_args, 0);
   PyObject* kwargs = self->alvc_target->alv_kwargs;
@@ -1419,8 +1425,10 @@ PyType_Slot _AsyncLazyValueCompute_slots[] = {
 PyType_Spec _AsyncLazyValueCompute_Spec = {
     .name = "cinders.AsyncLazyValueCompute",
     .basicsize = sizeof(AsyncLazyValueComputeObj),
+    // Only AsyncLazyValue_new_computeobj() makes these.
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC |
-        Ci_TPFLAGS_HAVE_AM_EXTRA | Py_TPFLAGS_IMMUTABLETYPE,
+        Ci_TPFLAGS_HAVE_AM_EXTRA | Py_TPFLAGS_IMMUTABLETYPE |
+        Py_TPFLAGS_DISALLOW_INSTANTIATION,
     .slots = _AsyncLazyValueCompute_slots,
 };
 
@@ -1464,8 +1472,21 @@ static PySendResult AwaitableValueObj_itersend(
     PyObject* Py_UNUSED(sentValue),
     PyObject** pResult);
 
+// The stored value, or nullptr with an exception set if the object was made
+// with `__new__` alone.
+static PyObject* AwaitableValueObj_value(AwaitableValueObj* self) {
+  if (self->av_value == nullptr) {
+    PyErr_SetString(
+        PyExc_TypeError, "AwaitableValue.__init__() was not called");
+  }
+  return self->av_value;
+}
+
 static PyObject* AwaitableValueObj_next(AwaitableValueObj* self) {
-  _PyGen_SetStopIterationValue(self->av_value);
+  PyObject* value = AwaitableValueObj_value(self);
+  if (value != nullptr) {
+    _PyGen_SetStopIterationValue(value);
+  }
   return nullptr;
 }
 
@@ -1481,16 +1502,15 @@ static PySendResult AwaitableValueObj_itersend(
     AwaitableValueObj* self,
     PyObject* Py_UNUSED(sentValue),
     PyObject** pResult) {
-  Py_INCREF(self->av_value);
-  *pResult = self->av_value;
-  return PYGEN_RETURN;
+  PyObject* value = AwaitableValueObj_value(self);
+  *pResult = Py_XNewRef(value);
+  return value != nullptr ? PYGEN_RETURN : PYGEN_ERROR;
 }
 
 static PyObject* AwaitableValueObj_get_value(
     AwaitableValueObj* self,
     void* Py_UNUSED(ignored)) {
-  Py_INCREF(self->av_value);
-  return self->av_value;
+  return Py_XNewRef(AwaitableValueObj_value(self));
 }
 
 static PyGetSetDef awaitable_value_type__getsetlist[] = {
