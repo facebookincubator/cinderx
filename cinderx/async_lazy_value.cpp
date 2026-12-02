@@ -456,8 +456,10 @@ PyType_Slot methodtable_slots[] = {
 PyType_Spec _MethodTable_RefSpec = {
     .name = "cinderx.future_method_table",
     .basicsize = sizeof(PyMethodTableRef),
-    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC |
-        Py_TPFLAGS_IMMUTABLETYPE,
+    // Only create_method_table() makes these, by calling the weakref
+    // constructor directly; one made from Python would have no methods.
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC |
+        Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     .slots = methodtable_slots,
 };
 

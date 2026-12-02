@@ -453,6 +453,25 @@ class AsyncLazyValueTest(unittest.TestCase):
         churner.join()
         self.assertEqual(results, [1] * (num_threads * len(task_types)))
 
+    def test_method_table_type_cannot_be_instantiated_or_subclassed(self) -> None:
+        async def async_func() -> int:
+            return 1
+
+        task_type = type("T", (asyncio.Task,), {})
+        self.loop.set_task_factory(functools.partial(make_task, task_type))
+        # pyrefly: ignore [missing-attribute]
+        task = AsyncLazyValue(async_func).ensure_future(self.loop)
+        self.loop.run_until_complete(task)
+        tables = [w for w in weakref.getweakrefs(task_type) if w.__callback__]
+        self.assertEqual(len(tables), 1)
+        table_type = type(tables[0])
+
+        # A table made from Python would have no methods to call.
+        with self.assertRaises(TypeError):
+            table_type(task_type)
+        with self.assertRaises(TypeError):
+            type("Subclass", (table_type,), {})
+
     def test_ensure_future_reuses_task_type(self) -> None:
         async def async_func(x: int) -> int:
             return x
