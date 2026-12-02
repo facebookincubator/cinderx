@@ -18,6 +18,8 @@
 #include "internal/pycore_object.h"
 #endif
 
+#include "cinderx/Common/atomic_ref.h"
+
 extern "C" PyType_Spec _AsyncLazyValue_Spec;
 extern "C" PyType_Spec _AsyncLazyValueCompute_Spec;
 extern "C" PyType_Spec AwaitableValue_Spec;
@@ -195,20 +197,46 @@ BorrowedRef<PyMethodTableRef> AsyncLazyValueState::futureTableRef() {
 #define MethodTable_Check(obj) \
   (Py_TYPE(obj) == get_state()->methodTableRefType())
 
+// A table is published on its type's weakref list before it is populated, so
+// on free-threaded builds another thread can find it in between. The slot is
+// accessed atomically, and a table whose slot is still empty is not used: the
+// thread that finds one builds its own, and the duplicate stays on the list
+// until the type dies, which is harmless. With a GIL another thread can get
+// in between only if filling the slot runs Python code.
+static get_source_traceback load_source_traceback(PyMethodTableRef* tableref) {
+  return AtomicRef{tableref->source_traceback}.load(std::memory_order_acquire);
+}
+
+static void store_source_traceback(
+    PyMethodTableRef* tableref,
+    get_source_traceback source_traceback) {
+  AtomicRef{tableref->source_traceback}.store(
+      source_traceback, std::memory_order_release);
+}
+
 static inline BorrowedRef<PyMethodTableRef> get_method_table(
     PyTypeObject* type) {
   PyWeakReference** weakrefs =
       (PyWeakReference**)PyObject_GET_WEAKREFS_LISTPTR((PyObject*)type);
-  if (weakrefs != nullptr) {
-    PyWeakReference* p = *weakrefs;
-    while (p != nullptr) {
-      if (MethodTable_Check(p)) {
-        return (PyMethodTableRef*)p;
-      }
-      p = p->wr_next;
+  if (weakrefs == nullptr) {
+    return nullptr;
+  }
+  // Other threads add and remove weakrefs to `type` under this lock; walking
+  // the list without it can follow a weakref that is being freed. The table
+  // found stays alive after unlocking: it holds a reference to itself until
+  // `type`, which the caller keeps alive, dies.
+  PyTypeObject* table_type = get_state()->methodTableRefType();
+  Ci_LockWeakrefs((PyObject*)type);
+  PyMethodTableRef* found = nullptr;
+  for (PyWeakReference* p = *weakrefs; p != nullptr; p = p->wr_next) {
+    if (Py_TYPE(p) == table_type &&
+        load_source_traceback((PyMethodTableRef*)p) != nullptr) {
+      found = (PyMethodTableRef*)p;
+      break;
     }
   }
-  return nullptr;
+  Ci_UnlockWeakrefs((PyObject*)type);
+  return found;
 }
 
 static Ref<PyMethodTableRef> create_method_table(PyTypeObject* type) {
@@ -461,11 +489,10 @@ static int populate_method_table(
   if (future_source_traceback == nullptr) {
     return -1;
   }
-  if (source_traceback == future_source_traceback) {
-    tableref->source_traceback = FutureObj_get_traceback;
-  } else {
-    tableref->source_traceback = FutureLike_get_traceback;
-  }
+  cinderx::store_source_traceback(
+      tableref,
+      source_traceback == future_source_traceback ? FutureObj_get_traceback
+                                                  : FutureLike_get_traceback);
   return 0;
 }
 
@@ -684,7 +711,7 @@ static PyObject* create_task(PyObject* coro, PyObject* loop) {
       get_state()->setLastUsedTaskType(Py_TYPE(task), t);
     }
   }
-  PyObject* tb = t->source_traceback(task);
+  PyObject* tb = cinderx::load_source_traceback(t)(task);
   if (tb == nullptr) {
     Py_DECREF(task);
     return nullptr;

@@ -295,3 +295,22 @@ static inline int PyWeakref_GetRef(PyObject* ref, PyObject** pobj) {
   return 1;
 }
 #endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Take and release the lock CPython holds while it changes `obj`'s weakref
+// list, so the list can be walked safely on free-threaded builds. With a GIL
+// the GIL already serializes those changes, so these compile to nothing.
+#ifdef Py_GIL_DISABLED
+void Ci_LockWeakrefs(PyObject* obj);
+void Ci_UnlockWeakrefs(PyObject* obj);
+#else
+#define Ci_LockWeakrefs(obj) ((void)(obj))
+#define Ci_UnlockWeakrefs(obj) ((void)(obj))
+#endif
+
+#ifdef __cplusplus
+}
+#endif

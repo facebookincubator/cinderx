@@ -8,6 +8,7 @@ import inspect
 import os
 import subprocess
 import sys
+import threading
 import unittest
 import weakref
 from typing import Any, Callable, Coroutine, Generator
@@ -410,6 +411,47 @@ class AsyncLazyValueTest(unittest.TestCase):
             result.stdout.splitlines(),
             ["TypeError", "AttributeError", "traceback read"],
         )
+
+    def test_ensure_future_concurrent_first_use_of_task_type(self) -> None:
+        async def async_func() -> int:
+            return 1
+
+        # Several threads use each new task type at once, so one can find the
+        # method table another has just published but not filled in, while
+        # another thread keeps adding and dropping weakrefs to the types.
+        num_threads = 4
+        task_types = [type(f"T{i}", (asyncio.Task,), {}) for i in range(100)]
+        barrier = threading.Barrier(num_threads, timeout=60)
+        done = threading.Event()
+        results = []
+
+        def use_task_types() -> None:
+            loop = asyncio.new_event_loop()
+            try:
+                for task_type in task_types:
+                    loop.set_task_factory(functools.partial(make_task, task_type))
+                    barrier.wait()
+                    # pyrefly: ignore [missing-attribute]
+                    task = AsyncLazyValue(async_func).ensure_future(loop)
+                    results.append(loop.run_until_complete(task))
+            finally:
+                loop.close()
+
+        def churn_weakrefs() -> None:
+            while not done.is_set():
+                refs = [weakref.ref(task_type) for task_type in task_types]
+                refs.clear()
+
+        churner = threading.Thread(target=churn_weakrefs)
+        users = [threading.Thread(target=use_task_types) for _ in range(num_threads)]
+        churner.start()
+        for user in users:
+            user.start()
+        for user in users:
+            user.join()
+        done.set()
+        churner.join()
+        self.assertEqual(results, [1] * (num_threads * len(task_types)))
 
     def test_ensure_future_reuses_task_type(self) -> None:
         async def async_func(x: int) -> int:

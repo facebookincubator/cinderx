@@ -15,3 +15,13 @@ void Ci_ClearWeakRefs(PyObject* self, PyObject* weakrefs) {
   }
 #endif
 }
+
+#ifdef Py_GIL_DISABLED
+void Ci_LockWeakrefs(PyObject* obj) {
+  LOCK_WEAKREFS(obj);
+}
+
+void Ci_UnlockWeakrefs(PyObject* obj) {
+  UNLOCK_WEAKREFS(obj);
+}
+#endif
