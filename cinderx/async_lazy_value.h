@@ -7,6 +7,7 @@
 #include "cinderx/Common/ref.h"
 #include "cinderx/async_lazy_value_iface.h"
 
+#include <atomic>
 #include <utility>
 
 /*
@@ -32,6 +33,40 @@ struct PyMethodTableRef {
 };
 
 namespace cinderx {
+
+// A cache slot filled on first use. Without a GIL several threads can fill it
+// at once: the first to publish wins and the others drop their value, and
+// readers load with acquire so they never see a half-built object.
+template <typename T>
+class LazyRef {
+ public:
+  LazyRef() = default;
+  LazyRef(const LazyRef&) = delete;
+  LazyRef& operator=(const LazyRef&) = delete;
+  LazyRef(LazyRef&&) = delete;
+  LazyRef& operator=(LazyRef&&) = delete;
+  ~LazyRef() {
+    Py_XDECREF(ptr_.load(std::memory_order_relaxed));
+  }
+
+  T* get() const {
+    return ptr_.load(std::memory_order_acquire);
+  }
+
+  // Publishes `value` unless another thread already has, and returns whichever
+  // is published.
+  T* publish(Ref<T> value) {
+    T* expected = nullptr;
+    if (ptr_.compare_exchange_strong(
+            expected, value.get(), std::memory_order_acq_rel)) {
+      return value.release();
+    }
+    return expected;
+  }
+
+ private:
+  std::atomic<T*> ptr_{nullptr};
+};
 
 class AsyncLazyValueState : public IAsyncLazyValueState {
  public:
@@ -85,7 +120,6 @@ class AsyncLazyValueState : public IAsyncLazyValueState {
     return methodref_callback_;
   }
 
-  BorrowedRef<> asyncioFutureBlocking();
   BorrowedRef<PyTypeObject> cancelledError();
 
   BorrowedRef<PyGetSetDescrObject> futureSourceTraceback();
@@ -98,14 +132,15 @@ class AsyncLazyValueState : public IAsyncLazyValueState {
   Ref<PyTypeObject> async_lazy_value_type_;
   Ref<PyTypeObject> async_lazy_value_compute_type_;
   Ref<PyTypeObject> awaitable_value_type_;
-  Ref<PyTypeObject> future_type_;
   Ref<PyTypeObject> _method_table_ref_type_;
-  Ref<> asyncio_future_blocking_;
-  Ref<> get_event_loop_;
-  Ref<PyTypeObject> cancelled_error_;
   Ref<> methodref_callback_;
-  Ref<PyGetSetDescrObject> future_source_traceback_;
-  Ref<PyMethodTableRef> future_table_ref_;
+
+  // Looked up on first use.
+  LazyRef<PyTypeObject> future_type_;
+  LazyRef<PyObject> get_event_loop_;
+  LazyRef<PyTypeObject> cancelled_error_;
+  LazyRef<PyGetSetDescrObject> future_source_traceback_;
+  LazyRef<PyMethodTableRef> future_table_ref_;
 
   // The last task type that was created in create_task, and its method table.
   // Both are owned so that neither can be freed, nor the type's address

@@ -86,21 +86,24 @@ bool AsyncLazyValueState::init() {
 }
 
 BorrowedRef<> AsyncLazyValueState::getEventLoop() {
-  if (get_event_loop_ != nullptr) {
-    return get_event_loop_;
+  if (PyObject* cached = get_event_loop_.get()) {
+    return cached;
   }
   Ref<> asyncio = Ref<>::steal(PyImport_ImportModule("_asyncio"));
   if (asyncio == nullptr) {
     return nullptr;
   }
-  get_event_loop_ =
+  Ref<> get_event_loop =
       Ref<>::steal(PyObject_GetAttrString(asyncio, "get_event_loop"));
-  return get_event_loop_;
+  if (get_event_loop == nullptr) {
+    return nullptr;
+  }
+  return get_event_loop_.publish(std::move(get_event_loop));
 }
 
 BorrowedRef<PyTypeObject> AsyncLazyValueState::futureType() {
-  if (future_type_ != nullptr) {
-    return future_type_;
+  if (PyTypeObject* cached = future_type_.get()) {
+    return cached;
   }
   Ref<> asyncio = Ref<>::steal(PyImport_ImportModule("_asyncio"));
   if (asyncio == nullptr) {
@@ -117,35 +120,23 @@ BorrowedRef<PyTypeObject> AsyncLazyValueState::futureType() {
         Py_TYPE(future_type)->tp_name);
     return nullptr;
   }
-  future_type_ = std::move(future_type);
-  return future_type_;
-}
-
-BorrowedRef<> AsyncLazyValueState::asyncioFutureBlocking() {
-  if (asyncio_future_blocking_ != nullptr) {
-    return asyncio_future_blocking_;
-  }
-  auto future_type = futureType();
-  if (future_type == nullptr) {
-    return nullptr;
-  }
-  asyncio_future_blocking_ = Ref<>::steal(
-      PyObject_GetAttrString(future_type, "_asyncio_future_blocking"));
-
-  return asyncio_future_blocking_;
+  return future_type_.publish(Ref<PyTypeObject>{std::move(future_type)});
 }
 
 BorrowedRef<PyTypeObject> AsyncLazyValueState::cancelledError() {
-  if (cancelled_error_ != nullptr) {
-    return cancelled_error_;
+  if (PyTypeObject* cached = cancelled_error_.get()) {
+    return cached;
   }
   Ref<> exceptions = Ref<>::steal(PyImport_ImportModule("asyncio.exceptions"));
   if (exceptions == nullptr) {
     return nullptr;
   }
-  cancelled_error_ =
-      Ref<>::steal(PyObject_GetAttrString(exceptions, "CancelledError"));
-  return cancelled_error_;
+  auto cancelled_error = Ref<PyTypeObject>::steal(
+      PyObject_GetAttrString(exceptions, "CancelledError"));
+  if (cancelled_error == nullptr) {
+    return nullptr;
+  }
+  return cancelled_error_.publish(std::move(cancelled_error));
 }
 
 // Lookups up a get/set with the specific name. Returns the function if it's
@@ -173,16 +164,19 @@ Ref<PyGetSetDescrObject> AsyncLazyValueState::lookupFutureGetSet(
 }
 
 BorrowedRef<PyGetSetDescrObject> AsyncLazyValueState::futureSourceTraceback() {
-  if (future_source_traceback_ != nullptr) {
-    return future_source_traceback_;
+  if (PyGetSetDescrObject* cached = future_source_traceback_.get()) {
+    return cached;
   }
-  future_source_traceback_ = lookupFutureGetSet("_source_traceback");
-  return future_source_traceback_;
+  Ref<PyGetSetDescrObject> getset = lookupFutureGetSet("_source_traceback");
+  if (getset == nullptr) {
+    return nullptr;
+  }
+  return future_source_traceback_.publish(std::move(getset));
 }
 
 BorrowedRef<PyMethodTableRef> AsyncLazyValueState::futureTableRef() {
-  if (future_table_ref_ != nullptr) {
-    return future_table_ref_.get();
+  if (PyMethodTableRef* cached = future_table_ref_.get()) {
+    return cached;
   }
 
   auto future_type = futureType();
@@ -190,8 +184,11 @@ BorrowedRef<PyMethodTableRef> AsyncLazyValueState::futureTableRef() {
     return nullptr;
   }
 
-  future_table_ref_ = init_table(future_type);
-  return future_table_ref_;
+  Ref<PyMethodTableRef> table = init_table(future_type);
+  if (table == nullptr) {
+    return nullptr;
+  }
+  return future_table_ref_.publish(std::move(table));
 }
 
 #define MethodTable_Check(obj) \
@@ -717,11 +714,9 @@ static PyObject* create_task(PyObject* coro, PyObject* loop) {
     return nullptr;
   }
   int ok = 0;
-  static PyObject* minus_one;
-  if (minus_one == nullptr) {
-    minus_one = PyLong_FromLong(-1);
-  }
   if (tb != Py_None) {
+    // -1 is a cached small int, so this neither allocates nor fails.
+    cinderx::Ref<> minus_one = cinderx::Ref<>::steal(PyLong_FromLong(-1));
     ok = PyObject_DelItem(tb, minus_one);
   }
   Py_DECREF(tb);

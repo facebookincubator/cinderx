@@ -719,5 +719,79 @@ class AsyncLazyValueTest(unittest.TestCase):
         self.assertEqual(x, 42)
 
 
+class AsyncLazyValueFirstUseTest(unittest.TestCase):
+    def test_concurrent_first_use(self) -> None:
+        # A fresh process, so that every thread reaches the lazily initialised
+        # module state (the event loop getter, `_asyncio.Future`, its
+        # `_source_traceback` getter and method table, `CancelledError`) for
+        # the first time at once.
+        source = """
+            import asyncio
+            import sys
+            import threading
+            from _cinderx import AsyncLazyValue
+
+            async def compute():
+                await asyncio.sleep(0)
+                return 1
+
+            async def cancelled():
+                raise asyncio.CancelledError
+
+            def future_factory(loop, coro, **kwargs):
+                coro.close()
+                return asyncio.Future(loop=loop)
+
+            async def first_use():
+                loop = asyncio.get_running_loop()
+                alv = AsyncLazyValue(compute)
+                first = alv.ensure_future(None)
+                second = alv.ensure_future(loop)
+                assert await first == 1 and await second == 1
+                loop.set_task_factory(future_factory)
+                future = AsyncLazyValue(compute).ensure_future(loop)
+                assert type(future) is asyncio.Future
+                loop.set_task_factory(None)
+                try:
+                    await AsyncLazyValue(cancelled)
+                except asyncio.CancelledError:
+                    pass
+
+            barrier = threading.Barrier(8)
+            errors = []
+
+            def worker():
+                loop = asyncio.new_event_loop()
+                barrier.wait()
+                try:
+                    loop.run_until_complete(first_use())
+                except BaseException as e:
+                    errors.append(e)
+                finally:
+                    loop.close()
+
+            threads = [threading.Thread(target=worker) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            sys.exit(repr(errors) if errors else 0)
+        """
+        env = subprocess_env()
+        # Windows cannot initialize sockets for asyncio without SYSTEMROOT.
+        # Pass only that: the rest (`CINDERX_JIT_ALL` on the jit-all targets)
+        # would JIT the whole child and time the test out.
+        if "SYSTEMROOT" in os.environ:
+            env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        result = subprocess.run(
+            [sys.executable, "-c", dedent(source)],
+            capture_output=True,
+            encoding=ENCODING,
+            env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("ThreadSanitizer", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
