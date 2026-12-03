@@ -118,7 +118,10 @@ TEST(FrozenListTest, CopyConstructorCopiesElements) {
 
 TEST(FrozenListTest, MoveConstructorTransfersOwnership) {
   FrozenList<std::string> source{"a", "b"};
+  const std::string* source_storage = source.begin();
   const FrozenList<std::string> moved{std::move(source)};
+
+  EXPECT_EQ(moved.begin(), source_storage);
 
   const std::vector<std::string> expected{"a", "b"};
   EXPECT_EQ(std::vector<std::string>(moved.begin(), moved.end()), expected);
@@ -131,8 +134,11 @@ TEST(FrozenListTest, MoveConstructorTransfersOwnership) {
 
 TEST(FrozenListTest, MoveAssignToEmptyTransfersOwnership) {
   FrozenList<std::string> source{"a", "b"};
+  const std::string* source_storage = source.begin();
   FrozenList<std::string> dest;
   dest = std::move(source);
+
+  EXPECT_EQ(dest.begin(), source_storage);
 
   const std::vector<std::string> expected{"a", "b"};
   EXPECT_EQ(std::vector<std::string>(dest.begin(), dest.end()), expected);
@@ -142,9 +148,12 @@ TEST(FrozenListTest, MoveAssignToEmptyTransfersOwnership) {
 
 TEST(FrozenListTest, MoveAssignToInitializedReplaces) {
   FrozenList<std::string> source{"a", "b"};
+  const std::string* source_storage = source.begin();
   FrozenList<std::string> dest{"x"};
 
   dest = std::move(source);
+
+  EXPECT_EQ(dest.begin(), source_storage);
 
   const std::vector<std::string> expected{"a", "b"};
   EXPECT_EQ(std::vector<std::string>(dest.begin(), dest.end()), expected);
