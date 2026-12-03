@@ -265,6 +265,7 @@ Context::~Context() {
 
 void Context::mlockProfilerDependencies() {
 #if !defined(WIN32) && defined(ENABLE_PREFORK_MODEL)
+  JITCompilationLock lock;
   for (auto& codert : stable_storage_.codeRuntimes()) {
     if (codert.isCleared()) {
       continue;
@@ -560,6 +561,9 @@ void Context::clearGuardFailureCallback() {
 
 void Context::releaseReferences() {
 #ifdef ENABLE_PREFORK_MODEL
+  // Walked without the compilation lock: this only runs from jit::finalize(),
+  // after the compile workers have been joined and background compiles
+  // drained, so nothing allocates CodeRuntimes any more.
   for (auto& code_rt : stable_storage_.codeRuntimes()) {
     if (code_rt.isCleared()) {
       continue;

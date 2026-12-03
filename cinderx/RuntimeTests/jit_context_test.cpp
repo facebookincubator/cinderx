@@ -334,6 +334,31 @@ assert cinderx.jit.force_compile(adder)
   EXPECT_FALSE(isJitCompiled(adder));
 }
 
+#ifdef ENABLE_PREFORK_MODEL
+// Background compiles allocate CodeRuntimes in the context's arena without the
+// GIL, holding only the compilation lock, so walking the arena for
+// mlockProfilerDependencies() must hold that lock as well. Without it TSAN
+// reports the walk racing with the allocations.
+TEST_F(JITContextTest, MlockProfilerDependenciesExcludesArenaGrowth) {
+  Ref<> func_obj = compileAndGet("def func():\n    return 42\n", "func");
+  ASSERT_NE(func_obj, nullptr);
+  BorrowedRef<PyFunctionObject> func{func_obj.get()};
+  Context* ctx = getContext();
+
+  // Enough to fill several slabs, so the arena's slab vector grows too.
+  constexpr int kAllocations = 1000;
+  std::thread compiler([&] {
+    for (int i = 0; i < kAllocations; ++i) {
+      ctx->stableStorage().allocateCodeRuntime(func);
+    }
+  });
+  for (int i = 0; i < 20; ++i) {
+    ctx->mlockProfilerDependencies();
+  }
+  compiler.join();
+}
+#endif
+
 TEST_F(JITContextTest, ReentrantCompileDuringCleanup) {
   runCode(R"(
 import weakref
