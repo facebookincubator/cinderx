@@ -2375,9 +2375,7 @@ Register* simplifyLoadAttrTypeReceiver(Env& env, const LoadAttr* load_attr) {
 // and nothing on its type may shadow the name. Returns nullptr if the attribute
 // can't be safely resolved. A GuardIs on the result keeps this correct even if
 // these checks are imprecise (the worst case is a deopt, never a wrong result).
-BorrowedRef<> loadModuleAttrSafe(
-    BorrowedRef<> mod,
-    BorrowedRef<PyUnicodeObject> name) {
+Ref<> loadModuleAttrSafe(BorrowedRef<> mod, BorrowedRef<PyUnicodeObject> name) {
   BorrowedRef<PyTypeObject> tp{Py_TYPE(mod)};
   JIT_DCHECK(
       tp->tp_getattro == PyModule_Type.tp_getattro ||
@@ -2399,29 +2397,27 @@ BorrowedRef<> loadModuleAttrSafe(
     return nullptr;
   }
 
-  BorrowedRef<> value;
+  ThreadedCompileGILHolder lock;
+  Ref<> value;
 #ifdef META_PYTHON
 // Lazy import support
 #if PY_VERSION_HEX >= 0x030E0000
 #if PY_VERSION_HEX < 0x030F0000
-  ThreadedCompileGILHolder lock;
   PyObject* tmp;
   if (_PyDict_GetItemRefKeepLazy(dict, name, &tmp) < 0) {
     PyErr_Clear();
     return nullptr;
   }
-  value = tmp;
-  // rely on dict keeping it alive
-  Py_XDECREF(tmp);
+  value = Ref<>::steal(tmp);
 #else
-  value = PyDict_GetItemWithError(dict, name);
+  value = Ref<>::create(PyDict_GetItemWithError(dict, name));
 #endif
 #else
-  value = _PyDict_GetItemKeepLazy(dict, name);
+  value = Ref<>::create(_PyDict_GetItemKeepLazy(dict, name));
 #endif
 #else
   // No lazy imports
-  value = PyDict_GetItemWithError(dict, name);
+  value = Ref<>::create(PyDict_GetItemWithError(dict, name));
 #endif
   JIT_DCHECK(
       !_PyErr_Occurred(ThreadedCompileContext::tstate()),
@@ -2472,12 +2468,19 @@ Register* pinModuleAttr(
   BorrowedRef<PyUnicodeObject> name{load_attr->name()};
   JIT_DCHECK(PyUnicode_CheckExact(name), "should only have unicode names");
 
-  BorrowedRef<> value = loadModuleAttrSafe(mod, name);
-  if (value == nullptr ||
-      !(PyModule_Check(value) || Ci_StrictModule_Check(value) ||
-        PyFunction_Check(value) || PyCFunction_Check(value) ||
-        PyType_Check(value))) {
-    return nullptr;
+  // Dropping or storing the owned value changes its refcount, which needs the
+  // GIL.
+  BorrowedRef<> pinned;
+  {
+    ThreadedCompileGILHolder lock;
+    Ref<> value = loadModuleAttrSafe(mod, name);
+    if (value == nullptr ||
+        !(PyModule_Check(value) || Ci_StrictModule_Check(value) ||
+          PyFunction_Check(value) || PyCFunction_Check(value) ||
+          PyType_Check(value))) {
+      return nullptr;
+    }
+    pinned = env.func.env.addReference(std::move(value));
   }
 
   // Unlike LoadGlobalCached, LoadModuleAttrCached is not replayable (its slow
@@ -2490,7 +2493,7 @@ Register* pinModuleAttr(
   FrameState frame{*load_attr->frameState()};
   frame.stack.push(load_attr->getOperand(0));
   env.emit<Snapshot>(frame);
-  return env.emit<GuardIs>(env.func.env.addReference(value), cached);
+  return env.emit<GuardIs>(pinned, cached);
 }
 
 Register* simplifyLoadAttr(Env& env, const LoadAttr* load_attr) {

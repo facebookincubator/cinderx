@@ -14,7 +14,7 @@ import time
 import unittest
 import weakref
 from pathlib import Path
-from types import FunctionType
+from types import FunctionType, ModuleType
 from typing import Any, Callable, cast
 
 import cinderx.jit
@@ -836,6 +836,32 @@ def target_func(x):
                 break
 
         self.assertTrue(True)
+
+    def test_rebind_module_attr_during_background_compile_racy(self) -> None:
+        """Racy variant: rebind a module attribute that background compiles
+        pin, freeing the old value while they're in flight.
+        """
+        mod: Any = ModuleType("rebind_mod")
+        fn_code = (lambda x: x + 1).__code__
+        mod.fn = FunctionType(fn_code, {})
+        src = "def caller(x):\n    g = mod.fn\n    return g(x)\n"
+
+        callers: list[Callable[[int], int]] = []
+        start = time.time()
+        while time.time() - start < 0.5:
+            callers = []
+            for _ in range(20):
+                namespace: dict[str, Any] = {"mod": mod}
+                exec(src, namespace)
+                callers.append(namespace["caller"])
+            for caller in callers:
+                caller(1)
+                caller(1)
+            for _ in range(2000):
+                mod.fn = FunctionType(fn_code, {})
+
+        cinderx.jit.wait_for_background_compiles()
+        self.assertEqual(callers[0](1), 2)
 
     def test_delete_annotation_type_during_background_compile_racy(self) -> None:
         """Racy variant for annotation type deletion."""
