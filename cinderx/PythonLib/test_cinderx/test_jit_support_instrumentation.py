@@ -6,19 +6,36 @@ import os
 import subprocess
 import sys
 import threading
+import typing
 import unittest
 from textwrap import dedent
-from types import CodeType, FrameType
+from types import CodeType, FrameType, SimpleNamespace
 from typing import Callable, Generator
 
-from cinderx.jit import _has_lightweight_frames, force_compile, is_jit_compiled
+from cinderx.jit import (
+    _has_lightweight_frames,
+    force_compile,
+    is_jit_compiled,
+    jit_suppress,
+)
 from cinderx.test_support import (
     can_read_cross_thread_frames,
     get_cinderjit_xargs,
+    is_oss,
+    passIf,
     passUnless,
     run_in_fresh_process,
+    skip_if_ft,
+    skip_test_if_oss,
     subprocess_env,
 )
+
+if typing.TYPE_CHECKING:
+    from .test_compiler.test_static.common import StaticTestBase
+elif not is_oss():
+    from .test_compiler.test_static.common import StaticTestBase
+else:
+    StaticTestBase = unittest.TestCase
 
 skip_unless_stack_deopt = passUnless(
     sys.version_info >= (3, 14, 5) or _has_lightweight_frames(),
@@ -895,6 +912,385 @@ class JitCombinedTracingIntegrationTest(unittest.TestCase):
         )
 
         sys.monitoring.free_tool_id(sys.monitoring.DEBUGGER_ID)
+
+
+@skip_unless_stack_deopt
+@skip_if_ft("T250369696: Static Python not yet supported with free-threading")
+@skip_test_if_oss("Needs the Static Python test harness")
+class JitPrimitiveReturnDeoptTest(StaticTestBase):
+    """
+    A compiled static function returning a primitive returns the primitive to
+    its native caller when it is deopted and finished by the interpreter, which
+    returns a boxed object.
+    """
+
+    CODE = """
+        from __static__ import box, cbool, double, int64, uint64
+
+        def returns_int64(start) -> int64:
+            start()
+            return 0x4141414141
+
+        def returns_uint64(start) -> uint64:
+            start()
+            return 0xFFFFFFFFFFFFFFFF
+
+        def returns_cbool(start) -> cbool:
+            start()
+            return False
+
+        def returns_double(start) -> double:
+            start()
+            return 2.5
+
+        def raises(start) -> int64:
+            start()
+            raise ValueError("raised after the deopt")
+
+        def calls_returns_int64(start) -> int:
+            return box(returns_int64(start) + 1)
+    """
+
+    def assert_result_when_instrumentation_starts(
+        self, name: str, start: Callable[[], object], expected: object
+    ) -> None:
+        with self.in_module(self.CODE) as mod:
+            func = getattr(mod, name)
+            force_compile(func)
+            self.assertTrue(is_jit_compiled(func))
+            try:
+                result = func(start)
+            finally:
+                sys.settrace(None)
+                sys.setprofile(None)
+            self.assertEqual(result, expected)
+
+    @run_with_instrumentation
+    def test_setprofile(self) -> None:
+        self.assert_result_when_instrumentation_starts(
+            "returns_int64",
+            lambda: sys.setprofile(lambda frame, event, arg: None),
+            0x4141414141,
+        )
+
+    @passIf(
+        sys.version_info >= (3, 14),
+        "Static Python line tables trip a CPython 3.14 assertion under tracing",
+    )
+    @run_with_instrumentation
+    def test_settrace(self) -> None:
+        self.assert_result_when_instrumentation_starts(
+            "returns_int64",
+            lambda: sys.settrace(lambda frame, event, arg: None),
+            0x4141414141,
+        )
+
+    @run_with_instrumentation
+    def test_monitoring(self) -> None:
+        def start() -> None:
+            sys.monitoring.use_tool_id(sys.monitoring.PROFILER_ID, "profiler")
+            sys.monitoring.register_callback(
+                sys.monitoring.PROFILER_ID,
+                sys.monitoring.events.PY_START,
+                lambda code, offset: None,
+            )
+            sys.monitoring.set_events(
+                sys.monitoring.PROFILER_ID, sys.monitoring.events.PY_START
+            )
+
+        try:
+            self.assert_result_when_instrumentation_starts(
+                "returns_int64", start, 0x4141414141
+            )
+        finally:
+            sys.monitoring.free_tool_id(sys.monitoring.PROFILER_ID)
+
+    @run_with_instrumentation
+    def test_double(self) -> None:
+        self.assert_result_when_instrumentation_starts(
+            "returns_double",
+            lambda: sys.setprofile(lambda frame, event, arg: None),
+            2.5,
+        )
+
+    @run_with_instrumentation
+    def test_uint64(self) -> None:
+        self.assert_result_when_instrumentation_starts(
+            "returns_uint64",
+            lambda: sys.setprofile(lambda frame, event, arg: None),
+            0xFFFFFFFFFFFFFFFF,
+        )
+
+    @run_with_instrumentation
+    def test_cbool(self) -> None:
+        self.assert_result_when_instrumentation_starts(
+            "returns_cbool",
+            lambda: sys.setprofile(lambda frame, event, arg: None),
+            False,
+        )
+
+    @run_with_instrumentation
+    def test_exception(self) -> None:
+        with self.assertRaisesRegex(ValueError, "raised after the deopt"):
+            self.assert_result_when_instrumentation_starts(
+                "raises",
+                lambda: sys.setprofile(lambda frame, event, arg: None),
+                None,
+            )
+
+    @run_with_instrumentation
+    def test_static_caller(self) -> None:
+        # Both frames are on the stack when instrumentation starts. The callee
+        # is not inlined: static calls to it go through LoadFunctionIndirect.
+        with self.in_module(self.CODE) as mod:
+            force_compile(mod.returns_int64)
+            force_compile(mod.calls_returns_int64)
+            try:
+                result = mod.calls_returns_int64(
+                    lambda: sys.setprofile(lambda frame, event, arg: None)
+                )
+            finally:
+                sys.setprofile(None)
+            self.assertEqual(result, 0x4141414142)
+
+    @run_in_fresh_process
+    def test_guard_failure(self) -> None:
+        codestr = """
+            from __static__ import box, int64
+
+            def helper():
+                return 1
+
+            def returns_int64() -> int64:
+                h = helper
+                return 0x4141414141
+
+            def calls_returns_int64() -> int:
+                return box(returns_int64() + 1)
+        """
+        with self.in_module(codestr) as mod:
+            force_compile(mod.returns_int64)
+            force_compile(mod.calls_returns_int64)
+            self.assertTrue(is_jit_compiled(mod.returns_int64))
+            self.assertEqual(mod.calls_returns_int64(), 0x4141414142)
+            # Fails the guard on the global in returns_int64.
+            mod.__dict__["helper"] = lambda: 2
+            self.assertEqual(mod.calls_returns_int64(), 0x4141414142)
+
+    @run_in_fresh_process
+    def test_static_caller_of_double_after_guard_failure(self) -> None:
+        # The compiled caller reads the double and its success flag from the
+        # callee's double return registers.
+        codestr = """
+            from __static__ import box, double
+
+            def helper():
+                return 1
+
+            def returns_double(fail: bool) -> double:
+                h = helper
+                if fail:
+                    raise ValueError("raised after the deopt")
+                return 2.5
+
+            def calls_returns_double(fail: bool) -> float:
+                return box(returns_double(fail) + 1.0)
+        """
+        with self.in_module(codestr) as mod:
+            force_compile(mod.returns_double)
+            force_compile(mod.calls_returns_double)
+            self.assertTrue(is_jit_compiled(mod.calls_returns_double))
+            self.assertEqual(mod.calls_returns_double(False), 3.5)
+            # Fails the guard on the global in returns_double.
+            mod.__dict__["helper"] = lambda: 2
+            self.assertEqual(mod.calls_returns_double(False), 3.5)
+            with self.assertRaisesRegex(ValueError, "raised after the deopt"):
+                mod.calls_returns_double(True)
+
+    @run_in_fresh_process
+    def test_module_global_rebound(self) -> None:
+        # Rebinding a module global, as a test mocking a module does, fails
+        # the guard on it in the compiled function.
+        codestr = """
+            from __static__ import int64
+            import math
+
+            def floor_of_2_5() -> int64:
+                return int64(math.floor(2.5))
+        """
+        with self.in_module(codestr) as mod:
+            force_compile(mod.floor_of_2_5)
+            self.assertEqual(mod.floor_of_2_5(), 2)
+            mod.__dict__["math"] = SimpleNamespace(floor=lambda x: 7)
+            self.assertEqual(mod.floor_of_2_5(), 7)
+
+    @run_with_instrumentation
+    def test_nested_frames(self) -> None:
+        # Three compiled frames returning primitives are on the stack when
+        # instrumentation starts, so each is deopted at its call.
+        codestr = """
+            from __static__ import int64
+
+            def inner(start) -> int64:
+                start()
+                return 40
+
+            def middle(start) -> int64:
+                return inner(start) + 1
+
+            def outer(start) -> int64:
+                return middle(start) + 1
+        """
+        with self.in_module(codestr) as mod:
+            for func in (mod.inner, mod.middle, mod.outer):
+                force_compile(func)
+            try:
+                result = mod.outer(
+                    lambda: sys.setprofile(lambda frame, event, arg: None)
+                )
+            finally:
+                sys.setprofile(None)
+            self.assertEqual(result, 42)
+
+    # (return type, parameter type, argument, result after the deopt, result
+    # before it)
+    KIND_CASES = [
+        ("int8", "int8", -5, -5, -4),
+        ("int16", "int16", -300, -300, -299),
+        ("int32", "int32", -70000, -70000, -69999),
+        ("int64", "int64", -(2**40), -(2**40), -(2**40) + 1),
+        ("int64", "int64", 0, 0, 1),
+        ("uint8", "uint8", 200, 200, 201),
+        ("uint16", "uint16", 60000, 60000, 60001),
+        ("uint32", "uint32", 2**31 + 5, 2**31 + 5, 2**31 + 6),
+        ("uint64", "uint64", 2**63 + 5, 2**63 + 5, 2**63 + 6),
+        ("cbool", "int64", 5, True, False),
+        ("cbool", "int64", 0, False, True),
+        ("double", "double", 2.5, 2.5, 3.5),
+        ("double", "double", 0.0, 0.0, 1.0),
+    ]
+    DEOPTS = ("via_global", "via_handler", "raises")
+
+    def kind_module(self) -> str:
+        code = (
+            "from __static__ import box, cbool, double, int8, int16, int32, "
+            "int64, uint8, uint16, uint32, uint64\n"
+            "G = 1\n"
+            "def boom() -> None:\n"
+            "    if G is None:\n"
+            "        raise ValueError()\n"
+        )
+        for t, p in sorted({(case[0], case[1]) for case in self.KIND_CASES}):
+            before = "n <= 0" if t == "cbool" else "n + 1"
+            after = "n > 0" if t == "cbool" else "n"
+            code += (
+                # Deopts at the load of G once G is rebound.
+                f"def via_global_{t}(n: {p}) -> {t}:\n"
+                f"    if G is None:\n"
+                f"        return {after}\n"
+                f"    return {before}\n"
+                # Deopts to run the exception handler.
+                f"def via_handler_{t}(n: {p}) -> {t}:\n"
+                f"    try:\n"
+                f"        boom()\n"
+                f"    except ValueError:\n"
+                f"        return {after}\n"
+                f"    return {before}\n"
+                # Deopts, then raises in the interpreter.
+                f"def raises_{t}(n: {p}) -> {t}:\n"
+                f"    if G is None:\n"
+                f"        raise ValueError('raised after the deopt')\n"
+                f"    return {before}\n"
+            )
+            for deopt in self.DEOPTS:
+                for caller in ("call", "ccall"):
+                    code += (
+                        f"def {caller}_{deopt}_{t}(n: {p}) -> object:\n"
+                        f"    return box({deopt}_{t}(n))\n"
+                    )
+        return code
+
+    def compile_kind_module(self, mod: typing.Any) -> None:
+        for t, *_ in self.KIND_CASES:
+            for deopt in self.DEOPTS:
+                self.assertTrue(force_compile(getattr(mod, f"{deopt}_{t}")))
+                jit_suppress(getattr(mod, f"call_{deopt}_{t}"))
+                self.assertTrue(force_compile(getattr(mod, f"ccall_{deopt}_{t}")))
+
+    def kind_callers(
+        self, mod: typing.Any, deopt: str, t: str
+    ) -> dict[str, Callable[[object], object]]:
+        return {
+            "interpreted static": getattr(mod, f"call_{deopt}_{t}"),
+            "compiled static": getattr(mod, f"ccall_{deopt}_{t}"),
+            "generic": getattr(mod, f"{deopt}_{t}"),
+        }
+
+    @run_in_fresh_process
+    def test_every_kind_and_caller(self) -> None:
+        # Narrow kinds need sign and zero extension; zero results catch an
+        # error flag derived from the value.
+        with self.in_module(self.kind_module()) as mod:
+            self.compile_kind_module(mod)
+            wrong = []
+            for when in ("before", "after"):
+                if when == "after":
+                    mod.__dict__["G"] = None
+                for t, _p, arg, after, before in self.KIND_CASES:
+                    expected = after if when == "after" else before
+                    for deopt in ("via_global", "via_handler"):
+                        for name, call in self.kind_callers(mod, deopt, t).items():
+                            got = call(arg)
+                            if got != expected or type(got) is not type(expected):
+                                wrong.append((when, deopt, t, arg, name, got))
+            self.assertEqual(wrong, [])
+
+    @run_in_fresh_process
+    def test_every_kind_and_caller_raising_after_the_deopt(self) -> None:
+        with self.in_module(self.kind_module()) as mod:
+            self.compile_kind_module(mod)
+            mod.__dict__["G"] = None
+            results = []
+            for t, _p, arg, *_ in self.KIND_CASES:
+                for name, call in self.kind_callers(mod, "raises", t).items():
+                    try:
+                        results.append((t, name, call(arg)))
+                    except ValueError as e:
+                        results.append((t, name, str(e)))
+            self.assertEqual(
+                results,
+                [
+                    (t, name, "raised after the deopt")
+                    for t, *_ in self.KIND_CASES
+                    for name in ("interpreted static", "compiled static", "generic")
+                ],
+            )
+
+    @run_in_fresh_process
+    def test_deopt_releases_the_boxed_result(self) -> None:
+        import tracemalloc
+
+        with self.in_module(self.kind_module()) as mod:
+            self.compile_kind_module(mod)
+            mod.__dict__["G"] = None
+            grown = {}
+            for t, arg in (("int64", 2**40), ("double", 2.5)):
+                call = getattr(mod, f"ccall_via_global_{t}")
+                call(arg)
+                tracemalloc.start()
+                try:
+                    before = tracemalloc.get_traced_memory()[0]
+                    for _ in range(2000):
+                        call(arg)
+                    grown[t] = tracemalloc.get_traced_memory()[0] - before
+                finally:
+                    tracemalloc.stop()
+            # 2,000 leaked ints or floats take at least 48,000 bytes.
+            self.assertEqual(
+                {t: n < 16000 for t, n in grown.items()},
+                {"int64": True, "double": True},
+                grown,
+            )
 
 
 @skip_unless_stack_deopt

@@ -106,6 +106,10 @@ class alignas(16) CodeRuntime {
   int frameSize() const;
   void setFrameSize(int16_t size);
 
+  // Get and set the kind of value the compiled code returns to native callers.
+  hir::ValueKind returnKind() const;
+  void setReturnKind(hir::ValueKind kind);
+
   // Get and set the number of spill bytes for generators.
   uint32_t spillSize() const;
   void setSpillSize(uint32_t size);
@@ -176,6 +180,7 @@ class alignas(16) CodeRuntime {
 
   bool is_cleared_{false};
   int16_t frame_size_{-1};
+  hir::ValueKind return_kind_{hir::ValueKind::kObject};
   uint32_t spill_size_{0};
 #ifdef ENABLE_LIGHTWEIGHT_FRAMES
   DebugInfo debug_info_;

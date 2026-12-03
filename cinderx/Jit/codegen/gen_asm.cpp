@@ -47,6 +47,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <iostream>
 #include <iterator>
@@ -348,7 +349,7 @@ PyObject* handleRaiseUnhandled(
   return nullptr;
 }
 
-PyObject* deoptAndResumeInInterpreter(
+PyObject* resumeInInterpreter(
     const uint64_t* regs,
     CodeRuntime* code_runtime,
     std::size_t deopt_idx) {
@@ -631,6 +632,50 @@ PyObject* deoptAndResumeInInterpreter(
     inline_depth--;
   }
   return result;
+}
+
+// Convert the interpreter's boxed result for a function returning a primitive.
+uint64_t unboxReturnValue(BorrowedRef<> result, hir::ValueKind kind) {
+  switch (kind) {
+    case hir::ValueKind::kSigned:
+      return static_cast<uint64_t>(PyLong_AsSsize_t(result));
+    case hir::ValueKind::kUnsigned:
+      return PyLong_AsSize_t(result);
+    case hir::ValueKind::kBool:
+      JIT_DCHECK(
+          PyBool_Check(result),
+          "Expected a bool, got {}",
+          Py_TYPE(result)->tp_name);
+      return result == Py_True;
+    case hir::ValueKind::kDouble:
+      return std::bit_cast<uint64_t>(PyFloat_AsDouble(result));
+    case hir::ValueKind::kObject:
+      break;
+  }
+  JIT_ABORT("Object return value is not a primitive");
+}
+
+// Entry point of the deopt trampoline, which returns from the deopted function
+// with this function's result in the general return register and regs[] for
+// the auxiliary return register, which callers of a function returning a
+// primitive check as its error flag. Such a function resumed in the
+// interpreter returns a boxed object, so return the primitive its native
+// callers expect.
+uint64_t deoptAndResumeInInterpreter(
+    uint64_t* regs,
+    CodeRuntime* code_runtime,
+    std::size_t deopt_idx) {
+  hir::ValueKind return_kind = code_runtime->returnKind();
+  PyObject* result = resumeInInterpreter(regs, code_runtime, deopt_idx);
+  uint64_t value = reinterpret_cast<uint64_t>(result);
+  bool ok = result != nullptr;
+  if (ok && return_kind != hir::ValueKind::kObject) {
+    value = unboxReturnValue(result, return_kind);
+    Py_DECREF(result);
+    ok = PyErr_Occurred() == nullptr;
+  }
+  regs[arch::reg_general_auxilary_return_loc.loc] = ok;
+  return value;
 }
 
 void* finalizeCode(arch::Builder& builder, std::string_view name) {
@@ -1273,6 +1318,9 @@ void* NativeGenerator::getVectorcallEntry() {
       "Frame size {} grew after generateCode() checked it",
       env_.stack_frame_size);
   env_.code_rt->setFrameSize(static_cast<int16_t>(env_.stack_frame_size));
+  if (getFunction()->returnsPrimitive()) {
+    env_.code_rt->setReturnKind(deoptValueKind(getFunction()->return_type));
+  }
   if (getFunction()->code->co_flags & kCoFlagsAnyGenerator) {
     JIT_DCHECK(
         env_.shadow_frames_and_spill_size % kPointerSize == 0,

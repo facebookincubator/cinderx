@@ -7277,6 +7277,15 @@ void GenerateDeoptTrampolineBlocks(
 
   // Stage 4: Clean up saved registers + restore deopt scratch reg.
   emitAnnotation(block, "reg cleanup");
+  // deoptAndResumeInInterpreter leaves the error flag that callers of a
+  // function returning a primitive check in the auxiliary return register's
+  // saved slot.
+  constexpr auto aux_ret_reg = codegen::arch::reg_general_auxilary_return_loc;
+  block->allocateInstr(
+      Opcode::kLoad,
+      nullptr,
+      OutPhyReg{aux_ret_reg},
+      Ind(sp_reg, aux_ret_reg.loc * kPointerSize));
   // Load the deopt scratch register from its saved position on the stack.
   constexpr auto scratch_deopt_reg = codegen::arch::reg_scratch_deopt_loc;
   block->allocateInstr(
@@ -7291,31 +7300,30 @@ void GenerateDeoptTrampolineBlocks(
       OutPhyReg{sp_reg},
       Ind(sp_reg, cleanup_size + kStage2SavedRegs * kPointerSize));
 
-  // Stage 5: Exit — copy result to error-signal registers, load epilogue
-  // address, tear down frame, jump to real epilogue.
+  // Stage 5: Exit — copy the result and error flag to the double return
+  // registers, load epilogue address, tear down frame, jump to real epilogue.
   emitAnnotation(block, "Jump to real epilogue");
 
-  // Return value register (64-bit) and its 32-bit alias.
   constexpr auto ret_reg = codegen::arch::reg_general_return_loc;
-  constexpr PhyLocation ret32_reg{ret_reg.loc, 32};
-  // Auxiliary return registers (int32 + double) for primitive error signal.
-  constexpr auto aux_ret_reg = codegen::arch::reg_general_auxilary_return_loc;
-  constexpr PhyLocation err32_reg{aux_ret_reg.loc, 32};
-  constexpr auto err_xmm_reg = codegen::arch::reg_double_auxilary_return_loc;
 #if defined(CINDER_X86_64)
   constexpr auto jump_target_reg = codegen::ARGUMENT_REGS[0]; // scratch
 #elif defined(CINDER_AARCH64)
   constexpr auto jump_target_reg = codegen::arch::reg_scratch_br_loc; // X16
 #endif
 
-  // Copy return value to primitive-error signal registers.
-  block->allocateInstr(
-      Opcode::kMove, nullptr, OutPhyReg{err32_reg}, PhyReg{ret32_reg});
+  // A function returning a double returns it and its error flag in the double
+  // return registers.
   block->allocateInstr(
       Opcode::kMove,
       nullptr,
-      OutPhyReg{err_xmm_reg, Operand::kDouble},
+      OutPhyReg{codegen::arch::reg_double_return_loc, Operand::kDouble},
       PhyReg{ret_reg});
+  block->allocateInstr(
+      Opcode::kMove,
+      nullptr,
+      OutPhyReg{
+          codegen::arch::reg_double_auxilary_return_loc, Operand::kDouble},
+      PhyReg{aux_ret_reg});
   // Load epilogue address (must be before kLeave which tears down the frame).
   block->allocateInstr(
       Opcode::kLoad,

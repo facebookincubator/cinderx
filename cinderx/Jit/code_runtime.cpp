@@ -128,6 +128,14 @@ void CodeRuntime::setFrameSize(int16_t size) {
   frame_size_ = size;
 }
 
+hir::ValueKind CodeRuntime::returnKind() const {
+  return return_kind_;
+}
+
+void CodeRuntime::setReturnKind(hir::ValueKind kind) {
+  return_kind_ = kind;
+}
+
 uint32_t CodeRuntime::spillSize() const {
   return spill_size_;
 }
