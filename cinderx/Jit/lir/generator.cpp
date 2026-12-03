@@ -1240,24 +1240,14 @@ void GenerateFunctionEntryBlock(Function* lir_func) {
   block->allocateInstr(Opcode::kPrologue, nullptr);
 }
 
-void GeneratePrimitiveArgsPrologueBlock(
-    Function* lir_func,
+// Call `helper`, rt::callStaticallyWithPrimitiveSignature[FP], with the
+// vectorcall arguments still in their registers and `prim_args_info` as the
+// fifth, leaving the helper's two-register result in the return registers.
+static void emitPrimitiveSignatureCall(
+    BasicBlock* block,
+    uint64_t helper,
     PyObject* prim_args_info,
-    bool returns_primitive_double,
-    asmjit::Label prologue_exit) {
-  // The primitive-args prologue passes the _PyTypedArgsInfo* as the 5th
-  // argument to the appropriate rt::callStaticallyWithPrimitiveSignature
-  // helper, then exits. If the helper decides the call can proceed
-  // statically, it returns to the reentry point; otherwise it handles the
-  // call itself and the prologue_exit stub tears down the frame and returns.
-  auto* block = lir_func->allocateBasicBlock();
-
-  emitAnnotation(block, "Primitive args prologue");
-
-  auto helper = returns_primitive_double
-      ? reinterpret_cast<uint64_t>(rt::callStaticallyWithPrimitiveSignatureFP)
-      : reinterpret_cast<uint64_t>(rt::callStaticallyWithPrimitiveSignature);
-
+    [[maybe_unused]] bool returns_primitive_double) {
 #if defined(CINDER_X86_64) && defined(_WIN32)
   // Both helpers return 16-byte structs, which the ABI returns through a
   // hidden sret pointer in RCX. That shifts every visible argument one
@@ -1350,6 +1340,27 @@ void GeneratePrimitiveArgsPrologueBlock(
 
   block->allocateInstr(Opcode::kCall, nullptr, Imm{helper});
 #endif
+}
+
+void GeneratePrimitiveArgsPrologueBlock(
+    Function* lir_func,
+    PyObject* prim_args_info,
+    bool returns_primitive_double,
+    asmjit::Label prologue_exit) {
+  // The primitive-args prologue passes the _PyTypedArgsInfo* as the 5th
+  // argument to the appropriate rt::callStaticallyWithPrimitiveSignature
+  // helper, then exits. If the helper decides the call can proceed
+  // statically, it returns to the reentry point; otherwise it handles the
+  // call itself and the prologue_exit stub tears down the frame and returns.
+  auto* block = lir_func->allocateBasicBlock();
+
+  emitAnnotation(block, "Primitive args prologue");
+
+  auto helper = returns_primitive_double
+      ? reinterpret_cast<uint64_t>(rt::callStaticallyWithPrimitiveSignatureFP)
+      : reinterpret_cast<uint64_t>(rt::callStaticallyWithPrimitiveSignature);
+  emitPrimitiveSignatureCall(
+      block, helper, prim_args_info, returns_primitive_double);
 
   // The helper either handled the call (result in return register) and we
   // exit, or it set up args for the normal path and we fall through.
