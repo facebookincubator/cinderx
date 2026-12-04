@@ -2,6 +2,7 @@
 
 #include "cinderx/Jit/generators_rt.h"
 
+#include "internal/pycore_ceval.h" // _PyEval_StopTheWorld()
 #include "internal/pycore_frame.h"
 #include "internal/pycore_genobject.h"
 #include "internal/pycore_object.h" // _PyObject_GC_TRACK()/_PyObject_GC_UNTRACK()
@@ -9,6 +10,7 @@
 
 #include "cinderx/Common/log.h"
 #include "cinderx/Common/py_object_allocator.h"
+#include "cinderx/Common/util.h"
 #include "cinderx/Jit/compiled_function.h"
 #include "cinderx/Jit/config.h"
 #include "cinderx/Jit/context.h"
@@ -886,20 +888,38 @@ static PyAsyncMethods jitcoro_as_async = {
 
 } // namespace
 
-void patchJitGenAmSendForDeopt() {
+namespace {
+
+// Other threads call am_send without synchronization (CPython reads the slot
+// with plain loads), so on free-threaded builds it is only replaced while the
+// world is stopped.
+void setJitGenAmSend(sendfunc am_send) {
   BorrowedRef<PyTypeObject> gen_type = cinderx::getModuleState()->gen_type;
   BorrowedRef<PyTypeObject> coro_type = cinderx::getModuleState()->coro_type;
-  gen_type->tp_as_async->am_send =
-      reinterpret_cast<sendfunc>(jitgen_am_send_with_deopt);
-  coro_type->tp_as_async->am_send =
-      reinterpret_cast<sendfunc>(jitgen_am_send_with_deopt);
+#ifdef Py_GIL_DISABLED
+  PyInterpreterState* interp = PyInterpreterState_Get();
+  bool stop_world = !isWorldStopped();
+  if (stop_world) {
+    _PyEval_StopTheWorld(interp);
+  }
+#endif
+  gen_type->tp_as_async->am_send = am_send;
+  coro_type->tp_as_async->am_send = am_send;
+#ifdef Py_GIL_DISABLED
+  if (stop_world) {
+    _PyEval_StartTheWorld(interp);
+  }
+#endif
+}
+
+} // namespace
+
+void patchJitGenAmSendForDeopt() {
+  setJitGenAmSend(reinterpret_cast<sendfunc>(jitgen_am_send_with_deopt));
 }
 
 void unpatchJitGenAmSendForDeopt() {
-  BorrowedRef<PyTypeObject> gen_type = cinderx::getModuleState()->gen_type;
-  BorrowedRef<PyTypeObject> coro_type = cinderx::getModuleState()->coro_type;
-  gen_type->tp_as_async->am_send = reinterpret_cast<sendfunc>(jitgen_am_send);
-  coro_type->tp_as_async->am_send = reinterpret_cast<sendfunc>(jitgen_am_send);
+  setJitGenAmSend(reinterpret_cast<sendfunc>(jitgen_am_send));
 }
 
 PyType_Slot gen_slots[] = {
