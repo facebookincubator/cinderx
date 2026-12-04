@@ -949,10 +949,12 @@ std::pair<_PyInterpreterFrame*, GenDataFooter*> allocateGenAndInterpreterFrame(
   gen->gi_weakreflist = nullptr;
   gen->gi_exc_state.exc_value = nullptr;
   gen->gi_exc_state.previous_item = nullptr;
-  JIT_DCHECK(func->func_name != nullptr, "func_name is null");
-  gen->gi_name = Py_NewRef(func->func_name);
-  JIT_DCHECK(func->func_qualname != nullptr, "func_qualname is null");
-  gen->gi_qualname = Py_NewRef(func->func_qualname);
+  BorrowedRef<> name{ftAtomicLoadPtrAcquire(func->func_name)};
+  JIT_DCHECK(name != nullptr, "func_name is null");
+  gen->gi_name = Py_NewRef(name);
+  BorrowedRef<> qualname{ftAtomicLoadPtrAcquire(func->func_qualname)};
+  JIT_DCHECK(qualname != nullptr, "func_qualname is null");
+  gen->gi_qualname = Py_NewRef(qualname);
 
 #ifdef ENABLE_GENERATOR_AWAITER
   gen->gi_ci_awaiter = nullptr;
@@ -970,8 +972,7 @@ std::pair<_PyInterpreterFrame*, GenDataFooter*> allocateGenAndInterpreterFrame(
       PyObject* cr_origin = Cix_compute_cr_origin(origin_depth, current_frame);
       gen->gi_origin_or_finalizer = cr_origin;
       if (!cr_origin) {
-        JIT_LOG(
-            "Failed to compute cr_origin for {}", repr(func->func_qualname));
+        JIT_LOG("Failed to compute cr_origin for {}", repr(gen->gi_qualname));
         PyErr_Clear();
       }
     }
