@@ -51,21 +51,27 @@ static_assert(
 
 TEST(AtomicRefTest, LoadStoreInteger) {
   alignas(AtomicRef<uint64_t>::kRequiredAlignment) uint64_t value = 0;
-  const AtomicRef<uint64_t> ref{value};
+  {
+    const AtomicRef<uint64_t> ref{value};
 
-  ref.store(0x123456789abcdef0, std::memory_order_relaxed);
-  EXPECT_EQ(ref.load(std::memory_order_relaxed), 0x123456789abcdef0);
-  ref.store(42, std::memory_order_release);
-  EXPECT_EQ(ref.load(std::memory_order_acquire), 42);
+    ref.store(0x123456789abcdef0, std::memory_order_relaxed);
+    EXPECT_EQ(ref.load(std::memory_order_relaxed), 0x123456789abcdef0);
+    ref.store(42, std::memory_order_release);
+    EXPECT_EQ(ref.load(std::memory_order_acquire), 42);
+  }
+  EXPECT_EQ(value, 42);
 }
 
 TEST(AtomicRefTest, LoadStoreAggregateWithWeakDeclaredAlignment) {
   alignas(AtomicRef<Instruction>::kRequiredAlignment) Instruction value{3, 17};
-  const AtomicRef<Instruction> ref{value};
+  {
+    const AtomicRef<Instruction> ref{value};
 
-  EXPECT_EQ(ref.load(std::memory_order_relaxed), (Instruction{3, 17}));
-  ref.store(Instruction{9, 42}, std::memory_order_relaxed);
-  EXPECT_EQ(ref.load(std::memory_order_relaxed), (Instruction{9, 42}));
+    EXPECT_EQ(ref.load(std::memory_order_relaxed), (Instruction{3, 17}));
+    ref.store(Instruction{9, 42}, std::memory_order_relaxed);
+    EXPECT_EQ(ref.load(std::memory_order_relaxed), (Instruction{9, 42}));
+  }
+  EXPECT_EQ(value, (Instruction{9, 42}));
 }
 
 TEST(AtomicRefTest, LoadWithoutDefaultConstructor) {
