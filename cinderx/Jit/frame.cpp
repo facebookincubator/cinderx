@@ -448,6 +448,9 @@ Ref<> makeFrameReifier([[maybe_unused]] BorrowedRef<PyCodeObject> code) {
   PyObject* reifier =
       PyUnstable_MakeJITExecutable(reifyRunningFrame, code, nullptr);
   if (reifier == nullptr) {
+    // The failed compile falls back to the interpreter, which must not be
+    // entered with an exception set.
+    PyErr_Clear();
     throw std::runtime_error(
         fmt::format("failed to make reifier {}", codeQualname(code)));
   }

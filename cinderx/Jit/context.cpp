@@ -1371,6 +1371,9 @@ Ref<CompiledFunction> Context::makeCompiledFunction(
   auto compiled =
       CompiledFunction::create(std::move(compiled_func), *this, immortal);
   if (compiled == nullptr) {
+    // The function stays interpreted, and the interpreter must not be entered
+    // with an exception set.
+    PyErr_Clear();
     return nullptr;
   }
 

@@ -4018,6 +4018,23 @@ class RegressionTests(StaticTestBase):
 
 @skip_test_if_oss("xxclassloader")
 class CinderJitModuleTests(StaticTestBase):
+    @unittest.skipIf(_testcapi is None, "requires _testcapi")
+    @run_in_fork
+    def test_failed_compile_under_memory_pressure_runs_interpreted(self) -> None:
+        assert _testcapi is not None
+
+        def f() -> int:
+            return 42
+
+        if not cinderx.jit.lazy_compile(f):
+            self.skipTest("function cannot be lazily compiled")
+        _testcapi.set_nomemory(0)
+        try:
+            result = f()
+        finally:
+            _testcapi.remove_mem_hooks()
+        self.assertEqual(result, 42)
+
     def test_bad_disable(self) -> None:
         with self.assertRaises(TypeError):
             # pyrefly: ignore [bad-argument-count, bad-argument-type]
