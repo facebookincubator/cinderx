@@ -129,7 +129,8 @@ static int bindDefaults(
     Py_ssize_t argcount,
     std::span<PyObject*>& arg_space,
     PyCodeObject* co,
-    PyFunctionObject* func) {
+    PyFunctionObject* func,
+    Ref<>& defaults_ref) {
   // Add missing positional arguments (copy default values from defs)
   if (argcount < co->co_argcount) {
     PyObject* defaults = func->func_defaults;
@@ -145,6 +146,7 @@ static int bindDefaults(
     }
 
     if (defaults != nullptr) {
+      defaults_ref = Ref<>::create(defaults);
       PyObject* const* defs = &((PyTupleObject*)defaults)->ob_item[0];
       // Only slots in the defaults-covered tail can still need filling.
       Py_ssize_t arg_index = std::max(argcount, first_default_arg);
@@ -162,8 +164,12 @@ static int bindDefaults(
 // This is mostly taken from ceval.c _PyEval_EvalCodeWithName
 // We use the same logic to turn **args, nargsf, and kwnames into
 // **args / nargsf.
-// One significant difference is we don't need to incref the args
-// in the new array.
+// One significant difference is we don't incref the args in the new array.
+// The caller owns what was passed, and keeps the out-parameters alive for the
+// call: they own everything else bound, including the defaults, which the
+// callee can replace or mutate while it is still using them.  `kwdefaults` has
+// one slot per keyword-only parameter and receives a new reference to each
+// keyword-only default bound.
 static int bindKeywordArgs(
     PyFunctionObject* func,
     PyObject** args,
@@ -171,7 +177,9 @@ static int bindKeywordArgs(
     PyObject* kwnames,
     std::span<PyObject*>& arg_space,
     Ref<PyObject>& kwdict,
-    Ref<PyObject>& varargs) {
+    Ref<PyObject>& varargs,
+    Ref<>& defaults,
+    std::span<PyObject*> kwdefaults) {
   PyCodeObject* co = (PyCodeObject*)func->func_code;
   Py_ssize_t argcount = PyVectorcall_NARGS(nargsf);
 
@@ -220,7 +228,7 @@ static int bindKeywordArgs(
   }
 
   // Add missing positional arguments (copy default values from defs)
-  if (!bindDefaults(argcount, arg_space, co, func)) {
+  if (!bindDefaults(argcount, arg_space, co, func, defaults)) {
     return 0;
   }
 
@@ -228,16 +236,19 @@ static int bindKeywordArgs(
   if (co->co_kwonlyargcount > 0) {
     Py_ssize_t missing = 0;
     PyObject* kwdefs = func->func_kwdefaults;
-    for (Py_ssize_t i = co->co_argcount; i < arg_space.size(); i++) {
+    for (Py_ssize_t i = co->co_argcount;
+         i < co->co_argcount + co->co_kwonlyargcount;
+         i++) {
       PyObject* name;
       if (arg_space[i] != nullptr) {
         continue;
       }
       name = getVarname(co, i);
       if (kwdefs != nullptr) {
-        PyObject* def = PyDict_GetItemWithError(kwdefs, name);
-        if (def) {
+        Ref<> def = getDictRef(kwdefs, name);
+        if (def != nullptr) {
           arg_space[i] = def;
+          kwdefaults[i - co->co_argcount] = def.release();
           continue;
         } else if (_PyErr_Occurred(_PyThreadState_GET())) {
           return 0;
@@ -258,7 +269,8 @@ static int bindKeywordArgsSimple(
     PyObject** args,
     size_t nargsf,
     PyObject* kwnames,
-    std::span<PyObject*>& arg_space) {
+    std::span<PyObject*>& arg_space,
+    Ref<>& defaults) {
   PyCodeObject* co = (PyCodeObject*)func->func_code;
   Py_ssize_t argcount = PyVectorcall_NARGS(nargsf);
   if (argcount > co->co_argcount) {
@@ -278,7 +290,7 @@ static int bindKeywordArgsSimple(
 
   // Check the number of positional arguments
   return bindKeywords(args, kwnames, arg_space, argcount, co, nullptr) &&
-      bindDefaults(argcount, arg_space, co, func);
+      bindDefaults(argcount, arg_space, co, func, defaults);
 }
 
 PyObject* tupleFromArray(PyObject* const* args, Py_ssize_t nargs) {
@@ -325,12 +337,29 @@ PyObject* callWithKeywordArgs(
     PyObject* kwnames) {
   PyCodeObject* co = (PyCodeObject*)func->func_code;
   const Py_ssize_t total_args = totalCodeArgs(co);
-  auto arg_space = std::make_unique<PyObject*[]>(total_args);
-  Ref<PyObject> kwdict, varargs;
+  // The tail holds the keyword-only defaults bound for the call.
+  auto arg_space =
+      std::make_unique<PyObject*[]>(total_args + co->co_kwonlyargcount);
+  Ref<PyObject> kwdict, varargs, defaults;
+  std::span<PyObject*> kwdefaults(
+      arg_space.get() + total_args, co->co_kwonlyargcount);
+  SCOPE_EXIT({
+    for (PyObject* def : kwdefaults) {
+      Py_XDECREF(def);
+    }
+  });
 
   std::span<PyObject*> arguments(arg_space.get(), total_args);
   if (bindKeywordArgs(
-          func, args, nargsf, kwnames, arguments, kwdict, varargs)) {
+          func,
+          args,
+          nargsf,
+          kwnames,
+          arguments,
+          kwdict,
+          varargs,
+          defaults,
+          kwdefaults)) {
     size_t new_nargsf = total_args;
     return JITRT_GET_REENTRY(func->vectorcall)(
         (PyObject*)func, arg_space.get(), new_nargsf, nullptr);
@@ -362,7 +391,8 @@ PyObject* callWithKeywordArgsSimple(
   auto arg_space = (PyObject**)alloca(total_args * sizeof(PyObject*));
 
   std::span<PyObject*> arguments(arg_space, total_args);
-  if (bindKeywordArgsSimple(func, args, nargsf, kwnames, arguments)) {
+  Ref<> defaults;
+  if (bindKeywordArgsSimple(func, args, nargsf, kwnames, arguments, defaults)) {
     size_t new_nargsf = total_args;
     return JITRT_GET_REENTRY(func->vectorcall)(
         (PyObject*)func, arg_space, new_nargsf, nullptr);
@@ -465,6 +495,9 @@ StaticCallFPReturn callWithIncorrectArgcountFPReturn(
     arg_space[i] = *args++;
   }
 
+  // The callee can replace its defaults while it runs, so keep the ones it
+  // was given alive.
+  auto defaults_ref = Ref<>::create(defaults);
   PyObject** def_items =
       &((PyTupleObject*)defaults)->ob_item[defcount - defaulted_args];
   for (; i < argcount; i++) {
@@ -523,6 +556,9 @@ StaticCallReturn callWithIncorrectArgcount(
     arg_space[i] = *args++;
   }
 
+  // The callee can replace its defaults while it runs, so keep the ones it
+  // was given alive.
+  auto defaults_ref = Ref<>::create(defaults);
   PyObject** def_items =
       &((PyTupleObject*)defaults)->ob_item[defcount - defaulted_args];
   for (; i < argcount; i++) {
@@ -635,12 +671,29 @@ TRetType callStaticallyWithPrimitiveSignatureTemplate(
        co->co_flags & (CO_VARARGS | CO_VARKEYWORDS))) {
     // we need to fixup kwnames, defaults, etc...
     const Py_ssize_t total_args = totalCodeArgs(co);
-    auto arg_space = std::make_unique<PyObject*[]>(total_args);
-    Ref<PyObject> kwdict, varargs;
+    // The tail holds the keyword-only defaults bound for the call.
+    auto arg_space =
+        std::make_unique<PyObject*[]>(total_args + co->co_kwonlyargcount);
+    Ref<PyObject> kwdict, varargs, defaults;
+    std::span<PyObject*> kwdefaults(
+        arg_space.get() + total_args, co->co_kwonlyargcount);
+    SCOPE_EXIT({
+      for (PyObject* def : kwdefaults) {
+        Py_XDECREF(def);
+      }
+    });
 
     std::span<PyObject*> arguments(arg_space.get(), total_args);
     if (bindKeywordArgs(
-            func, args, nargsf, kwnames, arguments, kwdict, varargs)) {
+            func,
+            args,
+            nargsf,
+            kwnames,
+            arguments,
+            kwdict,
+            varargs,
+            defaults,
+            kwdefaults)) {
       return callStaticallyWithPrimitiveSignatureWorker<TRetType, TVectorcall>(
           func,
           arg_space.get(),

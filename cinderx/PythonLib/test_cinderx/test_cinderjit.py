@@ -3750,6 +3750,83 @@ class PositionalDefaultsWithKeywordCallTest(unittest.TestCase):
             self.f(b=20, c=30)
 
 
+class DefaultArgLifetimeTest(StaticTestBase):
+    """
+    A JIT-compiled function borrows its arguments for the whole call, including
+    the defaults bound for it.  Replacing or mutating its own defaults while it
+    runs must not free one it is still using.
+    """
+
+    class Default:
+        pass
+
+    default_alive: "weakref.ref[Default]"
+
+    def bind_new_default(
+        self, f: object, attr: str, wrap: Callable[[object], object]
+    ) -> None:
+        default = self.Default()
+        self.default_alive = weakref.ref(default)
+        setattr(f, attr, wrap(default))
+
+    def test_positional_default(self) -> None:
+        def f(a, b=None):
+            f.__defaults__ = (None,)
+            return self.default_alive() is not None
+
+        self.assertTrue(force_compile(f))
+        for name, call in (("too_few", lambda: f(1)), ("keyword", lambda: f(a=1))):
+            with self.subTest(name):
+                self.bind_new_default(f, "__defaults__", lambda d: (d,))
+                self.assertTrue(call())
+                # ...and releases it after the call.
+                self.assertIsNone(self.default_alive())
+
+    def test_keyword_only_default(self) -> None:
+        def replace(a, *, b=None):
+            replace.__kwdefaults__ = {"b": None}
+            return self.default_alive() is not None
+
+        def mutate(a, *, b=None):
+            mutate.__kwdefaults__["b"] = None
+            return self.default_alive() is not None
+
+        for f in (replace, mutate):
+            with self.subTest(f.__name__):
+                self.assertTrue(force_compile(f))
+                self.bind_new_default(f, "__kwdefaults__", lambda d: {"b": d})
+                self.assertTrue(f(1))
+                self.assertIsNone(self.default_alive())
+
+    @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
+    def test_static_defaults(self) -> None:
+        codestr = """
+            from __static__ import double, int64
+
+            alive: list = []
+
+            def primitive_arg(a: int64, b: object = None) -> bool:
+                primitive_arg.__defaults__ = (None,)
+                return alive[0]()
+
+            def double_return(a: object, b: object = None) -> double:
+                double_return.__defaults__ = (None,)
+                return 1.0 if alive[0]() else 0.0
+        """
+        with self.in_module(codestr) as mod:
+            mod.alive.append(lambda: self.default_alive() is not None)
+            for name, f, call in (
+                ("primitive_arg", mod.primitive_arg, lambda: mod.primitive_arg(1)),
+                ("keyword", mod.primitive_arg, lambda: mod.primitive_arg(a=1)),
+                ("double_return", mod.double_return, lambda: mod.double_return(1)),
+            ):
+                with self.subTest(name):
+                    self.assertTrue(force_compile(f))
+                    self.bind_new_default(f, "__defaults__", lambda d: (d,))
+                    self.assertTrue(call())
+                    self.assertIsNone(self.default_alive())
+
+
 class ClassA:
     z = 100
     x = 41
