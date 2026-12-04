@@ -88,6 +88,9 @@ test.test_frame.TestFrameLocals.test_local_objects
 test.test_frame.TestFrameLocals.test_proxy_key_stringlikes_ftrst_write
 test.test_frame.TestFrameLocals.test_proxy_key_stringlikes_overwrite
 test.test_frame.TestFrameLocals.test_write_with_hidden
+test.test_frame.TestFrameLocals.test_setitem_key_closes_generator
+test.test_listcomps.ListComprehensionTest.test_frame_locals_comp_cell_and_enclosing_free
+test.test_listcomps.ListComprehensionTest.test_frame_locals_nested_comp_cell_and_enclosing_free
 test.test_traceback.TestStack.test_format_locals
 
 # TASK(T128782227): exc.tb_frame->f_back not correct in except blocks
