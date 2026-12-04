@@ -518,10 +518,8 @@ class InvokeTests(StaticTestBase):
         codestr = """
             from __static__ import cbool, box
 
-            X = None
             class C:
                 def f(self) -> cbool:
-                    global X; X = None; del X
                     return False
 
             def x(c: C):
@@ -533,6 +531,7 @@ class InvokeTests(StaticTestBase):
         self.assertInBytecode(x, "INVOKE_METHOD", ((("foo", "C"), "f"), 0))
 
         with self.in_module(codestr) as mod:
+            cinderx.jit.jit_suppress(mod.C.f)
             c = mod.C()
             self.assertEqual(mod.x(c), False)
             self.assertEqual(mod.x(c), False)
@@ -562,10 +561,8 @@ class InvokeTests(StaticTestBase):
         codestr = """
             from __static__ import cbool, box
 
-            X = None
             class C:
                 def f(self) -> cbool:
-                    global X; X = None; del X
                     raise ValueError()
 
             def x(c: C):
@@ -577,6 +574,7 @@ class InvokeTests(StaticTestBase):
         self.assertInBytecode(x, "INVOKE_METHOD", ((("foo", "C"), "f"), 0))
 
         with self.in_module(codestr) as mod:
+            cinderx.jit.jit_suppress(mod.C.f)
             c = mod.C()
             self.assertRaises(ValueError, mod.x, c)
             self.assertRaises(ValueError, mod.x, c)
@@ -1127,10 +1125,8 @@ class InvokeTests(StaticTestBase):
         codestr = """
             from __static__ import double, box
 
-            X = None
             class C:
                 def f(self) -> double:
-                    global X; X = None; del X
                     return 42.0
 
             def x(c: C):
@@ -1142,6 +1138,7 @@ class InvokeTests(StaticTestBase):
         self.assertInBytecode(x, "INVOKE_METHOD", ((("foo", "C"), "f"), 0))
 
         with self.in_module(codestr) as mod:
+            cinderx.jit.jit_suppress(mod.C.f)
             c = mod.C()
             self.assertEqual(mod.x(c), 42.0)
             self.assertEqual(mod.x(c), 42.0)

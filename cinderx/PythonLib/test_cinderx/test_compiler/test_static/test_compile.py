@@ -5276,9 +5276,7 @@ class StaticCompilationTests(StaticTestBase):
     def test_invoke_strict_module_deep_unjitable_many_args(self) -> None:
         codestr = """
             def f0(): return 42
-            X = 42
             def f1(a, b, c, d, e, f, g, h):
-                global X; X = 42; del X
                 return f0() - a + b - c + d - e + f - g + h - 4
 
             def f2(): return f1(1,2,3,4,5,6,7,8)
@@ -5297,7 +5295,7 @@ class StaticCompilationTests(StaticTestBase):
         """
         with self.in_strict_module(codestr) as mod:
             g = mod.g
-            f1 = mod.f1
+            f1 = cinderx.jit.jit_suppress(mod.f1)
             self.assertEqual(g(), 42)
             self.assertEqual(g(), 42)
             self.assertInBytecode(

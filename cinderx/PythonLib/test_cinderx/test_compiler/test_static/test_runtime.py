@@ -24,6 +24,7 @@ from cinderx.compiler.static.types import (
     SEQ_SUBSCR_UNCHECKED,
     TypedSyntaxError,
 )
+from cinderx.jit import jit_suppress
 from cinderx.static import __build_cinder_class__, StaticTypeError
 
 from .common import bad_ret_type, StaticTestBase
@@ -314,15 +315,14 @@ class StaticRuntimeTests(StaticTestBase):
 
     def test_awaited_invoke_function_unjitable(self):
         codestr = """
-            X = 42
             async def f() -> int:
-                global X; X = 42; del X
                 return 1
 
             async def g() -> int:
                 return await f()
         """
         with self.in_strict_module(codestr) as mod:
+            jit_suppress(mod.f)
             self.assertInBytecode(
                 mod.g,
                 "INVOKE_FUNCTION",

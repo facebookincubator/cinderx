@@ -26,6 +26,7 @@ from cinderx.compiler.static.types import (
     TypedSyntaxError,
     TypeEnvironment,
 )
+from cinderx.jit import jit_suppress
 from cinderx.static import TYPED_INT16, TYPED_INT32
 from cinderx.test_support import passIf
 
@@ -2579,9 +2580,7 @@ class PrimitivesTests(StaticTestBase):
         codestr = """
             from __static__ import int8, box
 
-            X = 42
             def n(val: int8):
-                global X; X = 42; del X
                 return box(val)
 
             def x():
@@ -2589,7 +2588,7 @@ class PrimitivesTests(StaticTestBase):
                 return n(y)
         """
         with self.in_strict_module(codestr) as mod:
-            n = mod.n
+            n = jit_suppress(mod.n)
             x = mod.x
             self.assertEqual(x(), 42)
             self.assertEqual(mod.n(-128), -128)
@@ -2608,10 +2607,8 @@ class PrimitivesTests(StaticTestBase):
         codestr = """
             from __static__ import int8, box
 
-            X = 42
             def n(a: int8, b: int8, c: int8, d: int8,
                   e: int8, f: int8, g: int8, h: int8):
-                global X; X = 42; del X
                 return (box(a), box(b), box(c), box(d),
                         box(e), box(f), box(g), box(h))
 
@@ -2627,6 +2624,7 @@ class PrimitivesTests(StaticTestBase):
                 return n(a, b, c, d, e, f, g, h)
         """
         with self.in_strict_module(codestr) as mod:
+            jit_suppress(mod.n)
             self.assertEqual(mod.x(), (1, 2, 3, 4, 5, 6, 7, 8))
             self.assert_not_jitted(mod.n)
 
@@ -2884,13 +2882,10 @@ class PrimitivesTests(StaticTestBase):
                 op = "*"
                 other = "1"
                 boxed = "int"
-            unjitable_code = "global X; X = 42; del X" if unjitable else ""
             codestr = f"""
                 from __static__ import {type}, box
 
-                X = 42
                 def f(error: bool) -> {type}:
-                    {unjitable_code}
                     if error:
                         raise RuntimeError("boom")
                     return {val}
@@ -2920,6 +2915,8 @@ class PrimitivesTests(StaticTestBase):
                 with ctx(codestr) as mod:
                     f = mod.f
                     g = mod.g
+                    if unjitable:
+                        jit_suppress(f)
                     self.assertInBytecode(f, "RETURN_PRIMITIVE", oparg)
                     if box:
                         self.assertNotInBytecode(g, "RETURN_PRIMITIVE")
