@@ -63,7 +63,9 @@ namespace {
   asm volatile("" : "+r"(caller_value));
   PyObject* result = operation(object);
   asm volatile("" : "+r"(caller_value));
-  EXPECT_EQ(caller_value, kCallerValue);
+  // GCC rejects passing the register variable by reference to EXPECT_EQ.
+  const uintptr_t observed_caller_value = caller_value;
+  EXPECT_EQ(observed_caller_value, kCallerValue);
   return result;
 }
 #endif
