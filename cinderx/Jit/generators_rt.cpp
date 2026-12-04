@@ -438,7 +438,26 @@ jitgen_am_send_with_deopt(PyObject* obj, PyObject* arg, PyObject** presult) {
   return jitgen_am_send(obj, arg, presult);
 }
 
+// The descriptors of send(), throw() and close() accept any receiver (see
+// acceptAnyReceiver()). Besides JIT generators, allow the CPython generators
+// and coroutines that JIT generators become when they deopt.
+bool checkReceiver(PyObject* obj, const char* method) {
+  if (JitGen_CheckAny(obj) || PyGen_CheckExact(obj) || PyCoro_CheckExact(obj)) {
+    return true;
+  }
+  PyErr_Format(
+      PyExc_TypeError,
+      "descriptor '%s' for 'generator' or 'coroutine' objects doesn't apply to "
+      "a '%.100s' object",
+      method,
+      Py_TYPE(obj)->tp_name);
+  return false;
+}
+
 PyObject* jitgen_send(PyObject* obj, PyObject* arg) {
+  if (!checkReceiver(obj, "send")) {
+    return nullptr;
+  }
   PyObject* result = nullptr;
   if (Py_TYPE(obj)->tp_as_async->am_send(obj, arg, &result) == PYGEN_RETURN) {
     if (result == Py_None) {
@@ -479,6 +498,12 @@ PyCFunction gen_close_meth;
 PyCFunction gen___sizeof___meth;
 
 PyObject* jitgen_throw(PyObject* obj, PyObject* const* args, Py_ssize_t nargs) {
+  if (!checkReceiver(obj, "throw")) {
+    return nullptr;
+  }
+  if (!JitGen_CheckAny(obj)) {
+    return gen_throw_meth(obj, args, nargs);
+  }
   auto* gen = reinterpret_cast<JitGenObject*>(obj);
   if (is_reentered_during_teardown(gen)) {
     if (Py_TYPE(gen) == cinderx::getModuleState()->coro_type) {
@@ -498,6 +523,12 @@ PyObject* jitgen_throw(PyObject* obj, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* jitgen_close(PyObject* obj, PyObject*) {
+  if (!checkReceiver(obj, "close")) {
+    return nullptr;
+  }
+  if (!JitGen_CheckAny(obj)) {
+    return gen_close_meth(obj, nullptr);
+  }
   auto* gen = reinterpret_cast<JitGenObject*>(obj);
   if (is_reentered_during_teardown(gen)) {
     Py_RETURN_NONE;
@@ -1027,6 +1058,44 @@ bool deopt_jit_gen(PyObject* obj) {
   return true;
 }
 
+namespace {
+
+// A JIT generator that deopts during send(), throw() or close() becomes a
+// PyGen_Type or PyCoro_Type object. A legacy profile function is passed the
+// method descriptor bound to its receiver again after the call, and binding
+// fails if the receiver is no longer an instance of the descriptor's type. So
+// these descriptors are recreated for `object`; the methods check the receiver.
+void acceptAnyReceiver(PyTypeObject* type) {
+  for (PyMethodDef* def = type->tp_methods; def->ml_name != nullptr; ++def) {
+    std::string_view name{def->ml_name};
+    if (name != "send" && name != "throw" && name != "close") {
+      continue;
+    }
+    BorrowedRef<> old_descr = PyDict_GetItemString(type->tp_dict, def->ml_name);
+    JIT_CHECK(old_descr != nullptr, "Missing {} on {}", name, type->tp_name);
+    // Keep the qualified name, e.g. "generator.send", for error messages.
+    auto qualname =
+        Ref<>::steal(PyObject_GetAttrString(old_descr, "__qualname__"));
+    auto descr = Ref<>::steal(PyDescr_NewMethod(&PyBaseObject_Type, def));
+    JIT_CHECK(
+        qualname != nullptr && descr != nullptr,
+        "Failed to recreate the {} method of {}",
+        name,
+        type->tp_name);
+    Py_XSETREF(
+        reinterpret_cast<PyDescrObject*>(descr.get())->d_qualname,
+        qualname.release());
+    JIT_CHECK(
+        PyDict_SetItemString(type->tp_dict, def->ml_name, descr) == 0,
+        "Failed to replace the {} method of {}",
+        name,
+        type->tp_name);
+  }
+  PyType_Modified(type);
+}
+
+} // namespace
+
 // Cache/copy features of PyGen_Type so we don't need to reimplement them.
 void init_jit_genobject_type() {
   using namespace std::literals;
@@ -1130,6 +1199,9 @@ void init_jit_genobject_type() {
   };
   copy_methods(PyGen_Type.tp_methods, gen_type->tp_methods);
   copy_methods(PyCoro_Type.tp_methods, coro_type->tp_methods);
+
+  acceptAnyReceiver(gen_type);
+  acceptAnyReceiver(coro_type);
 
   if constexpr (kFreeThreadedBuild) {
     // In free-threaded builds, GC objects need to come from the mimalloc heaps

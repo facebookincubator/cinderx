@@ -2,11 +2,13 @@
 
 # pyre-unsafe
 
+import contextlib
 import ctypes
 import gc
 import inspect
 import sys
 import threading
+import types
 import unittest
 import weakref
 
@@ -956,3 +958,146 @@ class GeneratorFrameTest(unittest.TestCase):
         f = g.send(g)
         self.assertEqual(f, g.gi_frame)
         next(g)
+
+
+_ProfileFunc = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p
+)
+
+
+@_ProfileFunc
+def _ignore_profile_event(obj, frame, what, arg):
+    return 0
+
+
+@contextlib.contextmanager
+def _c_profile_function():
+    """Install a profile function through PyEval_SetProfile(), the way yappi,
+    pyinstrument and the PyTorch profiler do. CinderX doesn't see it, so the JIT
+    keeps running."""
+    set_profile = ctypes.pythonapi.PyEval_SetProfile
+    set_profile.argtypes = [_ProfileFunc, ctypes.c_void_p]
+    set_profile.restype = None
+    set_profile(_ignore_profile_event, None)
+    try:
+        yield
+    finally:
+        set_profile(ctypes.cast(None, _ProfileFunc), None)
+
+
+@contextlib.contextmanager
+def _py_profile_function():
+    sys.setprofile(lambda frame, event, arg: None)
+    try:
+        yield
+    finally:
+        sys.setprofile(None)
+
+
+@types.coroutine
+def _suspend():
+    yield
+
+
+class LegacyProfileFunctionTest(unittest.TestCase):
+    """For each call of a C method, CPython passes a legacy profile function the
+    method bound to its receiver, both before and after the call. Methods that
+    deopt a JIT generator change its type, so the method must come from the
+    type the generator ends up with."""
+
+    @cinder_support.failUnlessJITCompiled
+    def _gen(self):
+        yield 1
+        yield 2
+
+    @cinder_support.failUnlessJITCompiled
+    async def _coro(self):
+        await _suspend()
+        return 3
+
+    @cinder_support.failUnlessJITCompiled
+    def _suppress_value_error(self):
+        try:
+            yield
+        except ValueError:
+            pass
+
+    @cinder_support.failUnlessJITCompiled
+    def _lookup(self, mapping):
+        key = yield
+        try:
+            yield mapping[key]
+        except KeyError:
+            yield "missing"
+
+    def test_methods_of_generators_created_before_sys_setprofile(self):
+        sent = self._gen()
+        next(sent)
+        thrown = self._gen()
+        next(thrown)
+        closed = self._gen()
+        next(closed)
+        coro = self._coro()
+        coro.send(None)
+        with _py_profile_function():
+            self.assertEqual(sent.send(None), 2)
+            with self.assertRaises(KeyError):
+                thrown.throw(KeyError("k"))
+            self.assertIsNone(closed.close())
+            with self.assertRaises(StopIteration) as cm:
+                coro.send(None)
+        self.assertEqual(cm.exception.value, 3)
+        self.assertEqual(inspect.getgeneratorstate(thrown), inspect.GEN_CLOSED)
+        self.assertEqual(inspect.getgeneratorstate(closed), inspect.GEN_CLOSED)
+
+    def test_throw_and_close_under_c_profile_function(self):
+        with _c_profile_function():
+            gen = self._gen()
+            next(gen)
+            with self.assertRaises(KeyError):
+                gen.throw(KeyError("k"))
+            gen = self._gen()
+            next(gen)
+            self.assertIsNone(gen.close())
+            coro = self._coro()
+            coro.send(None)
+            with self.assertRaises(ValueError):
+                coro.throw(ValueError("v"))
+            coro = self._coro()
+            coro.send(None)
+            self.assertIsNone(coro.close())
+
+    def test_context_manager_exception_under_c_profile_function(self):
+        suppress = contextlib.contextmanager(self._suppress_value_error)
+        with _c_profile_function():
+            with suppress():
+                raise ValueError("suppressed")
+            with self.assertRaises(KeyError):
+                with suppress():
+                    raise KeyError("k")
+
+    def test_exception_in_body_under_c_profile_function(self):
+        with _c_profile_function():
+            gen = self._lookup({})
+            next(gen)
+            self.assertEqual(gen.send("k"), "missing")
+            gen = self._lookup(None)
+            next(gen)
+            with self.assertRaisesRegex(TypeError, "not subscriptable"):
+                gen.send("k")
+
+    def test_methods_check_their_receiver(self):
+        gen = self._gen()
+        coro = self._coro()
+        for method, args in (("send", (None,)), ("throw", (KeyError,)), ("close", ())):
+            for obj in (gen, coro):
+                with self.subTest(method=method, obj=obj):
+                    with self.assertRaisesRegex(TypeError, "doesn't apply to a 'int'"):
+                        getattr(type(obj), method)(1, *args)
+        with self.assertRaisesRegex(TypeError, r"^generator\.close\(\) takes no"):
+            gen.close(1)
+        coro.close()
+        next(gen)
+        _deopt_gen(gen)
+        self.assertIs(type(gen), types.GeneratorType)
+        self.assertEqual(type(self._gen()).send(gen, None), 2)
