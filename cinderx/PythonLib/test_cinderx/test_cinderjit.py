@@ -3812,6 +3812,7 @@ class DefaultArgLifetimeTest(StaticTestBase):
                 self.assertTrue(f(1))
                 self.assertIsNone(self.default_alive())
 
+    @skip_test_if_oss("xxclassloader")
     @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
     @skip_test_if_oss("xxclassloader")
     def test_static_defaults(self) -> None:
@@ -3874,6 +3875,7 @@ class ArgumentBindingErrorTest(StaticTestBase):
         with self.assertRaisesRegex(ArithmeticError, "compared"):
             f(1)
 
+    @skip_test_if_oss("xxclassloader")
     @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
     @skip_test_if_oss("xxclassloader")
     def test_static_keyword_comparison_raises(self) -> None:
@@ -3889,6 +3891,7 @@ class ArgumentBindingErrorTest(StaticTestBase):
                 mod.f(1, **{self.Name("b"): 2})
 
 
+@skip_test_if_oss("xxclassloader")
 class PrimitiveArgsKeywordOnlyDefaultTest(StaticTestBase):
     """
     A Static Python function with primitive arguments, called positionally from
