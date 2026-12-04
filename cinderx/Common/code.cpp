@@ -89,6 +89,16 @@ _Py_CODEUNIT* codeUnit(PyCodeObject* code) {
   return _PyCode_CODE(code);
 }
 
+_Py_CODEUNIT loadCodeUnit(PyCodeObject* code, int index) {
+  _Py_CODEUNIT& unit = codeUnit(code)[index];
+  if constexpr (cinderx::kFreeThreadedBuild) {
+    return cinderx::AtomicRef<_Py_CODEUNIT>(unit).load(
+        std::memory_order_relaxed);
+  } else {
+    return unit;
+  }
+}
+
 size_t countIndices(PyCodeObject* code) {
   // PyCode_GetCode can allocate to create a copy of the de-opted code
   // which we don't need just to determine the number of indices.
@@ -102,7 +112,7 @@ int unspecialize(int opcode) {
 }
 
 int uninstrument(PyCodeObject* code, int index) {
-  int opcode = _Py_OPCODE(codeUnit(code)[index]);
+  int opcode = _Py_OPCODE(loadCodeUnit(code, index));
 
   // A line's original opcode can itself be INSTRUMENTED_INSTRUCTION, whose
   // original opcode can in turn be an instrumented opcode.

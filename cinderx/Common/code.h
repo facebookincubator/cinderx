@@ -23,6 +23,11 @@ const char* codeName(PyCodeObject* code);
 // Get the internal _Py_CODEUNIT buffer from a code object.
 _Py_CODEUNIT* codeUnit(PyCodeObject* code);
 
+// Read the code unit at the given index. Instrumentation can rewrite code
+// units while other threads read them, so free-threaded builds use a relaxed
+// atomic load, matching CPython's _Py_GetBaseCodeUnit().
+_Py_CODEUNIT loadCodeUnit(PyCodeObject* code, int index);
+
 // Count the number of "indices" in a code object.  This used to make more sense
 // when each instruction occupied a fixed number of bytes in the bytecode.  In
 // some cases it's still helpful to consider sizeof(_Py_CODEUNIT) sized chunks.

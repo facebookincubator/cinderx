@@ -449,12 +449,12 @@ std::optional<BCIndex> DeoptFrameMetadata::sendJumpTarget() const {
   int oparg = 0;
   int opcode;
   while ((opcode = unspecialize(uninstrument(code, idx))) == EXTENDED_ARG) {
-    oparg = (oparg << 8) | _Py_OPARG(codeUnit(code)[idx++]);
+    oparg = (oparg << 8) | _Py_OPARG(loadCodeUnit(code, idx++));
   }
   if (opcode != SEND) {
     return std::nullopt;
   }
-  oparg = (oparg << 8) | _Py_OPARG(codeUnit(code)[idx]);
+  oparg = (oparg << 8) | _Py_OPARG(loadCodeUnit(code, idx));
   return nextInstrIdx() + oparg;
 }
 
