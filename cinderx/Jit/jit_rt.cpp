@@ -46,6 +46,7 @@
 
 #include <bit>
 #include <cmath>
+#include <iterator>
 #include <span>
 #include <type_traits>
 #include <vector>
@@ -325,6 +326,28 @@ PyObject* callWithVarargsAndKeywords(
   return (*meth)(self, positional, kwargs);
 }
 
+namespace {
+
+// Zeroed space for an argument array, on the stack unless it is large.
+class ArgSpace {
+ public:
+  explicit ArgSpace(Py_ssize_t size) {
+    if (size > std::ssize(stack_)) {
+      heap_ = std::make_unique<PyObject*[]>(size);
+    }
+  }
+
+  PyObject** get() {
+    return heap_ != nullptr ? heap_.get() : stack_;
+  }
+
+ private:
+  PyObject* stack_[16]{};
+  std::unique_ptr<PyObject*[]> heap_;
+};
+
+} // namespace
+
 // This uses bindKeywordArgs() to get the newly bound keyword arguments.  We
 // then turn around and dispatch to the JITed function with the newly packed
 // args.  Rather than copying over all of the error reporting we instead just
@@ -338,8 +361,7 @@ PyObject* callWithKeywordArgs(
   PyCodeObject* co = (PyCodeObject*)func->func_code;
   const Py_ssize_t total_args = totalCodeArgs(co);
   // The tail holds the keyword-only defaults bound for the call.
-  auto arg_space =
-      std::make_unique<PyObject*[]>(total_args + co->co_kwonlyargcount);
+  ArgSpace arg_space(total_args + co->co_kwonlyargcount);
   Ref<PyObject> kwdict, varargs, defaults;
   std::span<PyObject*> kwdefaults(
       arg_space.get() + total_args, co->co_kwonlyargcount);
@@ -672,8 +694,7 @@ TRetType callStaticallyWithPrimitiveSignatureTemplate(
     // we need to fixup kwnames, defaults, etc...
     const Py_ssize_t total_args = totalCodeArgs(co);
     // The tail holds the keyword-only defaults bound for the call.
-    auto arg_space =
-        std::make_unique<PyObject*[]>(total_args + co->co_kwonlyargcount);
+    ArgSpace arg_space(total_args + co->co_kwonlyargcount);
     Ref<PyObject> kwdict, varargs, defaults;
     std::span<PyObject*> kwdefaults(
         arg_space.get() + total_args, co->co_kwonlyargcount);

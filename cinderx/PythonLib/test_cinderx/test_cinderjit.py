@@ -3672,6 +3672,20 @@ class DictSubscrTests(unittest.TestCase):
 
 
 class KeywordOnlyArgTests(unittest.TestCase):
+    @unittest.skipIf(
+        cinder_support.FREE_THREADING_BUILD and sys.platform == "win32",
+        "T300137953: on Windows free-threaded builds, JIT functions with 9+ "
+        "parameters can see a wrong value in a high parameter slot",
+    )
+    def test_more_argument_slots_than_stack_space(self) -> None:
+        # 9 parameter slots plus one per keyword-only default: 17, more than
+        # the 16 the binding helpers keep on the stack.
+        def f(a, *, k0=0, k1=1, k2=2, k3=3, k4=4, k5=5, k6=6, k7=7):
+            return (a, k0, k1, k2, k3, k4, k5, k6, k7)
+
+        self.assertTrue(force_compile(f))
+        self.assertEqual(f(1, k3="k"), (1, 0, 1, 2, "k", 4, 5, 6, 7))
+
     @cinder_support.failUnlessJITCompiled
     def f1(self, *, val: int = 10) -> int:
         return val
