@@ -291,6 +291,65 @@ class BackgroundCompileTest(unittest.TestCase):
             )
             self.assertEqual(failures, 1, proc.stderr)
 
+    def test_failed_top_level_compile_not_repeated(self) -> None:
+        """Once a top-level function's code fails to compile, neither it nor
+        another function sharing its code queues the same failing compile.
+
+        The JIT refuses to compile eval() without explicit globals and locals,
+        so every compile of f() fails.  Covers both compiling every function
+        and compiling after a call threshold.
+        """
+
+        code = textwrap.dedent("""
+        import types
+
+        import cinderx.jit
+
+        cinderx.jit.background_compile(True)
+
+        def f():
+            return eval("1")
+
+        for _ in range(5):
+            f()
+            cinderx.jit.wait_for_background_compiles()
+
+        g = types.FunctionType(f.__code__, f.__globals__)
+        for _ in range(5):
+            g()
+            cinderx.jit.wait_for_background_compiles()
+        print("OK")
+        """)
+        modes = {
+            "jit-all": (["-X", "cinderx-jit-all"], {}),
+            "compile-n-calls": ([], {"CINDERX_JIT_COMPILE_N_CALLS": "2"}),
+        }
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            test_file = Path(tmp_dir) / "mod.py"
+            test_file.write_text(code)
+
+            for mode, (args, extra_env) in modes.items():
+                with self.subTest(mode=mode):
+                    proc = subprocess.run(
+                        [sys.executable, *args, str(test_file)],
+                        check=True,
+                        capture_output=True,
+                        encoding="utf-8",
+                        env={
+                            **subprocess_env(),
+                            "CINDERX_JIT_DEBUG": "1",
+                            **extra_env,
+                        },
+                    )
+                    self.assertIn("OK", proc.stdout, proc)
+                    failures = sum(
+                        1
+                        for line in proc.stderr.splitlines()
+                        if "Background compile failed" in line and "__main__:f" in line
+                    )
+                    self.assertEqual(failures, 1, proc.stderr)
+
     @passUnless(hasattr(os, "fork"), "requires os.fork()")
     def test_fork_after_background_compile(self) -> None:
         """Forking once the background compile worker thread exists must leave

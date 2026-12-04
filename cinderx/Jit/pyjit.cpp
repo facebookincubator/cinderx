@@ -4695,18 +4695,19 @@ void ensureForkHandlersRegistered() {}
 
 #endif
 
-// Remember that a background compile of code failed, so that new instances of
-// a nested function don't each queue up the same failing compile.  Must be
-// called while attached.
+// Remember on the code object that a background compile of it failed, so that
+// neither the function that triggered it nor any other function sharing the
+// code (e.g. new instances of a nested function) queues up the same failing
+// compile again.  Must be called while attached.
 void recordCompileFailure(BorrowedRef<PyCodeObject> code) {
-  if (NestedCompileData* data = nestedCompileData(code)) {
-    data->markCompileFailed();
+  if (CodeExtra* extra = codeExtra(code)) {
+    Ci_code_extra_set_compile_failed(extra);
   }
 }
 
 bool hasCompileFailed(BorrowedRef<PyCodeObject> code) {
-  NestedCompileData* data = nestedCompileData(code);
-  return data != nullptr && data->compileFailed();
+  CodeExtra* extra = codeExtraIfPresent(code);
+  return extra != nullptr && Ci_code_extra_get_compile_failed(extra);
 }
 
 // Stop routing func through jitVectorcall when no background compile is going
@@ -4944,7 +4945,7 @@ void scheduleBackgroundCompile(
       return;
     }
 
-    // An earlier instance of this nested function already failed to compile.
+    // An earlier background compile of this code already failed.
     if (expected == nullptr && hasCompileFailed(code)) {
       resetToInterpreter(func, code);
       return;
@@ -5557,7 +5558,7 @@ inline std::optional<bool> scheduleNestedFunction(
     return false;
   }
 
-  if (data->compileFailed()) {
+  if (hasCompileFailed(data->code())) {
     return false;
   }
 

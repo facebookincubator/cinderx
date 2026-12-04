@@ -33,6 +33,10 @@ typedef struct CodeExtra {
   // the data; keeping a pointer here is what lets any function creation path
   // find it.  See cinderx/Jit/nested_compile.h.
   void* jit_nested_compile_data;
+
+  // Nonzero once a background JIT compile of this code object has failed, so
+  // that the JIT stops scheduling the same failing compile for it.
+  int jit_compile_failed;
 } CodeExtra;
 
 // These counters are approximate hotness signals. Their thresholds are well
@@ -80,6 +84,14 @@ static inline void Ci_code_extra_clear_nested_compile_data(
   _Py_atomic_compare_exchange_ptr(&extra->jit_nested_compile_data, &data, NULL);
 }
 
+static inline int Ci_code_extra_get_compile_failed(const CodeExtra* extra) {
+  return _Py_atomic_load_int_acquire(&extra->jit_compile_failed);
+}
+
+static inline void Ci_code_extra_set_compile_failed(CodeExtra* extra) {
+  _Py_atomic_store_int_release(&extra->jit_compile_failed, 1);
+}
+
 #else
 
 static inline void Ci_code_extra_incr_calls(CodeExtra* extra) {
@@ -118,6 +130,14 @@ static inline void Ci_code_extra_clear_nested_compile_data(
   if (extra->jit_nested_compile_data == data) {
     extra->jit_nested_compile_data = NULL;
   }
+}
+
+static inline int Ci_code_extra_get_compile_failed(const CodeExtra* extra) {
+  return extra->jit_compile_failed;
+}
+
+static inline void Ci_code_extra_set_compile_failed(CodeExtra* extra) {
+  extra->jit_compile_failed = 1;
 }
 
 #endif
