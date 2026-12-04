@@ -4,11 +4,15 @@
 from __static__ import chkdict, is_type_static, make_generic_type, StaticGeneric
 
 import asyncio
+import gc
 import itertools
+import os
 import pickle
 import sys
+import tempfile
+import weakref
 from collections import UserDict
-from types import FunctionType
+from types import FunctionType, ModuleType
 from typing import Optional, TypeVar
 
 from cinderx.compiler.consts import CI_CO_STATICALLY_COMPILED
@@ -215,6 +219,24 @@ class StaticRuntimeTests(StaticTestBase):
             # type is checked
             inst.a = 42
         del C
+
+    def test_typed_slots_type_import_does_not_leak_module(self):
+        modname = "_cinderx_slot_type_import_target"
+        self.assertNotIn(modname, sys.modules)
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, modname + ".py"), "w") as f:
+                f.write("class C:\n    pass\n")
+            sys.path.insert(0, tmp)
+            try:
+                # Resolving the slot type imports the module.
+                self.build_static_type(("a",), {"a": (modname, "C")})
+                mod = sys.modules.pop(modname)
+            finally:
+                sys.path.remove(tmp)
+        ref = weakref.ref(mod)
+        del mod
+        gc.collect()
+        self.assertIsNone(ref())
 
     def test_typed_slots_optional_object(self):
         codestr = """
@@ -2327,3 +2349,54 @@ class StaticRuntimeTests(StaticTestBase):
                 r"bad name provided for class loader: 'B' doesn't exist in type '<class '.*.A'>'",
             ):
                 f()
+
+    def test_type_resolution_with_module_removed_by_getattr(self) -> None:
+        acode = """
+            class C:
+                pass
+        """
+        bcode = """
+            from a import C
+
+            def f(x: C) -> int:
+                return 1
+        """
+        comp = self.compiler(a=acode, b=bcode)
+        with comp.in_module("b") as bmod:
+            original = sys.modules["a"]
+
+            class DisappearingModule(ModuleType):
+                def __getattr__(self, name: str) -> object:
+                    sys.modules.pop("a", None)
+                    return None
+
+            sys.modules["a"] = DisappearingModule("a")
+            try:
+                with self.assertRaises(StaticTypeError):
+                    bmod.f(1)
+            finally:
+                sys.modules["a"] = original
+
+    def test_type_resolution_imports_module_removed_by_getattr(self):
+        # Importing the module replaces its sys.modules entry with an object
+        # whose __getattr__ removes it again, so only resolution's own
+        # reference keeps the replacement alive while it is used.
+        modname = "_cinderx_self_removing_import_target"
+        self.assertNotIn(modname, sys.modules)
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, modname + ".py"), "w") as f:
+                f.write(
+                    "import sys\n"
+                    "class Replacement:\n"
+                    "    def __getattr__(self, name):\n"
+                    f"        sys.modules.pop({modname!r}, None)\n"
+                    "        return None\n"
+                    f"sys.modules[{modname!r}] = Replacement()\n"
+                )
+            sys.path.insert(0, tmp)
+            try:
+                C = self.build_static_type(("a",), {"a": (modname, "C")})
+            finally:
+                sys.path.remove(tmp)
+                sys.modules.pop(modname, None)
+        self.assertIsInstance(C, type)

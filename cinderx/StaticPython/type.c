@@ -195,12 +195,26 @@ classloader_instantiate_generic(PyObject* gtd, PyObject* name, PyObject* path) {
   return next;
 }
 
+// Like PyDict_GetItem (errors suppressed), but returns a strong reference
+// taken atomically with the lookup on free-threaded builds.
+static PyObject* dict_get_ref(PyObject* dict, PyObject* key) {
+#if PY_VERSION_HEX >= 0x030D0000
+  PyObject* res;
+  if (PyDict_GetItemRef(dict, key, &res) < 0) {
+    PyErr_Clear();
+  }
+  return res;
+#else
+  return Py_XNewRef(PyDict_GetItem(dict, key));
+#endif
+}
+
 PyObject* _PyClassLoader_GetModuleAttr(PyObject* module, PyObject* name) {
   if (!PyModule_CheckExact(module)) {
     return PyObject_GetAttr(module, name);
   }
   PyObject* module_dict = PyModule_GetDict(module);
-  PyObject* res = PyDict_GetItem(module_dict, name);
+  PyObject* res = dict_get_ref(module_dict, name);
   if (res == NULL) {
     PyErr_Format(
         CiExc_StaticTypeError,
@@ -209,7 +223,6 @@ PyObject* _PyClassLoader_GetModuleAttr(PyObject* module, PyObject* name) {
         name);
     return NULL;
   }
-  Py_INCREF(res);
   return res;
 }
 
@@ -224,7 +237,9 @@ static PyObject* resolve_module(PyThreadState* tstate, PyObject* module_name) {
     return NULL;
   }
 
-  PyObject* module = PyDict_GetItem(sys_modules, module_name);
+  // Strong: reading an attribute of a non-exact module can run Python that
+  // removes the module from sys.modules.
+  PyObject* module = dict_get_ref(sys_modules, module_name);
   if (module == NULL) {
     PyObject* mod =
         PyImport_ImportModuleLevelObject(module_name, NULL, NULL, NULL, 0);
@@ -236,7 +251,8 @@ static PyObject* resolve_module(PyThreadState* tstate, PyObject* module_name) {
       _PyErr_ChainExceptions1(ev);
       return NULL;
     }
-    module = PyDict_GetItem(sys_modules, module_name);
+    module = dict_get_ref(sys_modules, module_name);
+    Py_DECREF(mod);
     assert(module != NULL);
   }
 
@@ -262,7 +278,6 @@ PyObject* _PyClassLoader_ResolveContainer(PyObject* container_path) {
   }
 
   if (PyTuple_GET_SIZE(container_path) < 2) {
-    Py_INCREF(module);
     return module;
   }
 
@@ -274,6 +289,7 @@ PyObject* _PyClassLoader_ResolveContainer(PyObject* container_path) {
     Py_DECREF(type);
     type = (PyObject*)Py_TYPE(Py_None);
   }
+  Py_DECREF(module);
 
   if (type != NULL) {
     // Deal with generic and nested types
@@ -302,7 +318,7 @@ PyObject* _PyClassLoader_ResolveContainer(PyObject* container_path) {
       } else {
         // Nested type
         PyObject* new_type =
-            PyDict_GetItem(_PyType_GetDict((PyTypeObject*)type), type_arg);
+            dict_get_ref(_PyType_GetDict((PyTypeObject*)type), type_arg);
         if (new_type == NULL) {
           PyErr_Format(
               CiExc_StaticTypeError,
@@ -313,9 +329,7 @@ PyObject* _PyClassLoader_ResolveContainer(PyObject* container_path) {
           Py_DECREF(type);
           return NULL;
         }
-        Py_DECREF(type);
-        Py_INCREF(new_type);
-        type = new_type;
+        Py_SETREF(type, new_type);
       }
     }
   }
