@@ -1380,7 +1380,8 @@ hir::Preloader* preload(
       return nullptr;
     }
     // Preloader::make() refuses builtins or globals that aren't dicts.
-    auto module = Ref<>::create(outer_func->func_module);
+    auto module =
+        Ref<>::create(ftAtomicLoadPtrAcquire(outer_func->func_module));
     preloader = hir::Preloader::make(
         Ref<PyCodeObject>::create(code),
         Ref<PyDictObject>::create(outer_func->func_builtins),
@@ -1671,7 +1672,7 @@ std::vector<Ref<>> discoverCompilationUnits(
     if (jit_list &&
         getCompilationEligibility(mod_state, func) ==
             JitEligibility::JitListEligible) {
-      BorrowedRef<> module{func->func_module};
+      BorrowedRef<> module{ftAtomicLoadPtrAcquire(func->func_module)};
       BorrowedRef<PyCodeObject> code{func->func_code};
       for (BorrowedRef<PyCodeObject> nested :
            findNestedCodes(mod_state, module, code->co_consts)) {
@@ -1724,7 +1725,7 @@ bool compile_all(ModuleState& mod_state, size_t workers = 0) {
       }
       BorrowedRef<> mod;
       if (outer != nullptr) {
-        mod = outer->func_module;
+        mod = ftAtomicLoadPtrAcquire(outer->func_module);
       }
       return codeFullname(mod, code);
     }
@@ -2009,7 +2010,8 @@ bool deoptFuncImpl(Context& ctx, BorrowedRef<PyFunctionObject> func) {
   // possibly deallocated.  In theory this should be covered by funcDestroyed()
   // but somewhere that isn't being triggered.  This is not a good solution but
   // it fixes some shutdown crashes for now.
-  if (func->func_module == nullptr && func->func_qualname == nullptr) {
+  if (ftAtomicLoadPtrAcquire(func->func_module) == nullptr &&
+      ftAtomicLoadPtrAcquire(func->func_qualname) == nullptr) {
     JIT_CHECK(
         Py_IsFinalizing(),
         "Trying to deopt destroyed function at {} when runtime is not "
@@ -4346,7 +4348,7 @@ void trackEligibleCodeObjects(
 
   // Scan this function's code object for any nested functions that might be
   // compiled.
-  BorrowedRef<> mod{func->func_module};
+  BorrowedRef<> mod{ftAtomicLoadPtrAcquire(func->func_module)};
   BorrowedRef<> top_consts{func_code->co_consts};
   for (BorrowedRef<PyCodeObject> code :
        findNestedCodes(state, mod, top_consts)) {

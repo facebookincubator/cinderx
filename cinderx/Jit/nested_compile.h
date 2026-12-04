@@ -5,6 +5,7 @@
 #include "cinderx/python.h"
 
 #include "cinderx/Common/ref.h"
+#include "cinderx/Common/util.h"
 #include "cinderx/Jit/compiled_function.h"
 #include "cinderx/Jit/context_iface.h"
 
@@ -152,8 +153,9 @@ inline bool nestedCompileDataMatches(
   // We just compare pointers here because typically code objects aren't
   // ever changing.
   return func == nullptr ||
-      (func->func_qualname == data.code()->co_qualname &&
-       func->func_module == data.moduleName());
+      (ftAtomicLoadPtrAcquire(func->func_qualname) ==
+           data.code()->co_qualname &&
+       ftAtomicLoadPtrAcquire(func->func_module) == data.moduleName());
 }
 
 }; // namespace cinderx::jit

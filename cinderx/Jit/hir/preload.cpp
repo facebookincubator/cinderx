@@ -477,7 +477,7 @@ std::unique_ptr<Preloader> Preloader::make(
   auto code = Ref<PyCodeObject>::create(func->func_code);
   auto builtins = Ref<PyDictObject>::create(func->func_builtins);
   auto globals = Ref<PyDictObject>::create(func->func_globals);
-  auto module = Ref<>::create(func->func_module);
+  auto module = Ref<>::create(ftAtomicLoadPtrAcquire(func->func_module));
   auto fullname = funcFullname(func);
   auto annotations = AnnotationIndex::fromFunction(func);
   if (PyErr_Occurred()) {

@@ -35,7 +35,9 @@ std::string codeFullname(
 }
 
 std::string funcFullname(BorrowedRef<PyFunctionObject> func) {
-  return fullnameImpl(func->func_module, func->func_qualname);
+  return fullnameImpl(
+      ftAtomicLoadPtrAcquire(func->func_module),
+      ftAtomicLoadPtrAcquire(func->func_qualname));
 }
 
 PyObject* getVarnameTuple(BorrowedRef<PyCodeObject> code, int* idx) {

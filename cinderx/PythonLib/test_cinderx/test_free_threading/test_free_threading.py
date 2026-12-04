@@ -85,6 +85,49 @@ class JITCompilationTest(unittest.TestCase):
         self.assertTrue(cinderx.jit.is_jit_compiled(fibonacci))
 
     @run_in_fork
+    def test_compile_while_replacing_names(self) -> None:
+        """Compilation must read a function's names while other threads set them."""
+        iterations = 20
+        done = threading.Event()
+
+        cinderx.jit.jit_suppress(fibonacci)
+        expected = fibonacci(11)
+        cinderx.jit.jit_unsuppress(fibonacci)
+
+        @cinderx.jit.jit_suppress
+        def recompile_and_call() -> list[int]:
+            values: list[int] = []
+            try:
+                for _ in range(iterations):
+                    cinderx.jit.force_uncompile(fibonacci)
+                    cinderx.jit.force_compile(fibonacci)
+                    values.append(fibonacci(11))
+            finally:
+                done.set()
+            return values
+
+        @cinderx.jit.jit_suppress
+        def rename() -> None:
+            i = 0
+            while not done.is_set():
+                fibonacci.__qualname__ = f"fibonacci_{i}"
+                fibonacci.__module__ = f"module_{i}"
+                i += 1
+
+        qualname = fibonacci.__qualname__
+        module = fibonacci.__module__
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                renamer = executor.submit(rename)
+                values = executor.submit(recompile_and_call).result()
+                renamer.result()
+        finally:
+            fibonacci.__qualname__ = qualname
+            fibonacci.__module__ = module
+
+        self.assertEqual(values, [expected] * iterations)
+
+    @run_in_fork
     def test_get_compiled_functions_during_compilation(self) -> None:
         """
         TSAN reproducer when these suppressions are removed from

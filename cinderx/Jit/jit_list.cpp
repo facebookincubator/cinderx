@@ -185,7 +185,9 @@ int JITList::lookupFunc(BorrowedRef<PyFunctionObject> func) const {
   if (lookupCode(code) == 1) {
     return 1;
   }
-  return lookupName(func->func_module, func->func_qualname);
+  return lookupName(
+      ftAtomicLoadPtrAcquire(func->func_module),
+      ftAtomicLoadPtrAcquire(func->func_qualname));
 }
 
 int JITList::lookupCode(BorrowedRef<PyCodeObject> code) const {
