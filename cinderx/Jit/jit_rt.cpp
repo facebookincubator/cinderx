@@ -2214,7 +2214,7 @@ int dictMerge(
     PyObject* update,
     PyObject* func) {
 #if PY_VERSION_HEX >= 0x030F0000
-  PyObject* dupkey = NULL;
+  PyObject* dupkey = nullptr;
   if (_PyDict_MergeUniq(dict, update, &dupkey) < 0) {
     _PyEval_FormatKwargsError(tstate, func, update, dupkey);
     Py_XDECREF(dupkey);

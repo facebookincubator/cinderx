@@ -515,7 +515,7 @@ void jitFrameInit(
       tstate,
       frame,
       PyStackRef_FromPyObjectNew(func),
-      NULL,
+      nullptr,
       code,
       null_locals_from,
       previous);
