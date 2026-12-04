@@ -352,7 +352,8 @@ class ArgSpace {
 // then turn around and dispatch to the JITed function with the newly packed
 // args.  Rather than copying over all of the error reporting we instead just
 // dispatch to the normal _PyFunction_Vectorcall if anything goes wrong which is
-// indicated by bindKeywordArgs() returning 0.
+// indicated by bindKeywordArgs() returning 0.  An exception raised while
+// binding (e.g. by a keyword's __eq__) is returned instead.
 PyObject* callWithKeywordArgs(
     PyFunctionObject* func,
     PyObject** args,
@@ -386,7 +387,9 @@ PyObject* callWithKeywordArgs(
     return JITRT_GET_REENTRY(func->vectorcall)(
         (PyObject*)func, arg_space.get(), new_nargsf, nullptr);
   }
-
+  if (PyErr_Occurred()) {
+    return nullptr;
+  }
   return Ci_PyFunction_Vectorcall((PyObject*)func, args, nargsf, kwnames);
 }
 
@@ -394,7 +397,8 @@ PyObject* callWithKeywordArgs(
 // then turn around and dispatch to the JITed function with the newly packed
 // args.  Rather than copying over all of the error reporting we instead just
 // dispatch to the normal _PyFunction_Vectorcall if anything goes wrong which is
-// indicated by bindKeywordArgs() returning 0.
+// indicated by bindKeywordArgs() returning 0.  An exception raised while
+// binding (e.g. by a keyword's __eq__) is returned instead.
 PyObject* callWithKeywordArgsSimple(
     PyFunctionObject* func,
     PyObject** args,
@@ -419,7 +423,9 @@ PyObject* callWithKeywordArgsSimple(
     return JITRT_GET_REENTRY(func->vectorcall)(
         (PyObject*)func, arg_space, new_nargsf, nullptr);
   }
-
+  if (PyErr_Occurred()) {
+    return nullptr;
+  }
   return Ci_PyFunction_Vectorcall((PyObject*)func, args, nargsf, kwnames);
 }
 
@@ -721,9 +727,11 @@ TRetType callStaticallyWithPrimitiveSignatureTemplate(
           total_args | vectorcall_flags(nargsf),
           arg_info);
     }
-
-    auto interpVectorcall = getInterpretedVectorcall(func);
-    interpVectorcall((PyObject*)func, args, nargsf, kwnames);
+    if (!PyErr_Occurred()) {
+      auto interpVectorcall = getInterpretedVectorcall(func);
+      PyObject* res = interpVectorcall((PyObject*)func, args, nargsf, kwnames);
+      JIT_DCHECK(res == nullptr, "should always be reporting an error");
+    }
     return TRetType();
   }
 

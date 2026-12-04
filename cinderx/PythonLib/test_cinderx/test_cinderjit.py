@@ -3841,6 +3841,52 @@ class DefaultArgLifetimeTest(StaticTestBase):
                     self.assertIsNone(self.default_alive())
 
 
+class ArgumentBindingErrorTest(StaticTestBase):
+    """An error raised while the JIT binds a call's arguments propagates."""
+
+    class Name(str):
+        def __hash__(self) -> int:
+            return str.__hash__(self)
+
+        def __eq__(self, other: object) -> bool:
+            raise ArithmeticError("compared")
+
+    def test_keyword_comparison_raises(self) -> None:
+        def simple(a: object, b: object) -> object:
+            return b
+
+        def with_kwargs(a: object, b: object, **kwargs: object) -> object:
+            return b
+
+        for f in (simple, with_kwargs):
+            with self.subTest(f.__name__):
+                self.assertTrue(force_compile(f))
+                with self.assertRaisesRegex(ArithmeticError, "compared"):
+                    f(1, **{self.Name("b"): 2})
+
+    def test_keyword_only_default_lookup_raises(self) -> None:
+        def f(a: object, *, b: object = None) -> object:
+            return b
+
+        self.assertTrue(force_compile(f))
+        f.__kwdefaults__ = {self.Name("b"): 2}
+        with self.assertRaisesRegex(ArithmeticError, "compared"):
+            f(1)
+
+    @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
+    def test_static_keyword_comparison_raises(self) -> None:
+        codestr = """
+            from __static__ import int64
+
+            def f(a: int64, b: object) -> int64:
+                return a
+        """
+        with self.in_module(codestr) as mod:
+            self.assertTrue(force_compile(mod.f))
+            with self.assertRaisesRegex(ArithmeticError, "compared"):
+                mod.f(1, **{self.Name("b"): 2})
+
+
 class ClassA:
     z = 100
     x = 41
