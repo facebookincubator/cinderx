@@ -3813,6 +3813,7 @@ class DefaultArgLifetimeTest(StaticTestBase):
                 self.assertIsNone(self.default_alive())
 
     @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
+    @skip_test_if_oss("xxclassloader")
     def test_static_defaults(self) -> None:
         codestr = """
             from __static__ import double, int64
@@ -3874,6 +3875,7 @@ class ArgumentBindingErrorTest(StaticTestBase):
             f(1)
 
     @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
+    @skip_test_if_oss("xxclassloader")
     def test_static_keyword_comparison_raises(self) -> None:
         codestr = """
             from __static__ import int64
