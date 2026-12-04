@@ -951,10 +951,18 @@ bool optimizeFrame(EndInlinedFunction* end) {
   }
   begin->setLazyFrames(true);
   end->setLazyFrames(true);
+  // A state from a nested callee describes the callee's frame. This frame is
+  // described by its ancestor at this region's depth, which for a nested
+  // callee is the caller state of its BeginInlinedFunction.
+  const size_t depth = begin->inlineDepth();
   for (FrameState* fs : states) {
-    if (fs != nullptr) {
-      fs->lazy_frame = true;
+    if (fs == nullptr) {
+      continue;
     }
+    for (size_t fs_depth = fs->inlineDepth(); fs_depth > depth; fs_depth--) {
+      fs = fs->parent;
+    }
+    fs->lazy_frame = true;
   }
   return true;
 }

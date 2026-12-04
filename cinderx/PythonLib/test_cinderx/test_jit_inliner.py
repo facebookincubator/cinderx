@@ -773,6 +773,29 @@ def lazy_global_caller():
     return lazy_global_callee()
 
 
+def nested_lazy_leaf():
+    return 1
+
+
+def nested_lazy_leaf_replacement():
+    return 2
+
+
+@failUnlessJITCompiled
+def nested_lazy_inner():
+    return nested_lazy_leaf()
+
+
+@failUnlessJITCompiled
+def nested_lazy_middle():
+    return nested_lazy_inner()
+
+
+@failUnlessJITCompiled
+def nested_lazy_caller():
+    return nested_lazy_middle()
+
+
 @passUnless(INLINER, "Testing the inliner")
 class InlinedFunctionTests(unittest.TestCase):
     def assert_method_rewritten(self, func, *, vector_calls: int = 0) -> None:
@@ -1319,6 +1342,21 @@ class InlinedFunctionTests(unittest.TestCase):
         finally:
             _LAZY_GLOBAL = old
         self.assertEqual(lazy_global_caller(), [1])
+
+    @jit_suppress
+    def test_deopt_through_nested_lazy_frames(self) -> None:
+        # The middle and inner frames are both lazy. Rebinding the leaf fails
+        # the inner frame's guard, and the deopt must materialize both frames.
+        self.assertEqual(nested_lazy_caller(), 1)
+        self.assertGreater(cinderx.jit.get_num_inlined_functions(nested_lazy_caller), 1)
+        global nested_lazy_leaf
+        original = nested_lazy_leaf
+        try:
+            nested_lazy_leaf = nested_lazy_leaf_replacement
+            self.assertEqual(nested_lazy_caller(), 2)
+        finally:
+            nested_lazy_leaf = original
+        self.assertEqual(nested_lazy_caller(), 1)
 
     @jit_suppress
     def test_line_numbers_with_multiple_inlined_calls(self) -> None:
