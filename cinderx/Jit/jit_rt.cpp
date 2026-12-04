@@ -1292,6 +1292,36 @@ PyObject* vectorcallTstate(
   return res;
 }
 
+void materializeFrameLocals(
+    _PyInterpreterFrame* frame,
+    PyObject* const* locals,
+    std::size_t nlocals) {
+  // Populate frame metadata first: on first call this clears the locals, so
+  // it must run before the values below are copied in.
+  jitFramePopulateFrame(frame);
+
+  // Release anything left by an earlier materialization whose ClearFrameLocals
+  // didn't run, so every slot is known NULL from here on.
+  for (std::size_t i = 0; i < nlocals; i++) {
+    Ci_STACK_CLEAR(frame->localsplus[i]);
+  }
+  for (std::size_t i = 0; i < nlocals; i++) {
+    PyObject* value = locals[i];
+    if (value != nullptr) {
+      frame->localsplus[i] = Ci_STACK_NEWREF(value);
+    }
+  }
+}
+
+void clearFrameLocals(_PyInterpreterFrame* frame, std::size_t nlocals) {
+  for (std::size_t i = 0; i < nlocals; i++) {
+    Ci_STACK_CLEAR(frame->localsplus[i]);
+  }
+  // Drop the locals dict the call may have created so later reads don't
+  // observe stale values.
+  Py_CLEAR(frame->f_locals);
+}
+
 PyObject* unaryNot(PyObject* value) {
   int res = PyObject_IsTrue(value);
   if (res == 0) {

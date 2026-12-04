@@ -547,7 +547,9 @@ Type outputType(
     case Opcode::kGuard:
     case Opcode::kHintType:
     case Opcode::kIncref:
+    case Opcode::kClearFrameLocals:
     case Opcode::kInitFrameCellVars:
+    case Opcode::kMaterializeFrameLocals:
     case Opcode::kInitListElements:
     case Opcode::kInitTupleElements:
     case Opcode::kLoadFrame:

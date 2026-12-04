@@ -5643,23 +5643,133 @@ class LocalsBuiltinTests(unittest.TestCase):
         self.assertTrue(is_jit_compiled(caller))
         self.assertEqual(caller(3), "3-6")
 
-    def test_exec_without_locals_not_compiled(self) -> None:
+    def test_exec_without_locals_compiled(self) -> None:
         def foo(a: int) -> int:
             exec("a += 1")
             return a
 
-        with self.assertRaises(RuntimeError):
-            force_compile(foo)
-        self.assertFalse(is_jit_compiled(foo))
+        self.assertTrue(force_compile(foo))
+        self.assertTrue(is_jit_compiled(foo))
+        # Matches the interpreter: the write to `a` is lost.
+        self.assertEqual(foo(1), 1)
 
-    def test_eval_without_locals_not_compiled(self) -> None:
+    def test_exec_reads_locals_compiled(self) -> None:
         def foo(a: int) -> int:
             return eval("a + 1", {"a": a})
 
-        with self.assertRaises(RuntimeError):
-            force_compile(foo)
-        self.assertFalse(is_jit_compiled(foo))
+        self.assertTrue(force_compile(foo))
+        self.assertTrue(is_jit_compiled(foo))
+        self.assertEqual(foo(2), 3)
         self.assertEqual(foo(1), 2)
+
+    def test_exec_matches_interpreter(self) -> None:
+        def make() -> Callable[[int], int]:
+            def foo(a: int) -> int:
+                exec("a += 1")
+                return a
+
+            return foo
+
+        interp = make()
+        jit = make()
+        self.assertTrue(force_compile(jit))
+        self.assertTrue(is_jit_compiled(jit))
+        for v in (1, 2, 3):
+            self.assertEqual(jit(v), interp(v))
+
+    def test_eval_without_locals_compiled(self) -> None:
+        def foo(a: int) -> int:
+            return eval("a + 1")
+
+        self.assertTrue(force_compile(foo))
+        self.assertTrue(is_jit_compiled(foo))
+        self.assertEqual(foo(1), 2)
+
+    def test_eval_reads_cellvar_compiled(self) -> None:
+        def foo(a: int) -> int:
+            def inner() -> int:
+                return a
+
+            return eval("a + 1")
+
+        self.assertTrue(force_compile(foo))
+        self.assertTrue(is_jit_compiled(foo))
+        self.assertEqual(foo(1), 2)
+
+    def test_eval_reads_freevar_compiled(self) -> None:
+        def foo(a: int) -> Callable[[], int]:
+            def inner() -> int:
+                b = a  # noqa: F841
+                return eval("a + 1")
+
+            return inner
+
+        inner = foo(1)
+        self.assertTrue(force_compile(inner))
+        self.assertTrue(is_jit_compiled(inner))
+        self.assertEqual(inner(), 2)
+
+    def test_exec_caught_exception_releases_locals(self) -> None:
+        class Obj:
+            pass
+
+        def foo(obj: Obj) -> int:
+            try:
+                exec("raise ValueError")
+            except ValueError:
+                return 1
+            return 0
+
+        self.assertTrue(force_compile(foo))
+        self.assertTrue(is_jit_compiled(foo))
+
+        def run() -> weakref.ref[Obj]:
+            obj = Obj()
+            for _ in range(3):
+                self.assertEqual(foo(obj), 1)
+            return weakref.ref(obj)
+
+        ref = run()
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def test_exec_uncaught_exception_releases_locals(self) -> None:
+        class Obj:
+            pass
+
+        def foo(obj: Obj) -> None:
+            exec("raise ValueError")
+
+        self.assertTrue(force_compile(foo))
+        self.assertTrue(is_jit_compiled(foo))
+
+        def run() -> weakref.ref[Obj]:
+            obj = Obj()
+            for _ in range(3):
+                try:
+                    foo(obj)
+                except ValueError:
+                    pass
+            return weakref.ref(obj)
+
+        ref = run()
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def test_exec_does_not_extend_lifetimes(self) -> None:
+        class Obj:
+            pass
+
+        def foo() -> bool:
+            obj = Obj()
+            ref = weakref.ref(obj)
+            exec("pass")
+            del obj
+            return ref() is None
+
+        self.assertTrue(force_compile(foo))
+        self.assertTrue(is_jit_compiled(foo))
+        self.assertTrue(foo())
 
     def test_exec_and_eval_with_globals_and_locals_compiled(self) -> None:
         def foo(a: int) -> int:

@@ -243,6 +243,25 @@ HIRParser::parseInstr(std::string_view opcode, Register* dst, int bb_index) {
       instruction = newInstr<FormatWithSpec>(dst, val, fmt_spec);
       break;
     }
+    case Opcode::kMaterializeFrameLocals: {
+      expect("<");
+      auto num_locals = static_cast<std::size_t>(getNextInteger());
+      expect(">");
+      std::vector<Register*> locals(num_locals);
+      std::generate(
+          locals.begin(),
+          locals.end(),
+          std::bind(std::mem_fn(&HIRParser::parseRegister), this));
+      instruction = MaterializeFrameLocals::create(locals.size(), locals);
+      break;
+    }
+    case Opcode::kClearFrameLocals: {
+      expect("<");
+      auto num_locals = static_cast<std::size_t>(getNextInteger());
+      expect(">");
+      instruction = ClearFrameLocals::create(num_locals);
+      break;
+    }
     case Opcode::kCallEx: {
       auto flags = CallFlags::None;
       if (peekNextToken() == "<") {

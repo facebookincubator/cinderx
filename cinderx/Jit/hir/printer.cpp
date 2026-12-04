@@ -450,6 +450,12 @@ static std::string format_immediates(
       const auto& call = static_cast<const CallMethod&>(instr);
       return fmt::format("{}", call.numOperands());
     }
+    case Opcode::kClearFrameLocals: {
+      const auto& clear = static_cast<const ClearFrameLocals&>(instr);
+      return fmt::format("{}", clear.numLocals());
+    }
+    case Opcode::kMaterializeFrameLocals:
+      return fmt::format("{}", instr.numOperands());
     case Opcode::kCallStatic: {
       const auto& call = static_cast<const CallStatic&>(instr);
       if (!call.name().empty() && symbolize_funcs) {

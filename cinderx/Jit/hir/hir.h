@@ -2944,6 +2944,40 @@ DEFINE_SIMPLE_INSTR(
     (TObject, TOptObject, TOptObject),
     Operands<3>);
 
+// Store the current values of the frame's locals and cells into the frame, for
+// a following call to a builtin that reads the frame's namespace, such as
+// exec() or eval() without explicit globals and locals. Null operands mark dead
+// slots. The frame holds new references to the values until they're released
+// by a ClearFrameLocals, a deopt, or the frame exiting.
+class INSTR_CLASS(MaterializeFrameLocals, (TOptObject), Operands<>) {
+ public:
+  explicit MaterializeFrameLocals(const std::vector<Register*>& locals) {
+    JIT_CHECK(
+        locals.size() == numOperands(),
+        "Expected {} locals, got {}",
+        numOperands(),
+        locals.size());
+    size_t i = 0;
+    for (Register* local : locals) {
+      setOperand(i++, local);
+    }
+  }
+};
+
+// Release the values stored into the frame by a MaterializeFrameLocals, along
+// with any locals dict created from them.
+class INSTR_CLASS(ClearFrameLocals, (), Operands<0>) {
+ public:
+  explicit ClearFrameLocals(std::size_t num_locals) : num_locals_{num_locals} {}
+
+  std::size_t numLocals() const {
+    return num_locals_;
+  }
+
+ private:
+  std::size_t num_locals_;
+};
+
 class INSTR_CLASS(InitFrameCellVars, (TObject), Operands<1>) {
  public:
   using InstrT::InstrT;

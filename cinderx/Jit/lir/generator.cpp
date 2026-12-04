@@ -4957,6 +4957,31 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
             instr.kwargs());
         break;
       }
+      case hir::Opcode::kMaterializeFrameLocals: {
+        auto& instr = i.as<MaterializeFrameLocals>();
+        // The rewriter only emits this for top-level calls, and callees
+        // containing these calls can't be inlined, so this always executes in
+        // the function's own frame.
+        Instruction* frame = env_->asm_interpreter_frame;
+        Instruction* locals = appendArgsArray(
+            bbb, instr.getOperands(), /*scratch_slots=*/0, /*strip_tags=*/true);
+        if (locals == nullptr) {
+          bbb.appendInvokeInstruction(
+              rt::materializeFrameLocals, frame, nullptr, size_t{0});
+        } else {
+          bbb.appendInvokeInstruction(
+              rt::materializeFrameLocals, frame, locals, instr.numOperands());
+        }
+        break;
+      }
+      case hir::Opcode::kClearFrameLocals: {
+        auto& instr = i.as<ClearFrameLocals>();
+        bbb.appendInvokeInstruction(
+            rt::clearFrameLocals,
+            env_->asm_interpreter_frame,
+            instr.numLocals());
+        break;
+      }
       case hir::Opcode::kCallInd: {
         auto& hir_instr = i.as<CallInd>();
         JIT_THROW_IF(

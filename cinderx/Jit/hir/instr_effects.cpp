@@ -116,6 +116,8 @@ MemoryEffects memoryEffects(const Instr& inst) {
     case Opcode::kCallMethod:
     case Opcode::kCallStatic:
     case Opcode::kCallStaticRetVoid:
+    case Opcode::kClearFrameLocals:
+    case Opcode::kMaterializeFrameLocals:
     case Opcode::kCompare:
     case Opcode::kCompareBool:
     case Opcode::kConvertValue:
@@ -632,6 +634,8 @@ bool hasArbitraryExecution(const Instr& inst) {
     case Opcode::kCallMethod:
     case Opcode::kCallStatic:
     case Opcode::kCallStaticRetVoid:
+    case Opcode::kClearFrameLocals:
+    case Opcode::kMaterializeFrameLocals:
     case Opcode::kConvertValue:
     case Opcode::kCopyDictWithoutKeys:
     case Opcode::kDeleteAttr:

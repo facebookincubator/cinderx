@@ -136,15 +136,17 @@ void reifyLocalsplus(
 
   BorrowedRef<PyCodeObject> code = frameCode(frame);
   int free_offset = numLocalsplus(code) - numFreevars(code);
-  // Local variables are not initialized in the frame
+  // By the time a frame is reified its local slots are either NULL or hold
+  // references stored by MaterializeFrameLocals, which must be released.
   for (std::size_t i = 0; i < free_offset && i < frame_meta.localsplus.size();
        i++) {
     const LiveValue* value = meta.getLocalValue(i, frame_meta);
     if (value == nullptr) {
       // Value is dead
-      *localsplus = Ci_STACK_NULL;
+      Ci_STACK_CLEAR(*localsplus);
     } else {
       PyObject* obj = mem.readOwned(*value).release();
+      Ci_STACK_CLEAR(*localsplus);
       *localsplus = Ci_STACK_STEAL(obj);
     }
     localsplus++;

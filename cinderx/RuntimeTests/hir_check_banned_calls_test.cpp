@@ -22,20 +22,40 @@ class CheckBannedCallsTest : public RuntimeTest {
   }
 };
 
-TEST_F(CheckBannedCallsTest, ExecWithoutGlobalsNotCompiled) {
+TEST_F(CheckBannedCallsTest, ExecWithoutGlobalsCompiled) {
   const char* src = R"(
 def test():
-  exec("x = 1")
+  x = 40
+  exec("global res; res = x + 2")
+  return res
 )";
-  EXPECT_NE(compile(src), Result::OK);
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
 }
 
-TEST_F(CheckBannedCallsTest, EvalWithoutLocalsNotCompiled) {
+TEST_F(CheckBannedCallsTest, EvalWithoutLocalsCompiled) {
   const char* src = R"(
-def test(g):
-  return eval("1", g)
+def test():
+  x = 40
+  return eval("x + 2")
 )";
-  EXPECT_NE(compile(src), Result::OK);
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
+}
+
+TEST_F(CheckBannedCallsTest, EvalWithGlobalsCompiled) {
+  const char* src = R"(
+def test():
+  return eval("y + 2", {"y": 40})
+)";
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
 }
 
 TEST_F(CheckBannedCallsTest, ExecWithStarArgsNotCompiled) {
@@ -46,13 +66,18 @@ def test(args):
   EXPECT_NE(compile(src), Result::OK);
 }
 
-TEST_F(CheckBannedCallsTest, AliasedExecNotCompiled) {
+TEST_F(CheckBannedCallsTest, AliasedExecCompiled) {
   const char* src = R"(
 run = exec
 def test():
-  run("x = 1")
+  x = 40
+  run("global res; res = x + 2")
+  return res
 )";
-  EXPECT_NE(compile(src), Result::OK);
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
 }
 
 TEST_F(CheckBannedCallsTest, ExecWithGlobalsAndLocalsCompiled) {
@@ -87,6 +112,67 @@ def test():
   Ref<> result = callTest();
   ASSERT_NE(result, nullptr);
   EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "x"), 0);
+}
+
+TEST_F(CheckBannedCallsTest, ExecDoesNotWriteBackLocals) {
+  const char* src = R"(
+def test():
+  x = 40
+  exec("x = 1")
+  return x
+)";
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  // Matches the interpreter: assigning to a local through exec() is lost.
+  EXPECT_EQ(PyLong_AsLong(result), 40);
+}
+
+TEST_F(CheckBannedCallsTest, ExecReadsCellVar) {
+  const char* src = R"(
+def test():
+  x = 40
+  def inner():
+    return x
+  exec("global res; res = x + 2")
+  return res
+)";
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
+}
+
+TEST_F(CheckBannedCallsTest, EvalReadsFreeVar) {
+  const char* src = R"(
+def test():
+  x = 40
+  def inner():
+    y = x
+    return eval("x + 2")
+  return inner
+)";
+  Ref<> test = compileAndGet(src, "test");
+  Ref<> inner = Ref<>::steal(PyObject_CallNoArgs(test.get()));
+  ASSERT_NE(inner, nullptr);
+  BorrowedRef<PyFunctionObject> inner_func{
+      reinterpret_cast<PyFunctionObject*>(inner.get())};
+  ASSERT_EQ(compileFunction(inner_func), Result::OK);
+  Ref<> result = Ref<>::steal(PyObject_CallNoArgs(inner.get()));
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
+}
+
+TEST_F(CheckBannedCallsTest, EvalErrorPropagates) {
+  const char* src = R"(
+def test():
+  return eval("1 // 0")
+)";
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  EXPECT_EQ(result, nullptr);
+  EXPECT_TRUE(PyErr_ExceptionMatches(PyExc_ZeroDivisionError));
+  PyErr_Clear();
 }
 
 } // namespace cinderx

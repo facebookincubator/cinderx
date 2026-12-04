@@ -37,6 +37,7 @@ namespace cinderx::jit::hir {
   V(CheckFreevar)                  \
   V(CheckField)                    \
   V(CIntToCBool)                   \
+  V(ClearFrameLocals)              \
   V(Compare)                       \
   V(CompareBool)                   \
   V(ConvertValue)                  \
@@ -138,6 +139,7 @@ namespace cinderx::jit::hir {
   V(MakeTuple)                     \
   V(MakeSet)                       \
   V(MakeTupleFromList)             \
+  V(MaterializeFrameLocals)        \
   V(MatchClass)                    \
   V(MatchKeys)                     \
   V(MergeSetUnpack)                \
@@ -233,7 +235,9 @@ constexpr size_t numOutputs(Opcode op) {
     case Opcode::kGuard:
     case Opcode::kHintType:
     case Opcode::kIncref:
+    case Opcode::kClearFrameLocals:
     case Opcode::kInitFrameCellVars:
+    case Opcode::kMaterializeFrameLocals:
     case Opcode::kInitListElements:
     case Opcode::kInitTupleElements:
     case Opcode::kLoadFrame:

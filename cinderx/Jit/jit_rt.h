@@ -13,6 +13,7 @@
 #include "cinderx/Common/util.h"
 #include "cinderx/StaticPython/typed-args-info.h"
 
+#include <cstddef>
 #include <utility>
 
 namespace cinderx::jit {
@@ -614,6 +615,22 @@ loadMappingArg(PyObject* mapping, PyObject* name, PyObject* default_value);
  * the result is an owned reference.
  */
 PyObject* listSubscript(PyObject* list, PyObject* index);
+
+/*
+ * Store new references to the frame's current local values into the frame, so
+ * that a following call to a builtin like exec() or eval() can read the
+ * frame's namespace. Null entries in `locals` mark dead slots.
+ */
+void materializeFrameLocals(
+    _PyInterpreterFrame* frame,
+    PyObject* const* locals,
+    std::size_t nlocals);
+
+/*
+ * Release the values stored by materializeFrameLocals(), along with any locals
+ * dict created from them.
+ */
+void clearFrameLocals(_PyInterpreterFrame* frame, std::size_t nlocals);
 
 } // namespace cinderx::jit::rt
 
