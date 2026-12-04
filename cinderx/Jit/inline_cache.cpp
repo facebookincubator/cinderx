@@ -2161,6 +2161,10 @@ static std::pair<Ref<>, bool> lookupTypeAttr(
 
   descrgetfunc meta_get = nullptr;
   auto meta_attribute = Ref<>::create(_PyType_Lookup(metatype, name));
+  // A metatype attribute of a mutable type can become a data descriptor, which
+  // would shadow the type's own attribute, without either type changing.
+  bool meta_attribute_type_is_mutable = meta_attribute != nullptr &&
+      !PyType_HasFeature(Py_TYPE(meta_attribute), Py_TPFLAGS_IMMUTABLETYPE);
   if (meta_attribute != nullptr) {
     meta_get = Py_TYPE(meta_attribute)->tp_descr_get;
     if (meta_get != nullptr && PyDescr_IsData(meta_attribute)) {
@@ -2195,7 +2199,7 @@ static std::pair<Ref<>, bool> lookupTypeAttr(
       return {Ref<>::steal(local_get(attribute, nullptr, type)), false};
     }
 
-    return {std::move(attribute), true};
+    return {std::move(attribute), !meta_attribute_type_is_mutable};
   }
 
   // No attribute found in local __dict__ (or bases): use the descriptor from

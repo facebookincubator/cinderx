@@ -2843,3 +2843,29 @@ class GetAttrMutationTests(unittest.TestCase):
         # Now all attribute access should go through custom __getattribute__
         self.assertEqual(get_x(c), "custom:x")
         self.assertEqual(get_missing(c), "custom:missing")
+
+
+class MetaclassDescriptorTypeAttrCacheTests(unittest.TestCase):
+    def test_metaclass_attr_becomes_data_descriptor(self):
+        class Descriptor:
+            pass
+
+        class Metaclass(type):
+            attribute = Descriptor()
+
+        class Class(metaclass=Metaclass):
+            attribute = True
+
+        @cinder_support.failUnlessJITCompiled
+        def get_attribute(cls):
+            return cls.attribute
+
+        for _ in range(3):
+            self.assertTrue(get_attribute(Class))
+
+        # Changes neither Class nor Metaclass, but the metaclass attribute is
+        # now a data descriptor and takes precedence over Class.attribute.
+        setattr(Descriptor, "__get__", lambda self, instance, owner: False)
+        setattr(Descriptor, "__set__", lambda self, instance, value: None)
+
+        self.assertFalse(get_attribute(Class))
