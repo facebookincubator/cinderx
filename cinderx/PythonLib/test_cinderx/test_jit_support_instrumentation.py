@@ -1783,8 +1783,62 @@ class JitStackFrameDeoptTest(unittest.TestCase):
                 pass
 
     @run_with_instrumentation
+    def test_settrace_does_not_trace_frames_already_running(self) -> None:
+        # Like CPython, sys.settrace only traces frames that start after it is
+        # called: frames already on the stack get no events unless their
+        # f_trace is set explicitly. bdb.Bdb.run relies on this so that pdb's
+        # first stop is in the code being debugged.
+        events: list[tuple[str, str]] = []
+
+        def trace_func(frame: FrameType, event: str, arg: object):
+            events.append((frame.f_code.co_name, event))
+            return trace_func
+
+        def callee() -> int:
+            q = 1
+            return q
+
+        def activate_tracing() -> int:
+            sys.settrace(trace_func)
+            return 1
+
+        def parent() -> int:
+            a = activate_tracing()
+            b = callee()
+            return a + b
+
+        def grandparent() -> int:
+            y = parent()
+            z = 200
+            return y + z
+
+        force_compile(activate_tracing)
+        force_compile(parent)
+        force_compile(grandparent)
+        self.assertTrue(is_jit_compiled(activate_tracing))
+        self.assertTrue(is_jit_compiled(parent))
+        self.assertTrue(is_jit_compiled(grandparent))
+
+        try:
+            result = grandparent()
+        finally:
+            sys.settrace(None)
+
+        self.assertEqual(result, 202)
+        self.assertEqual(
+            events,
+            [
+                ("callee", "call"),
+                ("callee", "line"),
+                ("callee", "line"),
+                ("callee", "return"),
+            ],
+        )
+
+    @run_with_instrumentation
     def test_settrace_grandparent_receives_line_events(self) -> None:
-        # sys.settrace should also cause grandparent frames to receive LINE events
+        # Frames that were on the stack when tracing started receive LINE
+        # events once their f_trace is set, as bdb.Bdb.set_trace does.
         line_events: list[tuple[str, str]] = []
 
         def trace_func(frame: FrameType, event: str, arg: object):
@@ -1796,6 +1850,10 @@ class JitStackFrameDeoptTest(unittest.TestCase):
             return trace_func
 
         def activate_tracing() -> int:
+            frame = sys._getframe()
+            while frame is not None:
+                frame.f_trace = trace_func
+                frame = frame.f_back
             sys.settrace(trace_func)
             return 1
 
@@ -1821,7 +1879,10 @@ class JitStackFrameDeoptTest(unittest.TestCase):
         self.assertTrue(is_jit_compiled(grandparent))
         self.assertTrue(is_jit_compiled(parent))
 
-        result = grandparent()
+        try:
+            result = grandparent()
+        finally:
+            sys.settrace(None)
 
         self.assertEqual(result, 311)
 
@@ -1840,5 +1901,3 @@ class JitStackFrameDeoptTest(unittest.TestCase):
             "settrace should cause LINE events to fire for grandparent after "
             "parent returns through deopt trampoline",
         )
-
-        sys.settrace(None)

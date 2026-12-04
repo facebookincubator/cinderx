@@ -257,24 +257,6 @@ _PyInterpreterFrame* reifyLightweightFrames(
   return cur;
 }
 
-// Set up f_trace/f_trace_lines for sys.settrace compatibility on deopted
-// frames. CPython normally sets these during the RESUME opcode at function
-// entry, but deopted frames resume mid-function and skip RESUME.
-void setupTraceForDeoptedFrame(
-    _PyInterpreterFrame* frame,
-    PyThreadState* tstate) {
-  if (tstate->c_tracefunc != nullptr &&
-      frame->owner != FRAME_OWNED_BY_GENERATOR) {
-    PyFrameObject* fobj = _PyFrame_GetFrameObject(frame);
-    if (fobj != nullptr) {
-      fobj->f_trace_lines = 1;
-      if (fobj->f_trace == nullptr && tstate->c_traceobj != nullptr) {
-        fobj->f_trace = Py_NewRef(tstate->c_traceobj);
-      }
-    }
-  }
-}
-
 // The exception is already set and no handler covers this raise, so there
 // is nothing for the interpreter to resume. Record the traceback against
 // the reified frame, then pop the frame the way the interpreter's
@@ -588,8 +570,6 @@ PyObject* resumeInInterpreter(
         tstate->exc_info = &gen->gi_exc_state;
       }
     }
-
-    setupTraceForDeoptedFrame(frame, tstate);
 
 #ifdef ENABLE_INTERPRETER_LOOP
     // Biased open-coding of _PyEval_EvalFrame(): the upstream inline reads
