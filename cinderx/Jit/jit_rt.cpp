@@ -695,7 +695,7 @@ TRetType callStaticallyWithPrimitiveSignatureTemplate(
   Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
   PyCodeObject* co = (PyCodeObject*)func->func_code;
 
-  if ((kwnames || nargs != co->co_argcount ||
+  if ((kwnames || nargs != co->co_argcount || co->co_kwonlyargcount > 0 ||
        co->co_flags & (CO_VARARGS | CO_VARKEYWORDS))) {
     // we need to fixup kwnames, defaults, etc...
     const Py_ssize_t total_args = totalCodeArgs(co);

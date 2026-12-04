@@ -3887,6 +3887,50 @@ class ArgumentBindingErrorTest(StaticTestBase):
                 mod.f(1, **{self.Name("b"): 2})
 
 
+class PrimitiveArgsKeywordOnlyDefaultTest(StaticTestBase):
+    """
+    A Static Python function with primitive arguments, called positionally from
+    Python, gets its keyword-only defaults.
+    """
+
+    def assert_positional_call(
+        self, codestr: str, arg: object, expected: object
+    ) -> None:
+        with self.in_module(codestr) as mod:
+            self.assertTrue(force_compile(mod.f))
+            self.assertEqual(mod.f(arg), expected)
+
+    @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
+    def test_object_default(self) -> None:
+        codestr = """
+            from __static__ import int64
+
+            def f(a: int64, *, b: object = "default") -> object:
+                return b
+        """
+        self.assert_positional_call(codestr, 1, "default")
+
+    @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
+    def test_int64_default(self) -> None:
+        codestr = """
+            from __static__ import int64
+
+            def f(a: int64, *, b: int64 = 5) -> int64:
+                return a + b
+        """
+        self.assert_positional_call(codestr, 1, 6)
+
+    @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
+    def test_double_default(self) -> None:
+        codestr = """
+            from __static__ import double
+
+            def f(a: double, *, b: double = 2.5) -> double:
+                return a + b
+        """
+        self.assert_positional_call(codestr, 1.0, 3.5)
+
+
 class ClassA:
     z = 100
     x = 41
