@@ -16,18 +16,18 @@ def test():
 fun jittestmodule:test {
   bb 0 {
     LoadFrame
-    v12:CInt64[0] = LoadConst<CInt64[0]>
+    v13:CInt64[0] = LoadConst<CInt64[0]>
     Snapshot
-    v13:CInt32 = LoadEvalBreaker
-    CondBranch<2, 1> v13
+    v14:CInt32 = LoadEvalBreaker
+    CondBranch<2, 1> v14
   }
 
   bb 2 (preds 0) {
     Snapshot
-    v23:CInt32 = RunPeriodicTasks {
+    v27:CInt32 = RunPeriodicTasks {
       FrameState {
         CurInstrOffset 0
-        Locals<1> v12
+        Locals<1> v13
       }
     }
     Branch<1>
@@ -35,37 +35,37 @@ fun jittestmodule:test {
 
   bb 1 (preds 0, 2) {
     Snapshot
-    v14:CInt32 = CallStatic<0xdeadbeef, 0>
+    v15:CInt32 = CallStatic<0xdeadbeef, 0>
     Snapshot
-    v15:CInt64 = PrimitiveConvert<CInt64> v14
-    v24:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
-    v20:CInt64 = IntBinaryOp<FloorDivide> v15 v24
+    v16:CInt64 = PrimitiveConvert<CInt64> v15
+    v28:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
+    v22:CInt64 = IntBinaryOp<FloorDivide> v16 v28
     Snapshot
-    v22:LongExact = PrimitiveBox<CInt64> v20 {
+    v26:LongExact = PrimitiveBox<CInt64> v22 {
       FrameState {
         CurInstrOffset 30
-        Locals<1> v20
+        Locals<1> v22
       }
     }
-    Return v22
+    Return v26
   }
 }
 --- Expected 3.14 ---
 fun jittestmodule:test {
   bb 0 {
     LoadFrame
-    v12:CInt64[0] = LoadConst<CInt64[0]>
+    v13:CInt64[0] = LoadConst<CInt64[0]>
     Snapshot
-    v13:CInt64 = LoadEvalBreaker
-    CondBranch<2, 1> v13
+    v14:CInt64 = LoadEvalBreaker
+    CondBranch<2, 1> v14
   }
 
   bb 2 (preds 0) {
     Snapshot
-    v23:CInt32 = RunPeriodicTasks {
+    v27:CInt32 = RunPeriodicTasks {
       FrameState {
         CurInstrOffset 0
-        Locals<1> v12
+        Locals<1> v13
       }
     }
     Branch<1>
@@ -73,37 +73,37 @@ fun jittestmodule:test {
 
   bb 1 (preds 0, 2) {
     Snapshot
-    v14:CInt32 = CallStatic<0xdeadbeef, 0>
+    v15:CInt32 = CallStatic<0xdeadbeef, 0>
     Snapshot
-    v15:CInt64 = PrimitiveConvert<CInt64> v14
-    v24:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
-    v20:CInt64 = IntBinaryOp<FloorDivide> v15 v24
+    v16:CInt64 = PrimitiveConvert<CInt64> v15
+    v28:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
+    v22:CInt64 = IntBinaryOp<FloorDivide> v16 v28
     Snapshot
-    v22:LongExact = PrimitiveBox<CInt64> v20 {
+    v26:LongExact = PrimitiveBox<CInt64> v22 {
       FrameState {
         CurInstrOffset 32
-        Locals<1> v20
+        Locals<1> v22
       }
     }
-    Return v22
+    Return v26
   }
 }
 --- Expected 3.15 ---
 fun jittestmodule:test {
   bb 0 {
     LoadFrame
-    v12:CInt64[0] = LoadConst<CInt64[0]>
+    v13:CInt64[0] = LoadConst<CInt64[0]>
     Snapshot
-    v13:CInt64 = LoadEvalBreaker
-    CondBranch<2, 1> v13
+    v14:CInt64 = LoadEvalBreaker
+    CondBranch<2, 1> v14
   }
 
   bb 2 (preds 0) {
     Snapshot
-    v23:CInt32 = RunPeriodicTasks {
+    v27:CInt32 = RunPeriodicTasks {
       FrameState {
         CurInstrOffset 0
-        Locals<1> v12
+        Locals<1> v13
       }
     }
     Branch<1>
@@ -111,37 +111,37 @@ fun jittestmodule:test {
 
   bb 1 (preds 0, 2) {
     Snapshot
-    v14:CInt32 = CallStatic<0xdeadbeef, 0>
+    v15:CInt32 = CallStatic<0xdeadbeef, 0>
     Snapshot
-    v15:CInt64 = PrimitiveConvert<CInt64> v14
-    v24:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
-    v20:CInt64 = IntBinaryOp<FloorDivide> v15 v24
+    v16:CInt64 = PrimitiveConvert<CInt64> v15
+    v28:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
+    v22:CInt64 = IntBinaryOp<FloorDivide> v16 v28
     Snapshot
-    v22:LongExact = PrimitiveBox<CInt64> v20 {
+    v26:LongExact = PrimitiveBox<CInt64> v22 {
       FrameState {
         CurInstrOffset 34
-        Locals<1> v20
+        Locals<1> v22
       }
     }
-    Return v22
+    Return v26
   }
 }
 --- Expected 3.16 ---
 fun jittestmodule:test {
   bb 0 {
     LoadFrame
-    v12:CInt64[0] = LoadConst<CInt64[0]>
+    v13:CInt64[0] = LoadConst<CInt64[0]>
     Snapshot
-    v13:CInt64 = LoadEvalBreaker
-    CondBranch<2, 1> v13
+    v14:CInt64 = LoadEvalBreaker
+    CondBranch<2, 1> v14
   }
 
   bb 2 (preds 0) {
     Snapshot
-    v23:CInt32 = RunPeriodicTasks {
+    v27:CInt32 = RunPeriodicTasks {
       FrameState {
         CurInstrOffset 0
-        Locals<1> v12
+        Locals<1> v13
       }
     }
     Branch<1>
@@ -149,38 +149,38 @@ fun jittestmodule:test {
 
   bb 1 (preds 0, 2) {
     Snapshot
-    v14:CInt32 = CallStatic<0xdeadbeef, 0>
+    v15:CInt32 = CallStatic<0xdeadbeef, 0>
     Snapshot
-    v15:CInt64 = PrimitiveConvert<CInt64> v14
-    v24:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
-    v20:CInt64 = IntBinaryOp<FloorDivide> v15 v24
+    v16:CInt64 = PrimitiveConvert<CInt64> v15
+    v28:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
+    v22:CInt64 = IntBinaryOp<FloorDivide> v16 v28
     Snapshot
-    v22:LongExact = PrimitiveBox<CInt64> v20 {
+    v26:LongExact = PrimitiveBox<CInt64> v22 {
       FrameState {
         CurInstrOffset 34
-        Locals<1> v20
+        Locals<1> v22
       }
     }
-    Return v22
+    Return v26
   }
 }
 --- Expected 3.14t ---
 fun jittestmodule:test {
   bb 0 {
     LoadFrame
-    v12:CInt64[0] = LoadConst<CInt64[0]>
+    v13:CInt64[0] = LoadConst<CInt64[0]>
     Snapshot
     AtQuiescentState
-    v13:CInt64 = LoadEvalBreaker
-    CondBranch<2, 1> v13
+    v14:CInt64 = LoadEvalBreaker
+    CondBranch<2, 1> v14
   }
 
   bb 2 (preds 0) {
     Snapshot
-    v23:CInt32 = RunPeriodicTasks {
+    v27:CInt32 = RunPeriodicTasks {
       FrameState {
         CurInstrOffset 0
-        Locals<1> v12
+        Locals<1> v13
       }
     }
     Branch<1>
@@ -188,38 +188,38 @@ fun jittestmodule:test {
 
   bb 1 (preds 0, 2) {
     Snapshot
-    v14:CInt32 = CallStatic<0xdeadbeef, 0>
+    v15:CInt32 = CallStatic<0xdeadbeef, 0>
     Snapshot
-    v15:CInt64 = PrimitiveConvert<CInt64> v14
-    v24:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
-    v20:CInt64 = IntBinaryOp<FloorDivide> v15 v24
+    v16:CInt64 = PrimitiveConvert<CInt64> v15
+    v28:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
+    v22:CInt64 = IntBinaryOp<FloorDivide> v16 v28
     Snapshot
-    v22:LongExact = PrimitiveBox<CInt64> v20 {
+    v26:LongExact = PrimitiveBox<CInt64> v22 {
       FrameState {
         CurInstrOffset 32
-        Locals<1> v20
+        Locals<1> v22
       }
     }
-    Return v22
+    Return v26
   }
 }
 --- Expected 3.15t ---
 fun jittestmodule:test {
   bb 0 {
     LoadFrame
-    v12:CInt64[0] = LoadConst<CInt64[0]>
+    v13:CInt64[0] = LoadConst<CInt64[0]>
     Snapshot
     AtQuiescentState
-    v13:CInt64 = LoadEvalBreaker
-    CondBranch<2, 1> v13
+    v14:CInt64 = LoadEvalBreaker
+    CondBranch<2, 1> v14
   }
 
   bb 2 (preds 0) {
     Snapshot
-    v23:CInt32 = RunPeriodicTasks {
+    v27:CInt32 = RunPeriodicTasks {
       FrameState {
         CurInstrOffset 0
-        Locals<1> v12
+        Locals<1> v13
       }
     }
     Branch<1>
@@ -227,19 +227,19 @@ fun jittestmodule:test {
 
   bb 1 (preds 0, 2) {
     Snapshot
-    v14:CInt32 = CallStatic<0xdeadbeef, 0>
+    v15:CInt32 = CallStatic<0xdeadbeef, 0>
     Snapshot
-    v15:CInt64 = PrimitiveConvert<CInt64> v14
-    v24:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
-    v20:CInt64 = IntBinaryOp<FloorDivide> v15 v24
+    v16:CInt64 = PrimitiveConvert<CInt64> v15
+    v28:CInt64[2147483647] = LoadConst<CInt64[2147483647]>
+    v22:CInt64 = IntBinaryOp<FloorDivide> v16 v28
     Snapshot
-    v22:LongExact = PrimitiveBox<CInt64> v20 {
+    v26:LongExact = PrimitiveBox<CInt64> v22 {
       FrameState {
         CurInstrOffset 34
-        Locals<1> v20
+        Locals<1> v22
       }
     }
-    Return v22
+    Return v26
   }
 }
 --- Test Name ---

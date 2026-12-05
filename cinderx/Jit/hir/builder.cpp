@@ -1240,7 +1240,7 @@ void HIRBuilder::translate(
           break;
         }
         case PRIMITIVE_BINARY_OP: {
-          emitPrimitiveBinaryOp(tc, bc_instr);
+          emitPrimitiveBinaryOp(irfunc.cfg, tc, bc_instr);
           break;
         }
         case PRIMITIVE_COMPARE_OP: {
@@ -3657,6 +3657,7 @@ static inline Type element_type_from_seq_type(int seq_type) {
 }
 
 void HIRBuilder::emitPrimitiveBinaryOp(
+    CFG& cfg,
     TranslationContext& tc,
     const jit::BytecodeInstruction& bc_instr) {
   auto& stack = tc.frame.stack;
@@ -3668,11 +3669,69 @@ void HIRBuilder::emitPrimitiveBinaryOp(
 
   if (is_double_binop(bc_instr.oparg())) {
     tc.emit<DoubleBinaryOp>(result, op_kind, left, right);
+  } else if (
+      op_kind == BinaryOpKind::kFloorDivide ||
+      op_kind == BinaryOpKind::kFloorDivideUnsigned ||
+      op_kind == BinaryOpKind::kModulo ||
+      op_kind == BinaryOpKind::kModuloUnsigned) {
+    emitPrimitiveIntDivision(cfg, tc, result, op_kind, left, right);
   } else {
     tc.emit<IntBinaryOp>(result, op_kind, left, right);
   }
 
   stack.push(result);
+}
+
+// Integer division traps on a zero divisor and on the one quotient that
+// overflows, the minimum signed value divided by -1.  Primitive arithmetic
+// wraps, so that quotient is the minimum value itself and the remainder is 0,
+// matching the interpreter.
+void HIRBuilder::emitPrimitiveIntDivision(
+    CFG& cfg,
+    TranslationContext& tc,
+    Register* result,
+    BinaryOpKind op_kind,
+    Register* left,
+    Register* right) {
+  BasicBlock* nonzero_block = cfg.allocateBlock();
+  BasicBlock* zero_block = cfg.allocateBlock();
+  tc.emit<CondBranch>(right, nonzero_block, zero_block);
+  tc.block = zero_block;
+  tc.emit<RaiseStatic>(
+      0,
+      PyExc_ZeroDivisionError,
+      "integer division or modulo by zero",
+      tc.frame);
+
+  tc.block = nonzero_block;
+  if (op_kind == BinaryOpKind::kFloorDivideUnsigned ||
+      op_kind == BinaryOpKind::kModuloUnsigned) {
+    tc.emit<IntBinaryOp>(result, op_kind, left, right);
+    return;
+  }
+
+  BasicBlock* divide_block = cfg.allocateBlock();
+  BasicBlock* minus_one_block = cfg.allocateBlock();
+  BasicBlock* done_block = cfg.allocateBlock();
+  // The bitwise inverse is zero exactly when the divisor is -1, at any width.
+  Register* inverted = allocateTemp();
+  tc.emit<PrimitiveUnaryOp>(inverted, PrimitiveUnaryOpKind::kInvertInt, right);
+  tc.emit<CondBranch>(inverted, divide_block, minus_one_block);
+
+  tc.block = minus_one_block;
+  if (op_kind == BinaryOpKind::kFloorDivide) {
+    tc.emit<PrimitiveUnaryOp>(result, PrimitiveUnaryOpKind::kNegateInt, left);
+  } else {
+    // The remainder is zero, as is the inverted divisor here.
+    tc.emit<Assign>(result, inverted);
+  }
+  tc.emit<Branch>(done_block);
+
+  tc.block = divide_block;
+  tc.emit<IntBinaryOp>(result, op_kind, left, right);
+  tc.emit<Branch>(done_block);
+
+  tc.block = done_block;
 }
 
 void HIRBuilder::emitPrimitiveCompare(

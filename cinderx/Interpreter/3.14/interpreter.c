@@ -295,6 +295,38 @@ primitive_unary_op(PyObject *val, int oparg)
         res = (PyFloat_FromDouble((PyFloat_AS_DOUBLE(l))op(PyFloat_AS_DOUBLE(r)))); \
         break;
 
+static PyObject* primitive_division_by_zero(void) {
+    PyErr_SetString(
+        PyExc_ZeroDivisionError, "integer division or modulo by zero");
+    return NULL;
+}
+
+// The minimum value divided by -1 overflows, which traps on x86-64. Primitive
+// arithmetic wraps, so that quotient is the minimum value itself.
+static PyObject* primitive_signed_div(PyObject* l, PyObject* r, int is_mod) {
+    Py_ssize_t left = (Py_ssize_t)PyLong_AsVoidPtr(l);
+    Py_ssize_t right = (Py_ssize_t)PyLong_AsVoidPtr(r);
+    if (right == 0) {
+        return primitive_division_by_zero();
+    }
+    Py_ssize_t res;
+    if (right == -1) {
+        res = is_mod ? 0 : (Py_ssize_t)(0 - (size_t)left);
+    } else {
+        res = is_mod ? left % right : left / right;
+    }
+    return PyLong_FromVoidPtr((void*)res);
+}
+
+static PyObject* primitive_unsigned_div(PyObject* l, PyObject* r, int is_mod) {
+    size_t left = (size_t)PyLong_AsVoidPtr(l);
+    size_t right = (size_t)PyLong_AsVoidPtr(r);
+    if (right == 0) {
+        return primitive_division_by_zero();
+    }
+    return PyLong_FromVoidPtr((void*)(is_mod ? left % right : left / right));
+}
+
 static PyObject *
 primitive_binary_op(PyObject *l, PyObject *r, int oparg)
 {
@@ -303,8 +335,10 @@ primitive_binary_op(PyObject *l, PyObject *r, int oparg)
         INT_BIN_OPCODE_UNSIGNED(PRIM_OP_ADD_INT, +)
         INT_BIN_OPCODE_UNSIGNED(PRIM_OP_SUB_INT, -)
         INT_BIN_OPCODE_UNSIGNED(PRIM_OP_MUL_INT, *)
-        INT_BIN_OPCODE_SIGNED(PRIM_OP_DIV_INT, /)
-        INT_BIN_OPCODE_SIGNED(PRIM_OP_MOD_INT, %)
+        case PRIM_OP_DIV_INT:
+        case PRIM_OP_MOD_INT:
+            res = primitive_signed_div(l, r, oparg == PRIM_OP_MOD_INT);
+            break;
         case PRIM_OP_POW_INT: {
             double power =
                 pow((Py_ssize_t)PyLong_AsVoidPtr(l),
@@ -324,8 +358,10 @@ primitive_binary_op(PyObject *l, PyObject *r, int oparg)
         INT_BIN_OPCODE_UNSIGNED(PRIM_OP_XOR_INT, ^)
         INT_BIN_OPCODE_UNSIGNED(PRIM_OP_OR_INT, |)
         INT_BIN_OPCODE_UNSIGNED(PRIM_OP_AND_INT, &)
-        INT_BIN_OPCODE_UNSIGNED(PRIM_OP_MOD_UN_INT, %)
-        INT_BIN_OPCODE_UNSIGNED(PRIM_OP_DIV_UN_INT, /)
+        case PRIM_OP_MOD_UN_INT:
+        case PRIM_OP_DIV_UN_INT:
+            res = primitive_unsigned_div(l, r, oparg == PRIM_OP_MOD_UN_INT);
+            break;
         INT_BIN_OPCODE_UNSIGNED(PRIM_OP_RSHIFT_UN_INT, >>)
         DOUBLE_BIN_OPCODE(PRIM_OP_ADD_DBL, +)
         DOUBLE_BIN_OPCODE(PRIM_OP_SUB_DBL, -)

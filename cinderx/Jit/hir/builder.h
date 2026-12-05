@@ -398,8 +398,16 @@ class HIRBuilder {
       TranslationContext& tc,
       const jit::BytecodeInstruction& bc_instr);
   void emitPrimitiveBinaryOp(
+      CFG& cfg,
       TranslationContext& tc,
       const jit::BytecodeInstruction& bc_instr);
+  void emitPrimitiveIntDivision(
+      CFG& cfg,
+      TranslationContext& tc,
+      Register* result,
+      BinaryOpKind op_kind,
+      Register* left,
+      Register* right);
   void emitPrimitiveCompare(
       TranslationContext& tc,
       const jit::BytecodeInstruction& bc_instr);

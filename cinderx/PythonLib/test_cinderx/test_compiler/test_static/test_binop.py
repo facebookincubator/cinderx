@@ -1,6 +1,8 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
 # pyre-strict
+from types import ModuleType
+
 import cinderx.jit
 from cinderx.compiler.errors import TypedSyntaxError
 from cinderx.compiler.static.types import (
@@ -261,6 +263,41 @@ class BinopTests(StaticTestBase):
                         elif const == "constsecond":
                             act = f(a)
                         self.assertEqual(act, res)
+
+    def test_int_division_by_zero_or_minus_one(self) -> None:
+        codestr = """
+            from __static__ import int64, uint64
+
+            def div(a: int64, b: int64) -> int64:
+                return a // b
+
+            def mod(a: int64, b: int64) -> int64:
+                return a % b
+
+            def udiv(a: uint64, b: uint64) -> uint64:
+                return a // b
+
+            def umod(a: uint64, b: uint64) -> uint64:
+                return a % b
+        """
+        int64_min = -(1 << 63)
+
+        def check(mod: ModuleType) -> None:
+            for f in (mod.div, mod.mod, mod.udiv, mod.umod):
+                with self.subTest(f=f.__name__), self.assertRaises(ZeroDivisionError):
+                    f(1, 0)
+            # Primitive arithmetic wraps, so the overflowing quotient is the
+            # minimum value itself.
+            self.assertEqual(mod.div(int64_min, -1), int64_min)
+            self.assertEqual(mod.mod(int64_min, -1), 0)
+
+        with self.in_module(codestr) as mod:
+            with cinderx.jit.pause(deopt_all=True):
+                check(mod)
+            if cinderx.jit.is_enabled():
+                for f in (mod.div, mod.mod, mod.udiv, mod.umod):
+                    self.assertTrue(cinderx.jit.force_compile(f))
+                check(mod)
 
     def test_int_binop_type_context(self) -> None:
         codestr = """
