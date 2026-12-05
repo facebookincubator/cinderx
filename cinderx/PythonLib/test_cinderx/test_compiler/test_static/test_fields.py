@@ -880,6 +880,49 @@ class StaticFieldTests(StaticTestBase):
             finally:
                 gc.enable()
 
+    STORE_FIELD_CODE = """
+        class C:
+            x: object
+
+            def __init__(self) -> None:
+                self.x = None
+
+            def set(self, value: object) -> None:
+                self.x = value
+    """
+
+    def test_store_field_releases_old_value_after_storing(self) -> None:
+        with self.in_module(self.STORE_FIELD_CODE) as mod:
+            holder = mod.C()
+            seen = []
+
+            class Payload:
+                pass
+
+            # The first store from set() releases the old value in STORE_FIELD,
+            # later ones in STORE_OBJ_FIELD where STORE_FIELD specializes.
+            for _ in range(3):
+                payload = Payload()
+                holder.x = payload
+                ref = weakref.ref(payload, lambda _: seen.append(holder.x))
+                del payload
+                holder.set(None)
+
+            self.assertIsNone(ref())
+            self.assertEqual(seen, [None] * 3)
+
+    def test_store_field_from_old_value_del(self) -> None:
+        with self.in_module(self.STORE_FIELD_CODE) as mod:
+            holder = mod.C()
+
+            class StoresOnDel:
+                def __del__(self) -> None:
+                    holder.set("from __del__")
+
+            holder.set(StoresOnDel())
+            holder.set("outer")
+            self.assertEqual(holder.x, "from __del__")
+
     def test_multiple_fields_with_nonstatic_base(self) -> None:
         non_static = """
         class SomeType:

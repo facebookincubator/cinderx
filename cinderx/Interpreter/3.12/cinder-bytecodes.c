@@ -603,8 +603,7 @@ dummy_func(
             PyObject** addr = FIELD_OFFSET(self, offset);
 
             if (field_type == TYPED_OBJECT) {
-                Py_XDECREF(*addr);
-                *addr = value;
+                Py_XSETREF(*addr, value);
 #if ENABLE_SPECIALIZATION && defined(ENABLE_ADAPTIVE_STATIC_PYTHON)
                 if (adaptive_enabled) {
                     if (offset <= INT32_MAX) {
@@ -632,8 +631,7 @@ dummy_func(
 
         inst(STORE_OBJ_FIELD, (offset/2, value, self --)) {
             PyObject** addr = FIELD_OFFSET(self, offset);
-            Py_XDECREF(*addr);
-            *addr = value;
+            Py_XSETREF(*addr, value);
             Py_DECREF(self);
         }
 

@@ -7545,12 +7545,10 @@
                 }
                 PyObject** addr = FIELD_OFFSET(self, offset);
                 if (field_type == TYPED_OBJECT) {
-                    Py_INCREF(value);
                     assert(stack_pointer == _PyFrame_GetStackPointer(frame));
                     _PyFrame_StackPointerValidate(frame);
-                    Py_XDECREF(*addr);
+                    Py_XSETREF(*addr, Py_NewRef(value));
                     _PyFrame_StackPointerInvalidate(frame);
-                    *addr = value;
                     #if ENABLE_SPECIALIZATION && defined(ENABLE_ADAPTIVE_STATIC_PYTHON)
                     if (CI_ADAPTIVE_ENABLED()) {
                         if (offset <= INT32_MAX) {

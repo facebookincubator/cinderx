@@ -1241,9 +1241,7 @@ dummy_func(
                 PyObject** addr = FIELD_OFFSET(self, offset);
 
                 if (field_type == TYPED_OBJECT) {
-                    Py_INCREF(value);
-                    Py_XDECREF(*addr);
-                    *addr = value;
+                    Py_XSETREF(*addr, Py_NewRef(value));
 #if ENABLE_SPECIALIZATION && defined(ENABLE_ADAPTIVE_STATIC_PYTHON)
                     if (CI_ADAPTIVE_ENABLED()) {
                         if (offset <= INT32_MAX) {
