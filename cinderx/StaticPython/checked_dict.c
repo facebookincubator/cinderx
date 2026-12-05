@@ -3371,12 +3371,18 @@ static PyObject* dictreviter_iternext(dictiterobject* di) {
     goto fail;
   }
   if (d->ma_values) {
+    if (i >= d->ma_used) {
+      goto fail;
+    }
     entry_ptr = &DK_ENTRIES(dk)[i];
     key = entry_ptr->me_key;
     value_ptr = &d->ma_values[i];
     value = *value_ptr;
     assert(value != NULL);
   } else {
+    if (i >= dk->dk_nentries) {
+      goto fail;
+    }
     entry_ptr = &DK_ENTRIES(dk)[i];
     while (entry_ptr->me_value == NULL) {
       if (--i < 0) {

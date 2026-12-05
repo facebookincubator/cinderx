@@ -1441,6 +1441,41 @@ class StaticRuntimeTests(StaticTestBase):
         x = chkdict[str, int](x=2, y=3)
         self.assertEqual(list(x.items()), [("x", 2), ("y", 3)])
 
+    def test_checked_dict_reversed_after_compacting_resize(self):
+        n = 40
+        for make_iter in (
+            reversed,
+            lambda d: reversed(d.keys()),
+            lambda d: reversed(d.values()),
+            lambda d: reversed(d.items()),
+        ):
+            with self.subTest(make_iter=make_iter):
+                d = chkdict[int, int]()
+                for i in range(n):
+                    d[i] = i
+                for i in range(n - 1):
+                    d.pop(i)
+                it = make_iter(d)
+                d.pop(n - 1)
+                # Churn until a resize compacts the keys table, then return to
+                # the size the iterator saw so it does not detect the change.
+                for i in range(1000):
+                    d[1000 + i] = i
+                    d.pop(1000 + i)
+                d[5] = 5
+                self.assertEqual(list(it), [])
+
+    def test_checked_dict_reversed_after_clear(self):
+        n = 40
+        d = chkdict[int, int]()
+        for i in range(n):
+            d[i] = i
+        for i in range(n):
+            d.pop(i)
+        it = reversed(d)
+        d.clear()
+        self.assertEqual(list(it), [])
+
     def test_checked_dict_pop(self):
         x = chkdict[str, int](x=2)
         y = x.pop("x")
