@@ -24,3 +24,15 @@ test.test_capi.test_mem.AddressSanitizerTests.test_buffer_overflow
 # builds the frames between recursion checks outgrow the stack margin, so this
 # dies with an unrecoverable stack overflow instead of RecursionError.
 test.test_userlist.UserListTest.test_repr_deep
+
+# setUp requires the whole in-process native stack to fit in
+# _testinternalcapi's 200-frame unwind buffer. In unoptimized ASAN builds each
+# Python frame under the test runner costs several native frames, and under
+# -jit-auto every call to a not-yet-compiled function recurses through C
+# (jitVectorcall -> _PyFunction_Vectorcall -> Ci_EvalFrame) instead of being
+# inlined by the interpreter: 26 Python frames become ~253 native frames, so
+# setUp raises "returned more than 200 frames". -jit-all ASAN sits at ~198.
+# dev-nosan and opt (~150 frames) still run these tests.
+test.test_c_stack_unwind.GnuBacktraceUnwindTests.test_gnu_backtrace_jit_frames_disappear_after_executor_free
+test.test_c_stack_unwind.GnuBacktraceUnwindTests.test_gnu_backtrace_unwinds_through_jit_frames
+test.test_c_stack_unwind.ManualStackUnwindTests.test_manual_unwind_finds_expected_frames
