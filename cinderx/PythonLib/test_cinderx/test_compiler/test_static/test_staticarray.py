@@ -101,3 +101,21 @@ class StaticArrayTests(StaticTestBase):
         b[0] = 888
         d = b * 4
         self.assertEqual(list(d), [888] * 4)
+
+    def test_too_large(self) -> None:
+        for length in (2**61 - 1, 2**63, 2**64 - 1):
+            with self.subTest(length=length), self.assertRaises(MemoryError):
+                static.staticarray(length)
+
+        class Count:
+            def __index__(self) -> int:
+                return 2**61 - 1
+
+        a = static.staticarray(1)
+        with self.assertRaises(MemoryError):
+            a * (2**61 - 1)
+        with self.assertRaises(MemoryError):
+            (2**61 - 1) * a
+        with self.assertRaises(MemoryError):
+            # pyrefly: ignore [unsupported-operation]
+            a * Count()

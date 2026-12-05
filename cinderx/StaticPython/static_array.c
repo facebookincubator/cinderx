@@ -11,6 +11,8 @@
  */
 
 #define ArrayItemType int64_t
+#define STATICARRAY_MAX_LENGTH \
+  ((Py_ssize_t)(PY_SSIZE_T_MAX / sizeof(ArrayItemType)))
 
 PyType_Spec PyStaticArray_Spec;
 
@@ -85,7 +87,7 @@ static PyObject* staticarray_concat(
     return NULL;
   }
   PyStaticArrayObject* second = (PyStaticArrayObject*)other;
-  if (Py_SIZE(first) > PY_SSIZE_T_MAX - Py_SIZE(second)) {
+  if (Py_SIZE(first) > STATICARRAY_MAX_LENGTH - Py_SIZE(second)) {
     return PyErr_NoMemory();
   }
   size = Py_SIZE(first) + Py_SIZE(second);
@@ -112,7 +114,7 @@ static PyObject* staticarray_repeat(PyStaticArrayObject* array, Py_ssize_t n) {
   if (n < 0) {
     return (PyObject*)staticarray_alloc(0);
   }
-  if ((Py_SIZE(array) != 0) && (n > PY_SSIZE_T_MAX / Py_SIZE(array))) {
+  if ((Py_SIZE(array) != 0) && (n > STATICARRAY_MAX_LENGTH / Py_SIZE(array))) {
     return PyErr_NoMemory();
   }
   size = Py_SIZE(array) * n;
@@ -188,6 +190,9 @@ PyObject* staticarray_new(PyTypeObject* type, PyObject* args, PyObject* kwds) {
   Py_ssize_t size = PyLong_AsSize_t(length);
   if (size == -1 && PyErr_Occurred()) {
     return NULL;
+  }
+  if (size < 0 || size > STATICARRAY_MAX_LENGTH) {
+    return PyErr_NoMemory();
   }
   PyStaticArrayObject* new = (PyStaticArrayObject*)type->tp_alloc(type, size);
   if (new == NULL) {
