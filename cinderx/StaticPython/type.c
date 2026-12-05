@@ -354,6 +354,50 @@ int _PyClassLoader_VerifyType(PyObject* type, PyObject* path) {
   return 0;
 }
 
+// Returns a new reference to dict[key], inserting value first if the key is
+// absent, and sets *inserted to whether it did.
+static PyObject* dict_setdefault_ref(
+    PyObject* dict,
+    PyObject* key,
+    PyObject* value,
+    int* inserted) {
+#if PY_VERSION_HEX >= 0x030D0000
+  PyObject* result;
+  int found = PyDict_SetDefaultRef(dict, key, value, &result);
+  if (found < 0) {
+    return NULL;
+  }
+  *inserted = !found;
+  return result;
+#else
+  PyObject* existing = PyDict_GetItem(dict, key);
+  *inserted = existing == NULL;
+  if (existing != NULL) {
+    return Py_NewRef(existing);
+  }
+  if (PyDict_SetItem(dict, key, value) < 0) {
+    return NULL;
+  }
+  return Py_NewRef(value);
+#endif
+}
+
+// Removes key from dict, if it is still there.
+static int dict_discard(PyObject* dict, PyObject* key) {
+#if PY_VERSION_HEX >= 0x030D0000
+  return PyDict_Pop(dict, key, NULL) < 0 ? -1 : 0;
+#else
+  if (PyDict_DelItem(dict, key) == 0) {
+    return 0;
+  }
+  if (!PyErr_ExceptionMatches(PyExc_KeyError)) {
+    return -1;
+  }
+  PyErr_Clear();
+  return 0;
+#endif
+}
+
 /* Resolve a tuple type descr in the form ("module", "submodule", "Type") to a
  * PyTypeObject*` and `optional` integer out param.
  */
@@ -387,9 +431,15 @@ _PyClassLoader_ResolveType(PyObject* descr, int* optional, int* exact) {
   // Fast path that hits the cache.
   PyObject* cl_cache = Ci_GetClassLoaderCache();
   if (cl_cache != NULL) {
-    PyObject* cached = PyDict_GetItem(cl_cache, descr);
+#if PY_VERSION_HEX >= 0x030D0000
+    PyObject* cached;
+    if (PyDict_GetItemRef(cl_cache, descr, &cached) < 0) {
+      return NULL;
+    }
+#else
+    PyObject* cached = Py_XNewRef(PyDict_GetItem(cl_cache, descr));
+#endif
     if (cached != NULL) {
-      Py_INCREF(cached);
       return (PyTypeObject*)cached;
     }
   }
@@ -418,30 +468,47 @@ _PyClassLoader_ResolveType(PyObject* descr, int* optional, int* exact) {
     Py_DECREF(mod_to_keys);
   }
 
-  if (PyDict_SetItem(cl_cache, descr, res)) {
-    Py_DECREF(res);
+  // Resolving can run code that resolves and caches the same descr, and so
+  // can another thread. Whoever caches it first records it for invalidation.
+  int inserted;
+  PyObject* cached = dict_setdefault_ref(cl_cache, descr, res, &inserted);
+  Py_DECREF(res);
+  if (cached == NULL || !inserted) {
+    return (PyTypeObject*)cached;
+  }
+  PyObject* keys = PyList_New(0);
+  if (keys == NULL) {
+    Py_DECREF(cached);
     return NULL;
   }
-  PyObject* module_key = PyTuple_GET_ITEM(descr, 0);
-  PyObject* existing_modules_to_keys = PyDict_GetItem(mod_to_keys, module_key);
-  if (existing_modules_to_keys == NULL) {
-    existing_modules_to_keys = PyList_New(0);
-    if (existing_modules_to_keys == NULL) {
-      Py_DECREF(res);
-      return NULL;
-    }
-    if (PyDict_SetItem(mod_to_keys, module_key, existing_modules_to_keys) < 0) {
-      Py_DECREF(res);
-      return NULL;
-    }
-    Py_DECREF(existing_modules_to_keys);
-  }
-  if (PyList_Append(existing_modules_to_keys, descr) < 0) {
-    Py_DECREF(res);
+  PyObject* mod_name = PyTuple_GET_ITEM(descr, 0);
+  Py_SETREF(keys, dict_setdefault_ref(mod_to_keys, mod_name, keys, &inserted));
+  if (keys == NULL || PyList_Append(keys, descr) < 0) {
+    Py_XDECREF(keys);
+    Py_DECREF(cached);
     return NULL;
   }
-
-  return (PyTypeObject*)res;
+  // On free-threaded builds the module can be invalidated meanwhile, taking
+  // the list before descr was appended. Then nothing would invalidate descr,
+  // so drop it from the cache. A lock here would have to be taken inside the
+  // sys.modules watcher, where blocking releases the sys.modules lock.
+#if PY_VERSION_HEX >= 0x030D0000
+  PyObject* current;
+  int err = PyDict_GetItemRef(mod_to_keys, mod_name, &current) < 0;
+#else
+  PyObject* current = Py_XNewRef(PyDict_GetItem(mod_to_keys, mod_name));
+  int err = 0;
+#endif
+  if (!err && current != keys) {
+    err = dict_discard(cl_cache, descr) < 0;
+  }
+  Py_XDECREF(current);
+  Py_DECREF(keys);
+  if (err) {
+    Py_DECREF(cached);
+    return NULL;
+  }
+  return (PyTypeObject*)cached;
 }
 
 int _PyClassLoader_CheckModuleChange(PyDictObject* dict, PyObject* key) {
@@ -454,19 +521,42 @@ int _PyClassLoader_CheckModuleChange(PyDictObject* dict, PyObject* key) {
   if (mod_to_keys == NULL) {
     return 0;
   }
-  PyObject* keys_to_invalidate = PyDict_GetItem(mod_to_keys, key);
+#if PY_VERSION_HEX >= 0x030D0000
+  // Most sys.modules writes are for modules with no cached types, so check
+  // without locking first: a lock taken in this watcher can block, and on
+  // free-threaded builds blocking releases the lock on sys.modules while it
+  // is being updated.
+  PyObject* keys;
+  int found = PyDict_GetItemRef(mod_to_keys, key, &keys);
+  if (found <= 0) {
+    return found;
+  }
+  Py_DECREF(keys);
+  if (PyDict_Pop(mod_to_keys, key, &keys) <= 0) {
+    return PyErr_Occurred() ? -1 : 0;
+  }
+#else
+  PyObject* keys = Py_XNewRef(PyDict_GetItem(mod_to_keys, key));
+  if (keys == NULL || PyDict_DelItem(mod_to_keys, key) < 0) {
+    Py_XDECREF(keys);
+    return keys == NULL ? 0 : -1;
+  }
+#endif
+  PyObject* keys_to_invalidate = PySequence_Tuple(keys);
+  Py_DECREF(keys);
   if (keys_to_invalidate == NULL) {
-    return 0;
+    return -1;
   }
   PyObject* cl_cache = Ci_GetClassLoaderCache();
-  for (Py_ssize_t i = 0; i < PyList_GET_SIZE(keys_to_invalidate); i++) {
-    PyObject* key_to_invalidate = PyList_GET_ITEM(keys_to_invalidate, i);
-    if (PyDict_DelItem(cl_cache, key_to_invalidate) < 0) {
-      return 0;
+  int res = 0;
+  for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(keys_to_invalidate); i++) {
+    if (dict_discard(cl_cache, PyTuple_GET_ITEM(keys_to_invalidate, i)) < 0) {
+      res = -1;
+      break;
     }
   }
-  PyDict_DelItem(mod_to_keys, key);
-  return 0;
+  Py_DECREF(keys_to_invalidate);
+  return res;
 }
 
 void _PyClassLoader_ClearCache() {
