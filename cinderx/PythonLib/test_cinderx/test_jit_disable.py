@@ -568,6 +568,64 @@ class DisableEnableTests(unittest.TestCase):
                 env={"CINDERX_JIT_BACKGROUND_COMPILE": "0", **subprocess_env()},
             )
 
+    @skip_if_prefork("Prefork builds don't count interpreted bytecodes")
+    def test_interpreted_bytecodes_after_inlined_frame_exit(self) -> None:
+        """
+        Backward jumps in the caller must be counted against the caller after
+        an inlined callee returns or yields, not against the callee.
+        """
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            code = textwrap.dedent("""
+            import dis
+            import cinderx.jit
+
+            cinderx.jit.compile_after_n_calls(1000)
+            cinderx.jit.compile_after_n_bytecodes(1_000_000)
+
+            def backward_jump_arg(func):
+                return next(
+                    instruction.arg for instruction in dis.get_instructions(func)
+                    if instruction.opname == "JUMP_BACKWARD"
+                )
+
+            class C:
+                def __init__(self):
+                    self.value = 1
+
+            def init_loop():
+                total = 0
+                for _ in range(100):
+                    total += C().value
+                return total
+
+            def gen():
+                yield from range(100)
+
+            def yield_loop():
+                total = 0
+                for value in gen():
+                    total += 1
+                return total
+
+            for loop in (init_loop, yield_loop):
+                assert loop() == 100
+                expected = backward_jump_arg(loop) * 100
+                actual = cinderx.jit.count_interpreted_bytecodes(loop)
+                assert actual == expected, (loop.__name__, actual, expected)
+                assert not cinderx.jit.is_jit_compiled(loop)
+
+            assert cinderx.jit.count_interpreted_bytecodes(C.__init__) == 0
+            """)
+
+            test_file = Path(tmp_dir) / "mod.py"
+            test_file.write_text(code)
+
+            subprocess.run(
+                [sys.executable, str(test_file)],
+                check=True,
+                env={"CINDERX_JIT_BACKGROUND_COMPILE": "0", **subprocess_env()},
+            )
+
     def test_auto_predefined(self) -> None:
         """
         Test that cinderx.jit.auto() works for functions that were defined

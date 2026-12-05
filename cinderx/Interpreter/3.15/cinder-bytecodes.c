@@ -1031,15 +1031,18 @@ pop_1_error:
       SKIP_OVER(1);
     }
 
-    override inst(RETURN_VALUE, (retval-- res)) {
+    // RETURN_VALUE and INSTRUMENTED_RETURN_VALUE are macros upstream, so
+    // override the uop they share rather than the instruction.
+    override op(_RETURN_VALUE, (retval -- res)) {
       assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
-      _PyStackRef temp = PyStackRef_MakeHeapSafe(retval);
+      _PyStackRef temp = retval;
       DEAD(retval);
       SAVE_STACK();
       assert(STACK_LEVEL() == 0);
+      DTRACE_FUNCTION_RETURN();
       _Py_LeaveRecursiveCallPy(tstate);
       // GH-99729: We need to unlink the frame *before* clearing it:
-      _PyInterpreterFrame* dying = frame;
+      _PyInterpreterFrame *dying = frame;
       frame = tstate->current_frame = dying->previous;
 
       // CX: Maybe reactivate adaptive interpreter in caller
@@ -1080,22 +1083,26 @@ pop_1_error:
       LLTRACE_RESUME_FRAME();
     }
 
-    override inst(YIELD_VALUE, (retval-- value)) {
+    // YIELD_VALUE and INSTRUMENTED_YIELD_VALUE are macros upstream, so
+    // override the uop they share rather than the instruction.
+    override op(_YIELD_VALUE, (retval -- value)) {
       // NOTE: It's important that YIELD_VALUE never raises an exception!
       // The compiler treats any exception raised here as a failed close()
       // or throw() call.
       assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
       frame->instr_ptr++;
-      PyGenObject* gen = _PyGen_GetGeneratorFromFrame(frame);
+      PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
       assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
       assert(oparg == 0 || oparg == 1);
       _PyStackRef temp = retval;
       DEAD(retval);
       SAVE_STACK();
+      DTRACE_FUNCTION_RETURN();
       tstate->exc_info = gen->gi_exc_state.previous_item;
       gen->gi_exc_state.previous_item = NULL;
       _Py_LeaveRecursiveCallPy(tstate);
-      _PyInterpreterFrame* gen_frame = frame;
+      _PyInterpreterFrame *gen_frame = frame;
+      _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
       frame = tstate->current_frame = frame->previous;
 
       // CX: Maybe reactivate adaptive interpreter in caller
@@ -1106,18 +1113,17 @@ pop_1_error:
       FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
       /* We don't know which of these is relevant here, so keep them equal */
       assert(INLINE_CACHE_ENTRIES_SEND == INLINE_CACHE_ENTRIES_FOR_ITER);
-#if TIER_ONE
-      assert(
-          frame->instr_ptr->op.code == INSTRUMENTED_LINE ||
-          frame->instr_ptr->op.code == INSTRUMENTED_INSTRUCTION ||
-          _PyOpcode_Deopt[frame->instr_ptr->op.code] == SEND ||
-          _PyOpcode_Deopt[frame->instr_ptr->op.code] == FOR_ITER ||
-          _PyOpcode_Deopt[frame->instr_ptr->op.code] == INTERPRETER_EXIT ||
-          _PyOpcode_Deopt[frame->instr_ptr->op.code] == ENTER_EXECUTOR);
-#endif
+      #if TIER_ONE && defined(Py_DEBUG)
+      if (!PyStackRef_IsNone(frame->f_executable)) {
+          Py_ssize_t i = frame->instr_ptr - _PyFrame_GetBytecode(frame);
+          assert(i >= 0 && i <= INT_MAX);
+          int opcode = _Py_GetBaseCodeUnit(_PyFrame_GetCode(frame), (int)i).op.code;
+          assert(opcode == SEND || opcode == FOR_ITER);
+      }
+      #endif
       RELOAD_STACK();
       LOAD_IP(1 + INLINE_CACHE_ENTRIES_SEND);
-      value = PyStackRef_MakeHeapSafe(temp);
+      value = temp;
       LLTRACE_RESUME_FRAME();
     }
 
