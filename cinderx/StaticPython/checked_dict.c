@@ -1605,7 +1605,6 @@ static int CiCheckedDict_Contains(PyObject* op, PyObject* key);
 static int dict_merge(PyObject* a, PyObject* b, int override) {
   CiChkDictObject *mp, *other;
   Py_ssize_t i, n;
-  ChkDictKeyEntry *entry, *ep0;
 
   assert(0 <= override && override <= 2);
 
@@ -1672,11 +1671,10 @@ static int dict_merge(PyObject* a, PyObject* b, int override) {
         return -1;
       }
     }
-    ep0 = DK_ENTRIES(other->ma_keys);
     for (i = 0, n = other->ma_keys->dk_nentries; i < n; i++) {
       PyObject *key, *value;
       Py_hash_t hash;
-      entry = &ep0[i];
+      ChkDictKeyEntry* entry = &DK_ENTRIES(other->ma_keys)[i];
       key = entry->me_key;
       hash = entry->me_hash;
       if (other->ma_values) {
@@ -2558,7 +2556,6 @@ static int chkdict_merge_iterable(PyObject* a, PyObject* b) {
 static int chkdict_merge(PyObject* a, PyObject* b) {
   CiChkDictObject *mp, *other;
   Py_ssize_t i, n;
-  ChkDictKeyEntry *entry, *ep0;
 
   /* We accept for the argument either a concrete dictionary object,
    * or an abstract "mapping" object.  For the former, we can do
@@ -2581,11 +2578,10 @@ static int chkdict_merge(PyObject* a, PyObject* b) {
         return -1;
       }
     }
-    ep0 = DK_ENTRIES(other->ma_keys);
     for (i = 0, n = other->ma_keys->dk_nentries; i < n; i++) {
       PyObject *key, *value;
       Py_hash_t hash;
-      entry = &ep0[i];
+      ChkDictKeyEntry* entry = &DK_ENTRIES(other->ma_keys)[i];
       key = entry->me_key;
       hash = entry->me_hash;
       if (other->ma_values) {

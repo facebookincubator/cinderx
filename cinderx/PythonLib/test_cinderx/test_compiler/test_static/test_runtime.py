@@ -1308,6 +1308,69 @@ class StaticRuntimeTests(StaticTestBase):
             x.update({24: 42})
         self.assertEqual(x, {})
 
+    def _key_refilling_on_eq(self, d, keys):
+        # Returns a key whose next __eq__ call after arming replaces d's keys
+        # table with a new one holding the same number of entries.
+        class RefillOnEq:
+            armed = False
+
+            def __hash__(self):
+                return 1
+
+            def __eq__(self, other):
+                if self.armed:
+                    self.armed = False
+                    d.clear()
+                    for k in keys:
+                        d[k] = 0
+                return False
+
+        return RefillOnEq()
+
+    def _colliding_key(self):
+        class Colliding:
+            def __hash__(self):
+                return 1
+
+        return Colliding()
+
+    def test_checked_dict_update_source_mutated_by_eq(self):
+        n = 60  # big enough for the keys table to be malloc-backed
+        for same_type in (True, False):  # dict_merge() / chkdict_merge()
+            with self.subTest(same_type=same_type):
+                source_type = chkdict[object, object]
+                target_type = source_type if same_type else chkdict[object, int]
+                source = source_type()
+                colliding = self._colliding_key()
+                source[colliding] = 0
+                for i in range(1, n):
+                    source[("orig", i)] = 0
+                fresh = [("fresh", i) for i in range(n)]
+                refill = self._key_refilling_on_eq(source, fresh)
+                target = target_type()
+                target[refill] = 0
+                refill.armed = True
+                target.update(source)
+                self.assertEqual(set(target), {refill, colliding, *fresh[1:]})
+
+    def test_checked_dict_copy_source_mutated_by_eq(self):
+        n = 60
+        d = chkdict[object, object]()
+        fresh = [("fresh", i) for i in range(n + 1)]
+        refill = self._key_refilling_on_eq(d, fresh)
+        colliding = self._colliding_key()
+        d["deleted"] = 0
+        d[refill] = 0
+        d[colliding] = 0
+        for i in range(n - 2):
+            d[("orig", i)] = 0
+        # A deleted entry makes copy() merge entry by entry instead of
+        # cloning the keys table.
+        d.pop("deleted")
+        refill.armed = True
+        copy = d.copy()
+        self.assertEqual(set(copy), {refill, colliding, *fresh[3:]})
+
     def test_checked_dict_keys(self):
         x = chkdict[str, int](x=2)
         self.assertEqual(list(x.keys()), ["x"])
