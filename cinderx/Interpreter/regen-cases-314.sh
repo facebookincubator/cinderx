@@ -7,6 +7,13 @@ set -e
 # Point srcdir to the internal copy of cpython 3.12 so we can use the cases_generator
 srcdir='../../../third-party/python/3.14/patched'
 
+# Fail if an override in cinder-bytecodes.c would be silently dropped.
+PYTHONPATH=$srcdir/Tools/cases_generator \
+fbpython -- \
+    check_cinder_bytecodes.py \
+        $srcdir/Python/bytecodes.c \
+        3.14/cinder-bytecodes.c
+
 PYTHONPATH=$srcdir/Tools/cases_generator \
 fbpython -- \
     $srcdir/Tools/cases_generator/tier1_generator.py \

@@ -8,6 +8,13 @@ set -e
 # 3.16 tracks the upstream Python "main" branch, so the source lives under main/, not 3.16/.
 srcdir='../../../third-party/python/main/patched'
 
+# Fail if an override in cinder-bytecodes.c would be silently dropped.
+PYTHONPATH=$srcdir/Tools/cases_generator \
+fbpython -- \
+    check_cinder_bytecodes.py \
+        $srcdir/Python/bytecodes.c \
+        3.16/cinder-bytecodes.c
+
 PYTHONPATH=$srcdir/Tools/cases_generator \
 fbpython -- \
     $srcdir/Tools/cases_generator/tier1_generator.py \
