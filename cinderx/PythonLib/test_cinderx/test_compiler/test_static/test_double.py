@@ -739,3 +739,16 @@ class DoubleTests(StaticTestBase):
             self.assertEqual(f1, 1.0)
             with self.assertRaises(TypeError):
                 mod.f("foo")
+
+    def test_unbox_double_from_large_int(self) -> None:
+        codestr = """
+            from __static__ import double
+
+            def f(x: int) -> double:
+                return double(x)
+        """
+        with self.in_module(codestr) as mod:
+            self.assertInBytecode(mod.f, "CAST")
+            self.assertEqual(mod.f(10**30), 1e30)
+            with self.assertRaises(OverflowError):
+                mod.f(10**400)

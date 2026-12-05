@@ -172,9 +172,15 @@ static void store_field(int field_type, void* addr, PyObject* value) {
 
 #define CAST_COERCE_OR_ERROR(val, type, exact)                                     \
     if (type == &PyFloat_Type && PyObject_TypeCheck(val, &PyLong_Type)) {          \
-        long lval = PyLong_AsLong(val);                                            \
-        Py_DECREF(val);                                                            \
-        val = PyFloat_FromDouble(lval);                                            \
+        double dval = PyLong_AsDouble(val);                                        \
+        PyObject* fval = (dval == -1.0 && _PyErr_Occurred(tstate))                 \
+            ? NULL                                                                 \
+            : PyFloat_FromDouble(dval);                                            \
+        if (fval == NULL) {                                                        \
+            Py_DECREF(type);                                                       \
+            goto error;                                                            \
+        }                                                                          \
+        Py_SETREF(val, fval);                                                      \
     } else {                                                                       \
         PyErr_Format(                                                              \
             PyExc_TypeError,                                                       \

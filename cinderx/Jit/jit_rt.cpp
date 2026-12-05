@@ -1515,6 +1515,18 @@ PyObject* castOptionalExact(PyObject* obj, PyTypeObject* type) {
   return nullptr;
 }
 
+namespace {
+
+PyObject* longToFloat(PyObject* obj) {
+  double value = PyLong_AsDouble(obj);
+  if (value == -1.0 && PyErr_Occurred()) {
+    return nullptr;
+  }
+  return PyFloat_FromDouble(value);
+}
+
+} // namespace
+
 /* Needed because cast to float does extra work that would be a pain to add to
  * the manual inlined LIR for cast(). */
 PyObject* castToFloat(PyObject* obj) {
@@ -1526,7 +1538,7 @@ PyObject* castToFloat(PyObject* obj) {
     return obj;
   } else if (PyObject_TypeCheck(obj, &PyLong_Type)) {
     // special case because Python typing pretends int subtypes float
-    return PyFloat_FromDouble(PyLong_AsDouble(obj));
+    return longToFloat(obj);
   }
 
   PyErr_Format(
@@ -1547,7 +1559,7 @@ PyObject* castToFloatOptional(PyObject* obj) {
     return obj;
   } else if (PyObject_TypeCheck(obj, &PyLong_Type)) {
     // special case because Python typing pretends int subtypes float
-    return PyFloat_FromDouble(PyLong_AsDouble(obj));
+    return longToFloat(obj);
   }
 
   PyErr_Format(
