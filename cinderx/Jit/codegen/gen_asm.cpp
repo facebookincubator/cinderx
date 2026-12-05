@@ -539,9 +539,12 @@ PyObject* resumeInInterpreter(
     // instrumented and not. However, if we don't do this and instrumentation
     // is enabled we might hit assertions in the deopted execution because the
     // code's instrumentation version doesn't match the interpreter's.
-    JIT_CHECK(
-        _Py_Instrument(frameCode(frame), tstate->interp) == 0,
-        "Failed to instrument code on deopt");
+    //
+    // _Py_Instrument() can fail, e.g. with a MemoryError. RESUME raises that
+    // error in the frame, so resume the frame with it being raised.
+    if (_Py_Instrument(frameCode(frame), tstate->interp) < 0) {
+      err_occurred = 1;
+    }
 
     // For generator frames, ensure the exception state is properly linked
     // before resuming in the interpreter. In Python 3.15+, generator

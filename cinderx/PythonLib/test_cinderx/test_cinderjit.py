@@ -1465,6 +1465,43 @@ class DeoptGuiltyValueTests(unittest.TestCase):
         self.assertGreater(guard_deopts, 0)
 
 
+class DeoptInstrumentationErrorTests(unittest.TestCase):
+    @unittest.skipIf(_testcapi is None, "requires _testcapi")
+    @run_in_fork
+    def test_instrument_failure_on_deopt_raises(self) -> None:
+        assert _testcapi is not None
+
+        def f(x: int) -> object:
+            try:
+                return 1 // x
+            except ZeroDivisionError:
+                return "caught"
+
+        self.assertTrue(force_compile(f))
+
+        # Bump the interpreter's instrumentation version. f has never run in
+        # the interpreter, so its code has to be instrumented when it deopts.
+        tool = sys.monitoring.PROFILER_ID
+        sys.monitoring.use_tool_id(tool, "test")
+        sys.monitoring.set_events(tool, sys.monitoring.events.PY_START)
+        sys.monitoring.set_events(tool, 0)
+        sys.monitoring.free_tool_id(tool)
+        self.assertTrue(is_jit_compiled(f))
+
+        # The exception deopts f, and instrumenting its code fails.
+        _testcapi.set_nomemory(0)
+        try:
+            f(0)
+        except MemoryError:
+            raised = True
+        else:
+            raised = False
+        finally:
+            _testcapi.remove_mem_hooks()
+        self.assertTrue(raised)
+        self.assertEqual(f(0), "caught")
+
+
 class UnwindStateTests(unittest.TestCase):
     DELETED: list[int] = []
 
