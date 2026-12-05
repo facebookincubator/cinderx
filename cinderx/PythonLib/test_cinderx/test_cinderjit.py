@@ -2751,6 +2751,10 @@ class SpecializeCCallTests(unittest.TestCase):
         self.assertEqual(sys.getrefcount(key), before)
         self.assertEqual(key, "abc")
 
+    # disable_jit(deopt_all=True) deopts this frame too, and a JIT frame passes
+    # `flag` to the call without the reference the interpreter adds, so the
+    # refcounts are only comparable if this method is never JIT-compiled.
+    @jit_suppress
     def test_varargs_keywords_deopt_releases_arguments(self) -> None:
         class Flag:
             def __bool__(self) -> bool:
