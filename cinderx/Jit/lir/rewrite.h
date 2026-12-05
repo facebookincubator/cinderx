@@ -60,8 +60,9 @@ class Rewrite {
       RewriteResult (*rewrite)(T, codegen::Environ*),
       int stage = 0) {
     registerOneRewriteFunction(
-        function_type_t<T>(
-            std::bind(rewrite, std::placeholders::_1, environment())),
+        function_type_t<T>([rewrite, env = environment()](T arg) {
+          return rewrite(arg, env);
+        }),
         stage);
   }
 

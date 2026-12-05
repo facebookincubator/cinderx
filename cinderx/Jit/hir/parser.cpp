@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -205,9 +204,7 @@ HIRParser::parseInstr(std::string_view opcode, Register* dst, int bb_index) {
       auto func = parseRegister();
       std::vector<Register*> args(num_args);
       std::generate(
-          args.begin(),
-          args.end(),
-          std::bind(std::mem_fn(&HIRParser::parseRegister), this));
+          args.begin(), args.end(), [this] { return parseRegister(); });
 
       instruction = newInstr<VectorCall>(num_args + 1, dst, flags);
       instruction->setOperand(0, func);
@@ -331,9 +328,7 @@ HIRParser::parseInstr(std::string_view opcode, Register* dst, int bb_index) {
       int total = nvalues + 1;
       std::vector<Register*> args(total);
       std::generate(
-          args.begin(),
-          args.end(),
-          std::bind(std::mem_fn(&HIRParser::parseRegister), this));
+          args.begin(), args.end(), [this] { return parseRegister(); });
       if (*result == Opcode::kInitListElements) {
         instruction = InitListElements::create(total);
       } else {
@@ -395,9 +390,7 @@ HIRParser::parseInstr(std::string_view opcode, Register* dst, int bb_index) {
       expect(">");
       std::vector<Register*> args(num_args);
       std::generate(
-          args.begin(),
-          args.end(),
-          std::bind(std::mem_fn(&HIRParser::parseRegister), this));
+          args.begin(), args.end(), [this] { return parseRegister(); });
       instruction = newInstr<CallMethod>(args.size(), dst, flags);
       for (std::size_t i = 0; i < args.size(); i++) {
         instruction->setOperand(i, args[i]);
@@ -903,9 +896,7 @@ HIRParser::parseInstr(std::string_view opcode, Register* dst, int bb_index) {
       }
       std::vector<Register*> args(num_args);
       std::generate(
-          args.begin(),
-          args.end(),
-          std::bind(std::mem_fn(&HIRParser::parseRegister), this));
+          args.begin(), args.end(), [this] { return parseRegister(); });
       NEW_INSTR(HintType, num_args, types, args);
       break;
     }
