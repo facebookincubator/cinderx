@@ -530,14 +530,16 @@ static PyObject* ctxmgrwrp_enter(
   PyThreadState* tstate = _PyThreadState_GET();
 
   if (self->recreate_cache_version != Py_TYPE(self->ctxdec)->tp_version_tag) {
-    self->recreate_cm = _PyType_Lookup(Py_TYPE(self->ctxdec), s__recreate_cm);
-    if (self->recreate_cm == NULL) {
+    PyObject* recreate_cm =
+        _PyType_Lookup(Py_TYPE(self->ctxdec), s__recreate_cm);
+    if (recreate_cm == NULL) {
       PyErr_Format(
           PyExc_TypeError,
           "failed to resolve _recreate_cm on %s",
           Py_TYPE(self->ctxdec)->tp_name);
       return NULL;
     }
+    self->recreate_cm = recreate_cm;
 
     if (Ci_Type_HasValidVersionTag(Py_TYPE(self->ctxdec))) {
       self->recreate_cache_version = Py_TYPE(self->ctxdec)->tp_version_tag;
@@ -554,16 +556,18 @@ static PyObject* ctxmgrwrp_enter(
   if (self->cache_version != Py_TYPE(ctx_mgr)->tp_version_tag) {
     /* we probably get the same type back from _recreate_cm over and
      * over again, so we cache the lookups for enter and exit */
-    self->enter = _PyType_Lookup(Py_TYPE(ctx_mgr), s___enter__);
-    self->exit = _PyType_Lookup(Py_TYPE(ctx_mgr), s___exit__);
-    if (self->enter == NULL || self->exit == NULL) {
-      Py_DECREF(ctx_mgr);
+    PyObject* enter = _PyType_Lookup(Py_TYPE(ctx_mgr), s___enter__);
+    PyObject* exit = _PyType_Lookup(Py_TYPE(ctx_mgr), s___exit__);
+    if (enter == NULL || exit == NULL) {
       PyErr_Format(
           PyExc_TypeError,
           "failed to resolve context manager on %s",
           Py_TYPE(ctx_mgr)->tp_name);
+      Py_DECREF(ctx_mgr);
       return NULL;
     }
+    self->enter = enter;
+    self->exit = exit;
 
     if (Ci_Type_HasValidVersionTag(Py_TYPE(ctx_mgr))) {
       self->cache_version = Py_TYPE(ctx_mgr)->tp_version_tag;

@@ -1277,3 +1277,67 @@ class ContextDecoratorTests(StaticTestBase):
         with self.assertRaisesRegex(RuntimeError, "no exit"):
             f()
         self.assertEqual((sys.getrefcount(enter_func), sys.getrefcount(cm)), refcounts)
+
+    def test_nonstatic_recreate_cm_not_a_context_manager(self) -> None:
+        class Plain:
+            pass
+
+        class C(ContextDecorator):
+            # pyrefly: ignore [bad-override]
+            def _recreate_cm(self):
+                return Plain()
+
+        @C()
+        def f() -> int:
+            return 42
+
+        with self.assertRaisesRegex(
+            TypeError, "failed to resolve context manager on Plain"
+        ):
+            f()
+
+    def test_nonstatic_recreate_cm_valid_after_not_a_context_manager(self) -> None:
+        class Plain:
+            pass
+
+        class CM(ContextDecorator):
+            pass
+
+        return_plain = False
+
+        class C(ContextDecorator):
+            # pyrefly: ignore [bad-override]
+            def _recreate_cm(self):
+                return Plain() if return_plain else CM()
+
+        @C()
+        def f() -> int:
+            return 42
+
+        self.assertEqual(f(), 42)
+        return_plain = True
+        with self.assertRaisesRegex(TypeError, "failed to resolve context manager"):
+            f()
+        return_plain = False
+        self.assertEqual(f(), 42)
+
+    def test_nonstatic_valid_after_missing_recreate_cm(self) -> None:
+        class C(ContextDecorator):
+            pass
+
+        class NoRecreateCm:
+            pass
+
+        c = C()
+
+        @c
+        def f() -> int:
+            return 42
+
+        self.assertEqual(f(), 42)
+        # pyrefly: ignore [bad-argument-type]
+        c.__class__ = NoRecreateCm
+        with self.assertRaisesRegex(TypeError, "failed to resolve _recreate_cm"):
+            f()
+        c.__class__ = C
+        self.assertEqual(f(), 42)
