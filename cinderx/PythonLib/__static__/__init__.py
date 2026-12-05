@@ -322,7 +322,7 @@ class double(float):
 
 
 @set_type_final
-@type_code(TYPED_CHAR)
+@type_code(TYPED_INT8)
 class char(int):
     pass
 

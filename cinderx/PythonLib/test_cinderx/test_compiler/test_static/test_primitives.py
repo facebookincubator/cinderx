@@ -200,7 +200,14 @@ class PrimitivesTests(StaticTestBase):
             (("__static__", "single", "#"), 0.0, 4, [1.0], [], ["abc"]),
             (("__static__", "double", "#"), 0.0, 8, [1.0], [], ["abc"]),
             # misc
-            (("__static__", "char", "#"), "\x00", 1, ["a"], [], ["abc"]),
+            (
+                ("__static__", "char", "#"),
+                0,
+                1,
+                [(1 << 7) - 1, -(1 << 7)],
+                [1 << 8],
+                ["abc"],
+            ),
             (("__static__", "cbool", "#"), False, 1, [True], [], ["abc", 1]),
         ]
 
@@ -2401,6 +2408,65 @@ class PrimitivesTests(StaticTestBase):
             r"'y' has declared type 'dynamic' and local type 'Literal\[4\]'",
         ):
             self.compile(codestr, modname="foo")
+
+    def test_char_arg(self) -> None:
+        codestr = """
+            from __static__ import box, char, int64
+
+            def takes_char(c: char) -> char:
+                return c
+
+            def call_it() -> int:
+                x: char = 3
+                return box(int64(takes_char(x)))
+        """
+        with self.in_module(codestr) as mod:
+            self.assertEqual(mod.call_it(), 3)
+            self.assertEqual(mod.takes_char(-5), -5)
+            with self.assertRaises(OverflowError):
+                mod.takes_char(300)
+
+    def test_char_return_from_override(self) -> None:
+        codestr = """
+            from __static__ import box, char, int64
+
+            class C:
+                def m(self) -> char:
+                    return 1
+
+            def call_m(c: C) -> int:
+                return box(int64(c.m()))
+        """
+        with self.in_module(codestr) as mod:
+
+            class D(mod.C):
+                def m(self):
+                    return 7
+
+            class E(mod.C):
+                def m(self):
+                    return 300
+
+            self.assertEqual(mod.call_m(D()), 7)
+            with self.assertRaises(OverflowError):
+                mod.call_m(E())
+
+    def test_char_field(self) -> None:
+        codestr = """
+            from __static__ import box, char, int64
+
+            class C:
+                def __init__(self) -> None:
+                    self.x: char = 5
+
+            def get(c: C) -> int:
+                return box(int64(c.x))
+        """
+        with self.in_module(codestr) as mod:
+            c = mod.C()
+            self.assertEqual(c.x, 5)
+            c.x = -3
+            self.assertEqual(mod.get(c), -3)
 
     def test_user_enumerate_list(self):
         codestr = """
