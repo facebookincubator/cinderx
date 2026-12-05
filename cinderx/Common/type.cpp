@@ -38,9 +38,7 @@ PyObject* getBorrowedTypeDictSafe(PyTypeObject* self) {
   return getBorrowedTypeDict(self);
 }
 
-BorrowedRef<> typeLookupSafe(
-    BorrowedRef<PyTypeObject> type,
-    BorrowedRef<> name) {
+Ref<> typeLookupSafe(BorrowedRef<PyTypeObject> type, BorrowedRef<> name) {
   JIT_CHECK(PyUnicode_CheckExact(name), "name must be a str");
 
   // Silence false positive from TSAN when checking Py_TPFLAGS_READY.
@@ -69,7 +67,16 @@ BorrowedRef<> typeLookupSafe(
       return nullptr;
     }
     if (BorrowedRef<> value{PyDict_GetItemWithError(dict, name)}) {
-      return value;
+      // A background compile runs detached, so the caller cannot incref this
+      // later: the defining type can be mutated and the value freed before the
+      // compile ends.  Take the reference here instead, under the lock the
+      // lookup ran under.  The immutable-MRO path skipped that lock, and a
+      // detached incref needs a thread state, so take it now; the value cannot
+      // have been replaced, because every type in the MRO is immutable.
+      if (!guard.has_value()) {
+        guard.emplace();
+      }
+      return Ref<>::create(value);
     }
   }
   return nullptr;

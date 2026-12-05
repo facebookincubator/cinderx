@@ -1711,6 +1711,16 @@ BorrowedRef<> Environment::addReference(BorrowedRef<> obj) {
 }
 
 BorrowedRef<> Environment::addReference(Ref<>&& obj) {
+  if (obj == nullptr) {
+    return nullptr;
+  }
+  // emplace() would destroy an equal reference already in the set, so drop
+  // the duplicate here instead: on a background compile that decref runs
+  // detached and needs the lock, which the common case then avoids.
+  if (auto it = strong_references_.find(obj); it != strong_references_.end()) {
+    releaseDuringCompile(std::move(obj));
+    return it->get();
+  }
   return strong_references_.emplace(std::move(obj)).first->get();
 }
 

@@ -21,9 +21,7 @@ std::string typeFullname(PyTypeObject* type);
 // it may return false negatives; a nullptr return does *not* mean that
 // _PyType_Lookup() will also return nullptr. However, a non-nullptr return
 // value should be the same value _PyType_Lookup() would return.
-BorrowedRef<> typeLookupSafe(
-    BorrowedRef<PyTypeObject> type,
-    BorrowedRef<> name);
+Ref<> typeLookupSafe(BorrowedRef<PyTypeObject> type, BorrowedRef<> name);
 
 // Attempt to ensure that the given type has a valid version tag, returning
 // true if successful.

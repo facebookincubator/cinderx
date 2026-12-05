@@ -1196,6 +1196,79 @@ def target_func(obj):
         # as the LIR basic-block count, or the path under test was not reached.
         self.assertRegex(proc.stderr, r"Frame size \d+ is too large")
 
+    def test_owned_lookups_are_released_with_the_gil(self) -> None:
+        """Every reference a background compile takes for a type attribute must
+        be released under the compile lock, not on the detached worker.
+
+        Each shape makes a compile drop one: two loads of the same attribute
+        make the second ``Environment::addReference()`` destroy a duplicate, a
+        builtin method that is not a method descriptor is released on the
+        immutable path, and a module attribute's shadowing check holds one only
+        as a temporary.  A detached decref dies in the debug build and races
+        the main thread's refcounts in a release build.
+
+        Runs out-of-process, one subprocess per shape: the failure is a crash.
+        """
+        shapes = {
+            "duplicate property load": "INST.p + INST.p",
+            "duplicate builtin method": "'ab'.upper() + 'cd'.upper()",
+            "duplicate type attribute": "C.x + C.x",
+            "staticmethod builtin": "'a'.maketrans('a', 'b')",
+            "module attribute": "os.__dict__",
+        }
+        for name, expr in shapes.items():
+            with self.subTest(shape=name):
+                code = textwrap.dedent(f"""
+                    import os
+
+                    import cinderx.jit
+
+                    cinderx.jit.background_compile(True)
+
+                    class C:
+                        x = 1
+
+                        @property
+                        def p(self):
+                            return 2
+
+                    INST = C()
+                    ns = {{"C": C, "INST": INST, "os": os}}
+                    exec(
+                        "".join(
+                            f"def f{{i}}():\\n    return {expr}\\n"
+                            for i in range(30)
+                        ),
+                        ns,
+                    )
+                    for _ in range(3):
+                        for i in range(30):
+                            ns[f"f{{i}}"]()
+                    cinderx.jit.wait_for_background_compiles()
+                    compiled = sum(
+                        cinderx.jit.is_jit_compiled(ns[f"f{{i}}"])
+                        for i in range(30)
+                    )
+                    assert compiled == 30, compiled
+                    """)
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    test_file = Path(tmp_dir) / "mod.py"
+                    test_file.write_text(code, encoding=ENCODING)
+                    proc = subprocess.run(
+                        [
+                            sys.executable,
+                            "-X",
+                            "cinderx-jit-all",
+                            "-X",
+                            "cinderx-jit-background-compile=1",
+                            str(test_file),
+                        ],
+                        capture_output=True,
+                        encoding=ENCODING,
+                        env=subprocess_env(),
+                    )
+                self.assertEqual(proc.returncode, 0, proc.stderr[-4000:])
+
     @skip_if_ft("loadModuleAttrSafe returns nullptr on free-threaded builds")
     def test_module_attr_load_background_compile(self) -> None:
         """Resolving a module attribute at compile time (loadModuleAttrSafe) now

@@ -2236,7 +2236,12 @@ Register* simplifyLoadAttrProperty(Env& env, const DescrInfo& info) {
     return nullptr;
   }
   auto property = reinterpret_cast<Ci_propertyobject*>(info.descr.get());
-  BorrowedRef<> getter = property->prop_get;
+  // property.__init__() can replace and free the getter at any point, so read
+  // and own it under one lock rather than borrowing it for the compile.
+  BorrowedRef<> getter{env.func.env.addReference([&] {
+    ThreadedCompileGILHolder guard;
+    return Ref<>::create(property->prop_get);
+  }())};
   if (getter == nullptr) {
     return nullptr;
   }
@@ -2252,8 +2257,7 @@ Register* simplifyLoadAttrProperty(Env& env, const DescrInfo& info) {
       "prop_get",
       offsetof(Ci_propertyobject, prop_get),
       TOptObject);
-  auto guard =
-      env.emitInstr<GuardIs>(env.func.env.addReference(getter), current_getter);
+  auto guard = env.emitInstr<GuardIs>(getter, current_getter);
   guard->setGuiltyReg(info.receiver);
   guard->setDescr(DeoptDescr::kPropertyAttribute);
   auto call = env.emitRawInstr<VectorCall>(
@@ -2326,7 +2330,10 @@ Register* simplifyLoadAttrInstanceReceiver(
     return nullptr;
   }
 
-  BorrowedRef<> descr{typeLookupSafe(py_type, attr_name)};
+  // Owned by the compile: a concurrent type mutation can drop the type's
+  // reference while the passes below still read the descriptor.
+  BorrowedRef<> descr{
+      env.func.env.addReference(typeLookupSafe(py_type, attr_name))};
   if (descr == nullptr) {
     return simplifyLoadAttrSplitDict(env, load_attr, py_type, attr_name);
   }
@@ -2388,7 +2395,10 @@ Ref<> loadModuleAttrSafe(BorrowedRef<> mod, BorrowedRef<PyUnicodeObject> name) {
     return nullptr;
   }
 
-  if (typeLookupSafe(tp, name) != nullptr) {
+  Ref<> type_attr = typeLookupSafe(tp, name);
+  const bool shadowed_by_type = type_attr != nullptr;
+  releaseDuringCompile(std::move(type_attr));
+  if (shadowed_by_type) {
     return nullptr;
   }
 
@@ -3145,7 +3155,8 @@ Register* simplifyTypeCall(Env& env, const VectorCall* instr) {
     return nullptr;
   }
   BorrowedRef<> init_name{&_Py_ID(__init__)};
-  BorrowedRef<> init_func{typeLookupSafe(type, init_name)};
+  BorrowedRef<> init_func{
+      env.func.env.addReference(typeLookupSafe(type, init_name))};
   if (init_func == nullptr || !PyFunction_Check(init_func)) {
     return nullptr;
   }
@@ -3159,8 +3170,7 @@ Register* simplifyTypeCall(Env& env, const VectorCall* instr) {
   // for that call itself (e.g. resolveArgs' defaults GuardIs) go before
   // it, and must still have a dominating Snapshot.
   emit_snapshot();
-  Register* init_reg = env.emit<LoadConst>(
-      Type::fromObject(env.func.env.addReference(init_func)));
+  Register* init_reg = env.emit<LoadConst>(Type::fromObject(init_func));
   auto* init_call = env.emitRawInstr<VectorCall>(
       instr->numOperands() + 1,
       env.func.env.allocateRegister(),

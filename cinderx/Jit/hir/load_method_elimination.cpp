@@ -98,20 +98,22 @@ MethodTarget getMethodObjectFromType(
     return {};
   }
 
-  BorrowedRef<> method_obj = nullptr;
+  Ref<> method_obj;
   // Methods on these builtin types cannot be overwritten from managed code,
   // and their lookup cannot invoke arbitrary Python.
   if (PyType_HasFeature(type, Py_TPFLAGS_IMMUTABLETYPE) &&
       PyType_CheckExact(type) && type->tp_dictoffset == 0) {
     method_obj = typeLookupSafe(type, name);
-    if (method_obj != nullptr &&
-        Py_TYPE(method_obj) != &PyClassMethodDescr_Type &&
-        Py_TYPE(method_obj) != &PyMethodDescr_Type &&
-        Py_TYPE(method_obj) != &PyWrapperDescr_Type &&
-        Py_TYPE(method_obj) != &PyFunction_Type) {
-      method_obj = nullptr;
+    const bool is_method = method_obj != nullptr &&
+        (Py_TYPE(method_obj) == &PyClassMethodDescr_Type ||
+         Py_TYPE(method_obj) == &PyMethodDescr_Type ||
+         Py_TYPE(method_obj) == &PyWrapperDescr_Type ||
+         Py_TYPE(method_obj) == &PyFunction_Type);
+    if (!is_method) {
+      releaseDuringCompile(std::move(method_obj));
+      return {};
     }
-    return {method_obj, method_obj != nullptr, false, false};
+    return {irfunc.env.addReference(std::move(method_obj)), true, false, false};
   }
 
   if constexpr (kFreeThreadedBuild) {
@@ -122,6 +124,10 @@ MethodTarget getMethodObjectFromType(
   }
 
   ThreadedCompileGILHolder gil;
+  // `method_obj` outlives `gil`, so an early return drops it after the holder
+  // is gone. That is safe only because this path never runs during a threaded
+  // (background or batch) compile or on free-threaded builds: the thread holds
+  // the GIL.
   method_obj = typeLookupSafe(type, name);
 
   InstanceDictCheck dict_check = instanceDictCheck(type, name);
@@ -137,8 +143,11 @@ MethodTarget getMethodObjectFromType(
   }
 
   // Now we need to keep the function alive
-  irfunc.env.addReference(Ref<>::create(method_obj));
-  return {method_obj, false, true, dict_check == InstanceDictCheck::kRuntime};
+  return {
+      irfunc.env.addReference(std::move(method_obj)),
+      false,
+      true,
+      dict_check == InstanceDictCheck::kRuntime};
 }
 
 void addDeoptPatcher(

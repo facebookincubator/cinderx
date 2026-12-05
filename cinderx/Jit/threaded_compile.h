@@ -90,4 +90,15 @@ class ThreadedCompileGILHolder {
   ThreadedCompileGILHolder& operator=(ThreadedCompileGILHolder&&) = delete;
 };
 
+// Drop a reference taken during a threaded compile.  The worker runs detached,
+// so the decref needs the lock, as a reference the compile keeps does through
+// Environment's destructor.
+inline void releaseDuringCompile(Ref<>&& ref) {
+  if (ref == nullptr) {
+    return;
+  }
+  ThreadedCompileGILHolder guard;
+  ref.reset();
+}
+
 } // namespace cinderx::jit

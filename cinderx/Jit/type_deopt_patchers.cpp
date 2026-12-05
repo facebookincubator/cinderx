@@ -26,7 +26,7 @@ bool shouldPatchForAttr(
   // user-visible side-effects, so we do the lookup using typeLookupSafe(). If
   // that succeeds and returns an object that still satisfies our requirements,
   // we attempt to give the type a new version tag before declaring success.
-  BorrowedRef<> attr{typeLookupSafe(new_ty, attr_name)};
+  Ref<> attr = typeLookupSafe(new_ty, attr_name);
   return body(attr) || !PyUnstable_Type_AssignVersionTag(new_ty);
 }
 
