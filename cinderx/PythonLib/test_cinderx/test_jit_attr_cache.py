@@ -869,6 +869,94 @@ class LoadMethodGetAttributeTests(unittest.TestCase):
         self.assertEqual(get_meaning_of_life(obj), 42)
 
 
+class RaisingDescr:
+    def __get__(self, obj, owner):
+        raise ValueError("from __get__")
+
+
+class RaisingGetAttributeMeta(type):
+    def __getattribute__(cls, name):
+        raise ValueError("from __getattribute__")
+
+
+class RaisingPropertyMeta(type):
+    @property
+    def d(cls):
+        raise ValueError("from metatype property")
+
+
+class RaisingDescrMeta(type):
+    d = RaisingDescr()
+
+
+class LoadTypeMethodErrorTests(CinderXTestCase):
+    """`C.d()` on a class the JIT knows (a global) loads the method through
+    LoadTypeMethodCache. An error in that lookup must raise rather than leave
+    the JIT calling a null callable.
+    """
+
+    def compile_call(self, cls):
+        ns = {"C": cls}
+        exec("def call(): return C.d()", ns)
+        call = ns["call"]
+        if cinderx.jit.is_enabled():
+            self.assertTrue(cinderx.jit.force_compile(call))
+            # Free-threaded builds don't use this cache.
+            if not cinder_support.FREE_THREADING_BUILD:
+                self.assertHIROpcodes(call, present=["FillTypeMethodCache"])
+        return call
+
+    def assert_call_raises(self, cls, message):
+        call = self.compile_call(cls)
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, message):
+                call()
+
+    def test_raising_descriptor(self):
+        class C:
+            d = RaisingDescr()
+
+        self.assert_call_raises(C, "from __get__")
+
+    def test_raising_metatype_getattribute(self):
+        class C(metaclass=RaisingGetAttributeMeta):
+            pass
+
+        self.assert_call_raises(C, "from __getattribute__")
+
+    def test_raising_metatype_data_descriptor(self):
+        class C(metaclass=RaisingPropertyMeta):
+            pass
+
+        self.assert_call_raises(C, "from metatype property")
+
+    def test_raising_metatype_descriptor(self):
+        class C(metaclass=RaisingDescrMeta):
+            pass
+
+        self.assert_call_raises(C, "from __get__")
+
+    def test_uninitialized_descriptor(self):
+        for kind in (staticmethod, classmethod):
+            with self.subTest(kind=kind.__name__):
+                try:
+                    descr = kind.__new__(kind)
+                except TypeError:
+                    self.skipTest(f"{kind.__name__}.__new__ requires a callable")
+
+                class C:
+                    d = descr
+
+                call = self.compile_call(C)
+                # 3.14 starts the callable as None instead of null.
+                if sys.version_info >= (3, 14):
+                    expected, message = TypeError, "not callable"
+                else:
+                    expected, message = RuntimeError, f"uninitialized {kind.__name__}"
+                with self.assertRaisesRegex(expected, message):
+                    call()
+
+
 @dataclass(frozen=True)
 class FrozenPoint:
     x: int

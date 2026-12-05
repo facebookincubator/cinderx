@@ -50,7 +50,8 @@ namespace cinderx {
 // Prior to 3.14 in CPython, the first element returned indicated if we had a
 // bound method through being nullptr. However, we wanted to use nullptr to
 // trigger a deopt for the error case so instead the JIT used Py_None and
-// handled this in the runtime.
+// handled this in the runtime. An error can still be reported as
+// {Py_None, nullptr}, so a null second element also clears the first.
 //
 // After 3.14 things are simpler and we always have a callable as the first
 // element, so free to use nullptr on error to trigger a deopt.
@@ -70,7 +71,7 @@ struct LoadMethodResult {
         self_or_null = inst_or_callable;
       }
     } else {
-      callable = none_or_callable;
+      callable = inst_or_callable == nullptr ? nullptr : none_or_callable;
       self_or_null = inst_or_callable;
     }
   }

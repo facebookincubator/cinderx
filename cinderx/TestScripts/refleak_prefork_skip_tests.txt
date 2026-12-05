@@ -14,6 +14,10 @@
 # changes, and accumulates immortal compiled functions across refleak runs.
 test_cinderx.test_jit_disable.*
 
+# Each test force-compiles a fresh function whose globals hold the test's class,
+# so every repetition leaks it through the immortal function.
+test_cinderx.test_jit_attr_cache.LoadTypeMethodErrorTests.*
+
 # Static Python invoke tests compile many functions that prefork immortalizes,
 # leaking references across refleak runs.
 test_cinderx.test_compiler.test_static.test_invoke.*

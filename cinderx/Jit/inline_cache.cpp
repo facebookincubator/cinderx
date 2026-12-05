@@ -2940,8 +2940,12 @@ LoadMethodResult LoadTypeMethodCache::lookup(
   if (attribute != nullptr) {
     Py_XDECREF(meta_attribute);
     BorrowedRef<PyTypeObject> attribute_type = Py_TYPE(attribute);
-    if (attribute_type == &PyClassMethod_Type) {
-      BorrowedRef<> cm_callable = Ci_PyClassMethod_GetFunc(attribute);
+    // An uninitialized classmethod or staticmethod has no callable; its
+    // tp_descr_get below raises.
+    BorrowedRef<> cm_callable = attribute_type == &PyClassMethod_Type
+        ? Ci_PyClassMethod_GetFunc(attribute)
+        : nullptr;
+    if (cm_callable != nullptr) {
       if (Py_TYPE(cm_callable) == &PyFunction_Type) {
         Py_INCREF(obj);
         Py_INCREF(cm_callable);
@@ -2967,11 +2971,13 @@ LoadMethodResult LoadTypeMethodCache::lookup(
         return {Py_None, py_meth};
       }
     }
-    if (attribute_type == &PyStaticMethod_Type) {
-      BorrowedRef<> cm_callable = Ci_PyStaticMethod_GetFunc(attribute);
-      Py_INCREF(cm_callable);
-      fill(obj, cm_callable, false);
-      return {Py_None, cm_callable};
+    BorrowedRef<> sm_callable = attribute_type == &PyStaticMethod_Type
+        ? Ci_PyStaticMethod_GetFunc(attribute)
+        : nullptr;
+    if (sm_callable != nullptr) {
+      Py_INCREF(sm_callable);
+      fill(obj, sm_callable, false);
+      return {Py_None, sm_callable};
     }
     if (PyFunction_Check(attribute)) {
       Py_INCREF(attribute);
