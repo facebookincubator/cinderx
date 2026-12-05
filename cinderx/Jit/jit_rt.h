@@ -20,6 +20,11 @@ namespace cinderx::jit {
 class CodeRuntime;
 struct GenDataFooter;
 struct JitGenObject;
+
+// Mirrors the gh-137814 fix in SET_FUNCTION_ATTRIBUTE: rename func's
+// __annotate__ function to "<func qualname>.__annotate__". Returns a new
+// reference to None, or nullptr with an exception set.
+PyObject* JitFunc_FixAnnotateQualname(PyObject* func);
 } // namespace cinderx::jit
 
 namespace cinderx::jit::rt {

@@ -5720,6 +5720,15 @@ void HIRBuilder::emitSetFunctionAttribute(
   }
 
   tc.emit<SetFunctionAttr>(value, func, attr);
+#if PY_VERSION_HEX >= 0x030E0000
+  if (attr == FunctionAttr::kAnnotate) {
+    tc.emitChecked<CallCFunc>(
+        1,
+        allocateTemp(),
+        CallCFunc::Func::kJitFunc_FixAnnotateQualname,
+        std::vector<Register*>{func});
+  }
+#endif
   stack.push(func);
 }
 

@@ -4205,25 +4205,32 @@ fun jittestmodule:test {
     SetFunctionAttr<func_closure> v9 v11
     Snapshot
     SetFunctionAttr<func_annotate> v7 v11
+    v13 = CallCFunc<JitFunc_FixAnnotateQualname> v11
+    v13 = CheckExc v13 {
+      FrameState {
+        CurInstrOffset 18
+        Locals<2> v0 v1
+      }
+    }
     Snapshot
     v1 = Assign v11
-    v13 = LoadCellItem v0
-    v13 = CheckVar<"a"> v13 {
+    v14 = LoadCellItem v0
+    v14 = CheckVar<"a"> v14 {
       FrameState {
         CurInstrOffset 22
         Locals<2> v0 v1
       }
     }
     Snapshot
-    v14 = Cast<int> v13 {
+    v15 = Cast<int> v14 {
       FrameState {
         CurInstrOffset 24
         Locals<2> v0 v1
       }
     }
     Snapshot
-    v14 = RefineType<Long> v14
-    Return<Long> v14
+    v15 = RefineType<Long> v15
+    Return<Long> v15
   }
 }
 --- Expected 3.15 ---
@@ -4289,25 +4296,32 @@ fun jittestmodule:test {
     SetFunctionAttr<func_closure> v9 v11
     Snapshot
     SetFunctionAttr<func_annotate> v7 v11
+    v13 = CallCFunc<JitFunc_FixAnnotateQualname> v11
+    v13 = CheckExc v13 {
+      FrameState {
+        CurInstrOffset 20
+        Locals<2> v0 v1
+      }
+    }
     Snapshot
     v1 = Assign v11
-    v13 = LoadCellItem v0
-    v13 = CheckVar<"a"> v13 {
+    v14 = LoadCellItem v0
+    v14 = CheckVar<"a"> v14 {
       FrameState {
         CurInstrOffset 24
         Locals<2> v0 v1
       }
     }
     Snapshot
-    v14 = Cast<int> v13 {
+    v15 = Cast<int> v14 {
       FrameState {
         CurInstrOffset 26
         Locals<2> v0 v1
       }
     }
     Snapshot
-    v14 = RefineType<Long> v14
-    Return<Long> v14
+    v15 = RefineType<Long> v15
+    Return<Long> v15
   }
 }
 --- Expected 3.16 ---
@@ -4373,25 +4387,32 @@ fun jittestmodule:test {
     SetFunctionAttr<func_closure> v9 v11
     Snapshot
     SetFunctionAttr<func_annotate> v7 v11
+    v13 = CallCFunc<JitFunc_FixAnnotateQualname> v11
+    v13 = CheckExc v13 {
+      FrameState {
+        CurInstrOffset 20
+        Locals<2> v0 v1
+      }
+    }
     Snapshot
     v1 = Assign v11
-    v13 = LoadCellItem v0
-    v13 = CheckVar<"a"> v13 {
+    v14 = LoadCellItem v0
+    v14 = CheckVar<"a"> v14 {
       FrameState {
         CurInstrOffset 24
         Locals<2> v0 v1
       }
     }
     Snapshot
-    v14 = Cast<int> v13 {
+    v15 = Cast<int> v14 {
       FrameState {
         CurInstrOffset 26
         Locals<2> v0 v1
       }
     }
     Snapshot
-    v14 = RefineType<Long> v14
-    Return<Long> v14
+    v15 = RefineType<Long> v15
+    Return<Long> v15
   }
 }
 --- Expected 3.14t ---
@@ -4459,25 +4480,32 @@ fun jittestmodule:test {
     SetFunctionAttr<func_closure> v10 v12
     Snapshot
     SetFunctionAttr<func_annotate> v8 v12
+    v14 = CallCFunc<JitFunc_FixAnnotateQualname> v12
+    v14 = CheckExc v14 {
+      FrameState {
+        CurInstrOffset 18
+        Locals<2> v3 v1
+      }
+    }
     Snapshot
     v1 = Assign v12
-    v14 = LoadCellItem v3
-    v14 = CheckVar<"a"> v14 {
+    v15 = LoadCellItem v3
+    v15 = CheckVar<"a"> v15 {
       FrameState {
         CurInstrOffset 22
         Locals<2> v3 v1
       }
     }
     Snapshot
-    v15 = Cast<int> v14 {
+    v16 = Cast<int> v15 {
       FrameState {
         CurInstrOffset 24
         Locals<2> v3 v1
       }
     }
     Snapshot
-    v15 = RefineType<Long> v15
-    Return<Long> v15
+    v16 = RefineType<Long> v16
+    Return<Long> v16
   }
 }
 --- Expected 3.15t ---
@@ -4545,25 +4573,32 @@ fun jittestmodule:test {
     SetFunctionAttr<func_closure> v10 v12
     Snapshot
     SetFunctionAttr<func_annotate> v8 v12
+    v14 = CallCFunc<JitFunc_FixAnnotateQualname> v12
+    v14 = CheckExc v14 {
+      FrameState {
+        CurInstrOffset 20
+        Locals<2> v3 v1
+      }
+    }
     Snapshot
     v1 = Assign v12
-    v14 = LoadCellItem v3
-    v14 = CheckVar<"a"> v14 {
+    v15 = LoadCellItem v3
+    v15 = CheckVar<"a"> v15 {
       FrameState {
         CurInstrOffset 24
         Locals<2> v3 v1
       }
     }
     Snapshot
-    v15 = Cast<int> v14 {
+    v16 = Cast<int> v15 {
       FrameState {
         CurInstrOffset 26
         Locals<2> v3 v1
       }
     }
     Snapshot
-    v15 = RefineType<Long> v15
-    Return<Long> v15
+    v16 = RefineType<Long> v16
+    Return<Long> v16
   }
 }
 --- Test Name ---

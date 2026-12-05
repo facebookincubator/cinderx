@@ -475,6 +475,22 @@ class Python314Bytecodes(cinder_support.CinderXTestCase):
         self.assertEqual(x(), 3)
         self.assertBytecodeContains(x, "SET_FUNCTION_ATTRIBUTE")
 
+    def test_SET_FUNCTION_ATTRIBUTE_annotate_qualname(self):
+        @cinder_support.fail_if_deopt
+        @cinder_support.failUnlessJITCompiled
+        def x():
+            def inner(a: int) -> int:
+                return a
+
+            return inner
+
+        inner = x()
+        self.assertEqual(
+            inner.__annotate__.__qualname__,
+            f"{undo_fail_decorators(x).__qualname__}.<locals>.inner.__annotate__",
+        )
+        self.assertEqual(inner.__annotations__, {"a": int, "return": int})
+
     def test_CALL_KW(self):
         def one(a=0):
             return a

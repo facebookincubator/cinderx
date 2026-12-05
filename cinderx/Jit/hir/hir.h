@@ -1206,6 +1206,7 @@ class INSTR_CLASS(CallCFunc, (TOptObject | TCUInt64), Operands<>) {
 #define CallCFunc_FUNCS(X)         \
   X(Cix_PyAsyncGenValueWrapperNew) \
   X(JitCoro_GetAwaitableIter)      \
+  X(JitFunc_FixAnnotateQualname)   \
   X(JitGen_yf)
 
   enum class Func {

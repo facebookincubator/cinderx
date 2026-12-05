@@ -62,6 +62,31 @@ void* getStaticReentryTrampoline(bool fp);
 
 } // namespace cinderx::jit::codegen
 
+namespace cinderx::jit {
+
+PyObject* JitFunc_FixAnnotateQualname(PyObject* func) {
+#if PY_VERSION_HEX >= 0x030E0000
+  auto func_obj = reinterpret_cast<PyFunctionObject*>(func);
+  PyObject* annotate = func_obj->func_annotate;
+  if (annotate != nullptr && PyFunction_Check(annotate)) {
+    PyObject* qualname =
+        PyUnicode_FromFormat("%U.__annotate__", func_obj->func_qualname);
+    if (qualname == nullptr) {
+      return nullptr;
+    }
+    // Like the interpreter's SET_FUNCTION_ATTRIBUTE, and unlike
+    // func_set_qualname(), this takes no critical section: both functions
+    // were just created by MAKE_FUNCTION and have not been shared with other
+    // threads yet.
+    Py_SETREF(
+        reinterpret_cast<PyFunctionObject*>(annotate)->func_qualname, qualname);
+  }
+#endif
+  Py_RETURN_NONE;
+}
+
+} // namespace cinderx::jit
+
 namespace cinderx::jit::rt {
 
 static int bindKeywords(

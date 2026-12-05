@@ -697,6 +697,8 @@ bool hasArbitraryExecution(const Instr& inst) {
           return true;
         case CallCFunc::Func::kCix_PyAsyncGenValueWrapperNew:
           return false;
+        case CallCFunc::Func::kJitFunc_FixAnnotateQualname:
+          return false;
         case CallCFunc::Func::kJitGen_yf:
           return false;
       }
