@@ -576,14 +576,17 @@ static PyObject* ctxmgrwrp_enter(
   PyObject* exit = self->exit;
 
   Py_INCREF(enter);
+  int exit_is_bound = 0;
   if (!(Py_TYPE(exit)->tp_flags & Py_TPFLAGS_METHOD_DESCRIPTOR)) {
     /* Descriptor protocol for exit needs to run before we call
      * user code */
     exit = get_descr(exit, ctx_mgr);
-    Py_CLEAR(ctx_mgr);
     if (exit == NULL) {
+      Py_DECREF(enter);
+      Py_DECREF(ctx_mgr);
       return NULL;
     }
+    exit_is_bound = 1;
   } else {
     Py_INCREF(exit);
   }
@@ -592,15 +595,18 @@ static PyObject* ctxmgrwrp_enter(
   Py_DECREF(enter);
 
   if (enter_res == NULL) {
-    goto error;
+    Py_DECREF(exit);
+    Py_DECREF(ctx_mgr);
+    return NULL;
   }
   Py_DECREF(enter_res);
 
+  if (exit_is_bound) {
+    /* A NULL ctxmgr tells the caller exit is already bound. */
+    Py_CLEAR(ctx_mgr);
+  }
   *ctxmgr = ctx_mgr;
   return exit;
-error:
-  Py_DECREF(ctx_mgr);
-  return NULL;
 }
 
 static int ctxmgrwrp_first_send(_PyClassLoader_Awaitable* self) {

@@ -1140,3 +1140,140 @@ class ContextDecoratorTests(StaticTestBase):
 
             with self.assertRaisesRegex(TypeError, r"missing 1 required positional"):
                 f()
+
+    def test_nonstatic_exit_staticmethod(self) -> None:
+        enter_selves = []
+        exit_args = []
+
+        class C(ContextDecorator):
+            # pyrefly: ignore [bad-override]
+            def __enter__(self):
+                enter_selves.append(self)
+                return self
+
+            # pyrefly: ignore [bad-override]
+            __exit__ = staticmethod(lambda *args: exit_args.append(args))
+
+        cm = C()
+
+        @cm
+        def f() -> int:
+            return 42
+
+        self.assertEqual(f(), 42)
+        self.assertEqual(len(enter_selves), 1)
+        self.assertIsInstance(enter_selves[0], C)
+        self.assertEqual(exit_args, [(None, None, None)])
+
+    def test_nonstatic_enter_and_exit_staticmethod(self) -> None:
+        class C(ContextDecorator):
+            # pyrefly: ignore [bad-override]
+            __enter__ = staticmethod(lambda: None)
+            # pyrefly: ignore [bad-override]
+            __exit__ = staticmethod(lambda *args: False)
+
+        @C()
+        def f() -> int:
+            return 1
+
+        self.assertEqual(f(), 1)
+
+    def test_nonstatic_exit_classmethod(self) -> None:
+        enter_selves = []
+        exit_classes = []
+
+        class C(ContextDecorator):
+            # pyrefly: ignore [bad-override]
+            def __enter__(self):
+                enter_selves.append(self)
+                return self
+
+            @classmethod
+            # pyrefly: ignore [bad-override]
+            def __exit__(cls, *args):
+                exit_classes.append(cls)
+                return False
+
+        @C()
+        def f() -> int:
+            return 42
+
+        self.assertEqual(f(), 42)
+        self.assertEqual(len(enter_selves), 1)
+        self.assertIsInstance(enter_selves[0], C)
+        self.assertEqual(exit_classes, [C])
+
+    def test_nonstatic_exit_staticmethod_async(self) -> None:
+        enter_selves = []
+
+        class C(ContextDecorator):
+            # pyrefly: ignore [bad-override]
+            def __enter__(self):
+                enter_selves.append(self)
+                return self
+
+            # pyrefly: ignore [bad-override]
+            __exit__ = staticmethod(lambda *args: False)
+
+        @C()
+        async def f() -> int:
+            return 42
+
+        x = f()
+        with self.assertRaises(StopIteration) as si:
+            x.send(None)
+        self.assertEqual(si.exception.args[0], 42)
+        self.assertEqual(len(enter_selves), 1)
+        self.assertIsInstance(enter_selves[0], C)
+
+    def test_nonstatic_exit_staticmethod_enter_raises(self) -> None:
+        def exit_func(*args: object) -> bool:
+            return False
+
+        class C(ContextDecorator):
+            # pyrefly: ignore [bad-override]
+            def __enter__(self):
+                assert isinstance(self, C)
+                raise ValueError("enter failed")
+
+            # pyrefly: ignore [bad-override]
+            __exit__ = staticmethod(exit_func)
+
+        cm = C()
+
+        @cm
+        def f() -> int:
+            return 42
+
+        refcounts = sys.getrefcount(exit_func), sys.getrefcount(cm)
+        with self.assertRaisesRegex(ValueError, "enter failed"):
+            f()
+        self.assertEqual((sys.getrefcount(exit_func), sys.getrefcount(cm)), refcounts)
+
+    def test_nonstatic_exit_descr_get_raises(self) -> None:
+        class BadExit:
+            def __get__(self, obj: object, owner: object) -> object:
+                raise RuntimeError("no exit")
+
+            def __call__(self, *args: object) -> bool:
+                return False
+
+        def enter_func(self: object) -> object:
+            return self
+
+        class C(ContextDecorator):
+            # pyrefly: ignore [bad-override]
+            __enter__ = enter_func
+            # pyrefly: ignore [bad-override]
+            __exit__ = BadExit()
+
+        cm = C()
+
+        @cm
+        def f() -> int:
+            return 42
+
+        refcounts = sys.getrefcount(enter_func), sys.getrefcount(cm)
+        with self.assertRaisesRegex(RuntimeError, "no exit"):
+            f()
+        self.assertEqual((sys.getrefcount(enter_func), sys.getrefcount(cm)), refcounts)
