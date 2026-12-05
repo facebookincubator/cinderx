@@ -1600,6 +1600,8 @@ int _CiDict_Contains_KnownHash(PyObject* op, PyObject* key, Py_hash_t hash) {
   return (ix != DKIX_EMPTY && value != NULL);
 }
 
+static int CiCheckedDict_Contains(PyObject* op, PyObject* key);
+
 static int dict_merge(PyObject* a, PyObject* b, int override) {
   CiChkDictObject *mp, *other;
   Py_ssize_t i, n;
@@ -1739,7 +1741,7 @@ static int dict_merge(PyObject* a, PyObject* b, int override) {
 
     for (key = PyIter_Next(iter); key; key = PyIter_Next(iter)) {
       if (override != 1) {
-        status = PyDict_Contains(a, key);
+        status = CiCheckedDict_Contains(a, key);
         if (status != 0) {
           if (status > 0) {
             if (override == 0) {
@@ -3708,7 +3710,7 @@ static int dictkeys_contains(_CiDictViewObject* dv, PyObject* obj) {
   if (dv->dv_dict == NULL) {
     return 0;
   }
-  return PyDict_Contains((PyObject*)dv->dv_dict, obj);
+  return CiCheckedDict_Contains((PyObject*)dv->dv_dict, obj);
 }
 
 // Create an set object from dictviews object.

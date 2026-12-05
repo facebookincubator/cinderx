@@ -1314,6 +1314,55 @@ class StaticRuntimeTests(StaticTestBase):
         x = chkdict[str, int](x=2, y=3)
         self.assertEqual(list(x.keys()), ["x", "y"])
 
+    def test_checked_dict_keys_contains(self):
+        empty = chkdict[str, int]()
+        self.assertNotIn("x", empty.keys())
+        x = chkdict[str, int](x=2)
+        self.assertIn("x", x.keys())
+        self.assertNotIn("y", x.keys())
+        with self.assertRaises(TypeError):
+            x.keys().__contains__([])
+
+    def test_checked_dict_keys_contains_static(self):
+        codestr = """
+            from __static__ import CheckedDict
+
+            def f(d: CheckedDict[str, int], k: str) -> bool:
+                return k in d.keys()
+        """
+        with self.in_module(codestr) as mod:
+            self.assertFalse(mod.f(chkdict[str, int](), "x"))
+            self.assertTrue(mod.f(chkdict[str, int](x=2), "x"))
+            self.assertFalse(mod.f(chkdict[str, int](x=2), "y"))
+
+    def test_checked_dict_keys_and(self):
+        empty = chkdict[str, int]()
+        x = chkdict[str, int](x=2, y=3)
+        self.assertEqual(empty.keys() & ["x"], set())
+        self.assertEqual(x.keys() & ["x", "z"], {"x"})
+        self.assertEqual(["x", "z"] & x.keys(), {"x"})
+        self.assertEqual(x.keys() & chkdict[str, int](y=1).keys(), {"y"})
+
+    def test_checked_dict_keys_isdisjoint(self):
+        empty = chkdict[str, int]()
+        x = chkdict[str, int](x=2, y=3)
+        self.assertTrue(empty.keys().isdisjoint(["x"]))
+        self.assertFalse(x.keys().isdisjoint(["x"]))
+        self.assertTrue(x.keys().isdisjoint(["z"]))
+
+    def test_checked_dict_keys_set_comparison(self):
+        empty = chkdict[str, int]()
+        x = chkdict[str, int](x=2, y=3)
+        self.assertTrue(empty.keys() >= set())
+        self.assertFalse(empty.keys() >= {"x"})
+        self.assertTrue(x.keys() >= {"x"})
+        self.assertTrue(x.keys() > {"x"})
+        self.assertFalse(x.keys() > {"z"})
+        self.assertTrue({"x"} <= x.keys())
+        self.assertTrue(x.keys() == chkdict[str, int](y=1, x=0).keys())
+        self.assertFalse(x.keys() == chkdict[str, int](x=0, z=1).keys())
+        self.assertTrue(empty.keys() == chkdict[str, int]().keys())
+
     def test_checked_dict_values(self):
         x = chkdict[str, int](x=2, y=3)
         self.assertEqual(list(x.values()), [2, 3])
