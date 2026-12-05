@@ -848,6 +848,13 @@ bool StackWalk::installHandler(int signum, struct sigaction* prev) {
   return ::sigaction(signum, &action, prev) == 0;
 }
 
+void StackWalk::restoreDefaultDisposition(int signum) {
+  struct sigaction action = {};
+  action.sa_handler = SIG_DFL;
+  sigemptyset(&action.sa_mask);
+  ::sigaction(signum, &action, nullptr);
+}
+
 bool StackWalk::handlerIsOurs(int signum) {
   struct sigaction cur = {};
   return signum > 0 && ::sigaction(signum, nullptr, &cur) == 0 &&
@@ -898,7 +905,19 @@ int StackWalk::claimSignum() {
     //
     // Nothing is saved from the install: what was there was the default
     // disposition, and it is never going back.
-    return dispositionIsDefault(signum) && installHandler(signum, nullptr);
+    if (!dispositionIsDefault(signum) || !installHandler(signum, nullptr)) {
+      return false;
+    }
+    // A handler going in does not mean the signal can be sent. qemu-user
+    // accepts handlers for the guest signals it has no host signal to map
+    // onto, then fails every pthread_kill() of them, which would leave this
+    // process unable to sample any other thread. Signalling ourselves proves
+    // it: with no walk in progress the handler ignores the delivery.
+    if (::pthread_kill(::pthread_self(), signum) != 0) {
+      restoreDefaultDisposition(signum);
+      return false;
+    }
+    return true;
   };
 
 #if defined(SIGRTMIN) && defined(SIGRTMAX)
@@ -964,10 +983,7 @@ void StackWalk::resetSignumCache() {
   // steps over.
   const int signum = s_signum.exchange(0, std::memory_order_relaxed);
   if (signum > 0 && handlerIsOurs(signum)) {
-    struct sigaction action = {};
-    action.sa_handler = SIG_DFL;
-    sigemptyset(&action.sa_mask);
-    ::sigaction(signum, &action, nullptr);
+    restoreDefaultDisposition(signum);
   }
 }
 

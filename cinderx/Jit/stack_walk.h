@@ -674,6 +674,9 @@ class StackWalk {
   // went in.
   static bool installHandler(int signum, struct sigaction* prev);
 
+  // Puts the default disposition back on `signum`.
+  static void restoreDefaultDisposition(int signum);
+
   // Whether this class's handler is the one currently installed on `signum`.
   static bool handlerIsOurs(int signum);
 
