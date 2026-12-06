@@ -2,6 +2,7 @@
 from __static__ import StaticTypeError
 
 import cinderx.jit
+from cinderx.static import set_type_code, TYPED_INT64
 from cinderx.test_support import skip_test_if_oss, skip_unless_jit
 
 from .common import StaticTestBase
@@ -92,6 +93,27 @@ class ElideTypeChecksTests(StaticTestBase):
             # checks in JITed code.  This results in an unsound call in this case,
             # but only because we are using an unsound C extension method.
             self.assertEqual(mod.f(mod.C()), "B")
+
+    @skip_unless_jit("Testing Static Python + JIT behavior")
+    def test_typed_args_info_counts_class_with_primitive_type_code(self) -> None:
+        params = ", ".join(f"a{i}: C" for i in range(6))
+        codestr = f"""
+            from __static__ import box, int64
+
+            class C(int):
+                pass
+
+            def f({params}, n: int64) -> int:
+                return box(n)
+        """
+        with self.in_module(codestr) as mod:
+            # Look like a __static__ primitive type so set_type_code accepts it.
+            mod.C.__module__ = "__static__"
+            set_type_code(mod.C, TYPED_INT64)
+            cinderx.jit.force_compile(mod.f)
+            self.assertTrue(cinderx.jit.is_jit_compiled(mod.f))
+            c = mod.C(1)
+            self.assertEqual(mod.f(c, c, c, c, c, c, 42), 42)
 
     def test_elide_check_with_one_optional(self) -> None:
         codestr = """

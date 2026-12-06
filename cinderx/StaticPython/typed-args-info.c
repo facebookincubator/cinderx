@@ -27,8 +27,8 @@ static int typedargsinfoclear(_PyTypedArgsInfo* args_info) {
 
 PyTypeObject _PyTypedArgsInfo_Type = {
     PyVarObject_HEAD_INIT(NULL, 0) "typed_args_info",
-    sizeof(_PyTypedArgsInfo),
-    sizeof(_PyTypedArgsInfo),
+    offsetof(_PyTypedArgsInfo, tai_args),
+    sizeof(_PyTypedArgInfo),
     .tp_dealloc = (destructor)typedargsinfodealloc,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_BASETYPE,
     .tp_traverse = (traverseproc)typedargsinfotraverse,

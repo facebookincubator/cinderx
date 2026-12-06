@@ -39,21 +39,8 @@ _PyTypedArgsInfo* _PyClassLoader_GetTypedArgsInfo(
     int only_primitives) {
   PyObject* checks = _PyClassLoader_GetCodeArgumentTypeDescrs(code);
 
-  int count;
-  if (only_primitives) {
-    count = 0;
-    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(checks); i += 2) {
-      PyObject* type_descr = PyTuple_GET_ITEM(checks, i + 1);
-      if (_PyClassLoader_ResolvePrimitiveType(type_descr) != TYPED_OBJECT) {
-        count++;
-      }
-    }
-  } else {
-    count = PyTuple_GET_SIZE(checks) / 2;
-  }
-
-  _PyTypedArgsInfo* arg_checks =
-      PyObject_GC_NewVar(_PyTypedArgsInfo, &_PyTypedArgsInfo_Type, count);
+  _PyTypedArgsInfo* arg_checks = PyObject_GC_NewVar(
+      _PyTypedArgsInfo, &_PyTypedArgsInfo_Type, PyTuple_GET_SIZE(checks) / 2);
   if (arg_checks == NULL) {
     return NULL;
   }
@@ -102,6 +89,7 @@ _PyTypedArgsInfo* _PyClassLoader_GetTypedArgsInfo(
     cur_check->tai_argnum = PyLong_AsLong(PyTuple_GET_ITEM(checks, i));
     checki++;
   }
+  Py_SET_SIZE(arg_checks, checki);
   return arg_checks;
 }
 
