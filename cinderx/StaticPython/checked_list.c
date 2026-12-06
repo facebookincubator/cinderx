@@ -22,10 +22,6 @@ static inline int Ci_List_CheckIncludingChecked(PyObject* op) {
   return PyList_Check(op) || Ci_CheckedList_Check(op);
 }
 
-static inline int Ci_List_CheckExactIncludingChecked(PyObject* op) {
-  return PyList_CheckExact(op) || Ci_CheckedList_Check(op);
-}
-
 /* === Copied from listobject.c === */
 
 /* Modified to replace PyList_Check[Exact] with CheckedList-allowing variants,
@@ -638,144 +634,6 @@ static int list_ass_item(PyListObject* a, Py_ssize_t i, PyObject* v) {
 static PyObject* list_clear_impl(PyListObject* self) {
   _list_clear(self);
   Py_RETURN_NONE;
-}
-
-static PyObject* list_extend(PyListObject* self, PyObject* iterable) {
-  PyObject* it; /* iter(v) */
-  Py_ssize_t m; /* size of self */
-  Py_ssize_t n; /* guess for size of iterable */
-  Py_ssize_t i;
-  PyObject* (*iternext)(PyObject*);
-
-  /* Special cases:
-     1) lists and tuples which can use PySequence_Fast ops
-     2) extending self to self requires making a copy first
-  */
-  if (Ci_List_CheckExactIncludingChecked(iterable) ||
-      PyTuple_CheckExact(iterable) || (PyObject*)self == iterable) {
-    PyObject **src, **dest;
-    iterable = PySequence_Fast(iterable, "argument must be iterable");
-    if (!iterable) {
-      return NULL;
-    }
-    n = PySequence_Fast_GET_SIZE(iterable);
-    if (n == 0) {
-      /* short circuit when iterable is empty */
-      Py_DECREF(iterable);
-      Py_RETURN_NONE;
-    }
-    m = Py_SIZE(self);
-    /* It should not be possible to allocate a list large enough to cause
-    an overflow on any relevant platform */
-    assert(m < PY_SSIZE_T_MAX - n);
-    if (self->ob_item == NULL) {
-      if (list_preallocate_exact(self, n) < 0) {
-        return NULL;
-      }
-      Py_SET_SIZE(self, n);
-    } else if (list_resize(self, m + n) < 0) {
-      Py_DECREF(iterable);
-      return NULL;
-    }
-    /* note that we may still have self == iterable here for the
-     * situation a.extend(a), but the following code works
-     * in that case too.  Just make sure to resize self
-     * before calling PySequence_Fast_ITEMS.
-     */
-    /* populate the end of self with iterable's items */
-    src = PySequence_Fast_ITEMS(iterable);
-    dest = self->ob_item + m;
-    for (i = 0; i < n; i++) {
-      PyObject* o = src[i];
-      Py_INCREF(o);
-      dest[i] = o;
-    }
-    Py_DECREF(iterable);
-    Py_RETURN_NONE;
-  }
-
-  it = PyObject_GetIter(iterable);
-  if (it == NULL) {
-    return NULL;
-  }
-  iternext = *Py_TYPE(it)->tp_iternext;
-
-  /* Guess a result list size. */
-  n = PyObject_LengthHint(iterable, 8);
-  if (n < 0) {
-    Py_DECREF(it);
-    return NULL;
-  }
-  m = Py_SIZE(self);
-  if (m > PY_SSIZE_T_MAX - n) {
-    /* m + n overflowed; on the chance that n lied, and there really
-     * is enough room, ignore it.  If n was telling the truth, we'll
-     * eventually run out of memory during the loop.
-     */
-  } else if (self->ob_item == NULL) {
-    if (n && list_preallocate_exact(self, n) < 0) {
-      goto error;
-    }
-  } else {
-    /* Make room. */
-    if (list_resize(self, m + n) < 0) {
-      goto error;
-    }
-    /* Make the list sane again. */
-    Py_SET_SIZE(self, m);
-  }
-
-  /* Run iterator to exhaustion. */
-  for (;;) {
-    PyObject* item = iternext(it);
-    if (item == NULL) {
-      if (PyErr_Occurred()) {
-        if (PyErr_ExceptionMatches(PyExc_StopIteration)) {
-          PyErr_Clear();
-        } else {
-          goto error;
-        }
-      }
-      break;
-    }
-    if (Py_SIZE(self) < self->allocated) {
-      /* steals ref */
-      PyList_SET_ITEM(self, Py_SIZE(self), item);
-      Py_SET_SIZE(self, Py_SIZE(self) + 1);
-    } else {
-      int status = app1(self, item);
-      Py_DECREF(item); /* append creates a new ref */
-      if (status < 0) {
-        goto error;
-      }
-    }
-  }
-
-  /* Cut back result list if initial guess was too large. */
-  if (Py_SIZE(self) < self->allocated) {
-    if (list_resize(self, Py_SIZE(self)) < 0) {
-      goto error;
-    }
-  }
-
-  Py_DECREF(it);
-  Py_RETURN_NONE;
-
-error:
-  Py_DECREF(it);
-  return NULL;
-}
-
-static PyObject* list_inplace_concat(PyListObject* self, PyObject* other) {
-  PyObject* result;
-
-  result = list_extend(self, other);
-  if (result == NULL) {
-    return result;
-  }
-  Py_DECREF(result);
-  Py_INCREF(self);
-  return (PyObject*)self;
 }
 
 static PyObject* list_pop_impl(PyListObject* self, Py_ssize_t index) {
@@ -2402,19 +2260,6 @@ static PyObject* list___sizeof___impl(PyListObject* self) {
   return PyLong_FromSsize_t(res);
 }
 
-static PySequenceMethods list_as_sequence = {
-    (lenfunc)list_length, /* sq_length */
-    (binaryfunc)list_concat, /* sq_concat */
-    (ssizeargfunc)list_repeat, /* sq_repeat */
-    (ssizeargfunc)list_item, /* sq_item */
-    0, /* sq_slice */
-    (ssizeobjargproc)list_ass_item, /* sq_ass_item */
-    0, /* sq_ass_slice */
-    (objobjproc)list_contains, /* sq_contains */
-    (binaryfunc)list_inplace_concat, /* sq_inplace_concat */
-    (ssizeargfunc)list_inplace_repeat, /* sq_inplace_repeat */
-};
-
 static PyObject*
 chklist_slice(PyListObject* self, Py_ssize_t ilow, Py_ssize_t ihigh);
 
@@ -3600,6 +3445,33 @@ PyObject* Ci_CheckedList_GetItem(PyObject* op, Py_ssize_t i) {
   return list_item((PyListObject*)op, i);
 }
 
+static int chklist_ass_item(PyListObject* self, Py_ssize_t i, PyObject* value) {
+  if (value != NULL && chklist_checkitem(self, value)) {
+    return -1;
+  }
+  return list_ass_item(self, i, value);
+}
+
+static PyObject* chklist_inplace_concat(PyListObject* self, PyObject* other) {
+  if (chklist_extend(self, other) < 0) {
+    return NULL;
+  }
+  return Py_NewRef(self);
+}
+
+static PySequenceMethods chklist_as_sequence = {
+    (lenfunc)list_length, /* sq_length */
+    (binaryfunc)list_concat, /* sq_concat */
+    (ssizeargfunc)list_repeat, /* sq_repeat */
+    (ssizeargfunc)list_item, /* sq_item */
+    0, /* sq_slice */
+    (ssizeobjargproc)chklist_ass_item, /* sq_ass_item */
+    0, /* sq_ass_slice */
+    (objobjproc)list_contains, /* sq_contains */
+    (binaryfunc)chklist_inplace_concat, /* sq_inplace_concat */
+    (ssizeargfunc)list_inplace_repeat, /* sq_inplace_repeat */
+};
+
 static PyMappingMethods chklist_as_mapping = {
     (lenfunc)list_length,
     (binaryfunc)list_subscript,
@@ -3674,7 +3546,7 @@ _PyGenericTypeDef Ci_CheckedList_GenericType = {
                  0, /* tp_as_async */
                  (reprfunc)list_repr, /* tp_repr */
                  0, /* tp_as_number */
-                 &list_as_sequence, /* tp_as_sequence */
+                 &chklist_as_sequence, /* tp_as_sequence */
                  &chklist_as_mapping, /* tp_as_mapping */
                  PyObject_HashNotImplemented, /* tp_hash */
                  0, /* tp_call */

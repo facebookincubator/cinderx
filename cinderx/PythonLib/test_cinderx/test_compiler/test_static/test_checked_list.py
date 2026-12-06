@@ -5,6 +5,7 @@
 import __static__
 from __static__ import CheckedList
 
+import ctypes
 import sys
 from unittest.mock import patch
 
@@ -158,6 +159,48 @@ class CheckedListTests(StaticTestBase):
             # pyrefly: ignore [bad-argument-type]
             x.extend(d.keys())
         self.assertEqual(repr(x), "[1, 2, 1, 2]")
+
+    def test_checked_list_inplace_concat(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1])
+        x += [2]
+        x += (3,)
+        x += (i for i in [4])
+        x.__iadd__([5])
+        self.assertEqual(repr(x), "[1, 2, 3, 4, 5]")
+        self.assertEqual(repr(type(x)), "<class '__static__.chklist[int]'>")
+
+    def test_checked_list_inplace_concat_type_error(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1])
+        for bad in (["a"], ("a",), (s for s in ["a"])):
+            with self.assertRaisesRegex(
+                TypeError, r"bad value 'str' for chklist\[int\]"
+            ):
+                # pyrefly: ignore [unsupported-operation]
+                x += bad
+        with self.assertRaisesRegex(
+            TypeError, r"bad value 'object' for chklist\[int\]"
+        ):
+            # pyrefly: ignore [bad-argument-type]
+            x.__iadd__([object()])
+        self.assertEqual(repr(x), "[1]")
+
+    def test_checked_list_sequence_setitem_type_error(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1])
+        set_item = ctypes.PYFUNCTYPE(
+            ctypes.c_int, ctypes.py_object, ctypes.c_ssize_t, ctypes.py_object
+        )(("PySequence_SetItem", ctypes.pythonapi))
+        with self.assertRaisesRegex(TypeError, r"bad value 'str' for chklist\[int\]"):
+            set_item(x, 0, "a")
+        set_item(x, 0, 2)
+        self.assertEqual(repr(x), "[2]")
+        del_item = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.py_object, ctypes.c_ssize_t)(
+            ("PySequence_DelItem", ctypes.pythonapi)
+        )
+        del_item(x, 0)
+        self.assertEqual(repr(x), "[]")
 
     def test_checked_list_pop(self) -> None:
         # pyrefly: ignore [unsupported-operation]
