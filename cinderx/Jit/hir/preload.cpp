@@ -184,8 +184,9 @@ bool isInitializedModule(BorrowedRef<> module) {
     return false;
   }
   BorrowedRef<PyDictObject> dict{PyModule_GetDict(module)};
-  BorrowedRef<> spec{PyDict_GetItem(dict, &_Py_ID(__spec__))};
+  Ref<> spec = getDictRef(dict, &_Py_ID(__spec__));
   if (spec == nullptr) {
+    PyErr_Clear();
     return true;
   }
   Ref<> initializing{
@@ -330,7 +331,7 @@ std::optional<PreloadedImport> makePreloadedImport(
   if (!isCacheableDict(modules)) {
     return std::nullopt;
   }
-  BorrowedRef<> full_module{PyDict_GetItemWithError(modules, full_name)};
+  Ref<> full_module = getDictRef(modules, full_name);
   if (full_module == nullptr || !isInitializedModule(full_module)) {
     PyErr_Clear();
     return std::nullopt;
@@ -342,8 +343,7 @@ std::optional<PreloadedImport> makePreloadedImport(
     PyErr_Clear();
     return std::nullopt;
   }
-  BorrowedRef<> returned_module{
-      PyDict_GetItemWithError(modules, returned_name)};
+  Ref<> returned_module = getDictRef(modules, returned_name);
   if (returned_module == nullptr || !isInitializedModule(returned_module)) {
     PyErr_Clear();
     return std::nullopt;
@@ -378,10 +378,10 @@ std::optional<PreloadedImport> makePreloadedImport(
       .returned_name = std::move(returned_name),
       .modules = Ref<PyDictObject>::create(modules),
       .full_module =
-          {.cache = full_module_cache, .expected = Ref<>::create(full_module)},
+          {.cache = full_module_cache, .expected = std::move(full_module)},
       .returned_module =
           {.cache = returned_module_cache,
-           .expected = Ref<>::create(returned_module)},
+           .expected = std::move(returned_module)},
       .import_func =
           {.cache = import_func_cache,
            .expected = Ref<>::create(canonical_import)},
@@ -402,8 +402,7 @@ std::optional<PreloadedImport> makePreloadedImport(
     if (member_name_idx < 0) {
       return std::nullopt;
     }
-    BorrowedRef<> member_value{
-        PyDict_GetItemWithError(source_module_dict, member_name)};
+    Ref<> member_value = getDictRef(source_module_dict, member_name);
     if (member_value == nullptr) {
       PyErr_Clear();
       return std::nullopt;
@@ -422,8 +421,7 @@ std::optional<PreloadedImport> makePreloadedImport(
             .name_idx = member_name_idx,
             .name = Ref<PyUnicodeObject>::create(member_name),
             .value =
-                {.cache = member_cache,
-                 .expected = Ref<>::create(member_value)},
+                {.cache = member_cache, .expected = std::move(member_value)},
         });
   }
   return info;

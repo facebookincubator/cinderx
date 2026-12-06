@@ -1672,6 +1672,28 @@ def load():
         self.assertIs(load(), module)
         self._assert_import_name_cached(load)
 
+    def test_import_name_spec_getattr_drops_imported_submodule(self) -> None:
+        name = "_cinderx_import_cache_spec_getattr"
+        sub_name = f"{name}.sub"
+
+        class Spec:
+            def __getattr__(self, attr: str) -> object:
+                if attr != "_initializing":
+                    raise AttributeError(attr)
+                # Drops the only reference to the submodule while the JIT
+                # preloads `import name.sub`.
+                sys.modules.pop(sub_name, None)
+                return False
+
+        package = types.ModuleType(name)
+        package.__dict__["__spec__"] = Spec()
+        self._install_module(name, package)
+        self._install_module(sub_name, types.ModuleType(sub_name))
+        load = self._make_import_name(sub_name)
+
+        with self.assertRaises(ModuleNotFoundError):
+            load()
+
     def test_import_name_guard_failure_description(self) -> None:
         name = "_cinderx_import_cache_descr"
         self._install_module(name, types.ModuleType(name))
