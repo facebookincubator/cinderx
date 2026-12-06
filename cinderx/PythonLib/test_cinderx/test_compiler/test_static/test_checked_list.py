@@ -7,6 +7,7 @@ from __static__ import CheckedList
 
 import ctypes
 import sys
+from collections.abc import Iterator
 from unittest.mock import patch
 
 import cinderx.jit
@@ -75,6 +76,31 @@ class CheckedListTests(StaticTestBase):
         with self.assertRaisesRegex(TypeError, "argument 2 expected int"):
             # pyrefly: ignore [bad-argument-type]
             x.insert(1, "ASD")
+
+    def test_checked_list_extend_huge_length_hint(self) -> None:
+        class HugeLengthHint:
+            def __iter__(self) -> Iterator[int]:
+                return iter(range(64))
+
+            def __length_hint__(self) -> int:
+                return 2**61
+
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1])
+        with self.assertRaises(MemoryError):
+            x.extend(HugeLengthHint())
+        self.assertEqual(repr(x), "[1]")
+
+    def test_checked_list_inplace_repeat(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1, 2])
+        x *= 2
+        self.assertEqual(repr(x), "[1, 2, 1, 2]")
+        # pyrefly: ignore [unsupported-operation]
+        y = CheckedList[int]([1])
+        with self.assertRaises(MemoryError):
+            y *= 2**61 + 1
+        self.assertEqual(repr(y), "[1]")
 
     def test_checked_list_reversed(self) -> None:
         # pyrefly: ignore [unsupported-operation]
