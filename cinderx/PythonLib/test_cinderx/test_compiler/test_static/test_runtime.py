@@ -1476,6 +1476,32 @@ class StaticRuntimeTests(StaticTestBase):
         d.clear()
         self.assertEqual(list(it), [])
 
+    def test_checked_dict_delitem(self):
+        x = chkdict[str, int](x=1, y=2)
+        del x["x"]
+        self.assertEqual(x, {"y": 2})
+        with self.assertRaises(KeyError):
+            del x["x"]
+
+    def test_checked_dict_items_contains(self):
+        x = chkdict[str, int](x=1)
+        self.assertIn(("x", 1), x.items())
+        self.assertNotIn(("x", 2), x.items())
+        self.assertNotIn(("y", 1), x.items())
+        self.assertEqual(x.items() & [("x", 1), ("y", 1)], {("x", 1)})
+        with self.assertRaises(TypeError):
+            x.items().__contains__(([], 1))
+
+    def test_checked_dict_items_xor(self):
+        x = chkdict[str, int](x=1, y=2)
+        self.assertEqual(
+            x.items() ^ chkdict[str, int](y=2, z=3).items(), {("x", 1), ("z", 3)}
+        )
+        self.assertEqual(
+            x.items() ^ chkdict[str, int](x=5).items(),
+            {("x", 1), ("x", 5), ("y", 2)},
+        )
+
     def test_checked_dict_pop(self):
         x = chkdict[str, int](x=2)
         y = x.pop("x")

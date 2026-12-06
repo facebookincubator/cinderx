@@ -2411,7 +2411,7 @@ int _CiDict_DelItem_KnownHash(PyObject* op, PyObject* key, Py_hash_t hash) {
   CiChkDictObject* mp;
   PyObject* old_value;
 
-  if (!PyDict_Check(op)) {
+  if (!Ci_CheckedDict_Check(op)) {
     PyErr_BadInternalCall();
     return -1;
   }
@@ -3845,7 +3845,7 @@ static PyObject* dictitems_xor(PyObject* self, PyObject* other) {
   PyObject* d1 = (PyObject*)((_CiDictViewObject*)self)->dv_dict;
   PyObject* d2 = (PyObject*)((_CiDictViewObject*)other)->dv_dict;
 
-  PyObject* temp_dict = PyDict_Copy(d1);
+  PyObject* temp_dict = chkdict_copy(d1, NULL);
   if (temp_dict == NULL) {
     return NULL;
   }
@@ -3862,7 +3862,8 @@ static PyObject* dictitems_xor(PyObject* self, PyObject* other) {
   while (Ci_CheckedDict_Next(d2, &pos, &key, &val2, &hash)) {
     Py_INCREF(key);
     Py_INCREF(val2);
-    val1 = _PyDict_GetItem_KnownHash(temp_dict, key, hash);
+    CiChkDictObject* temp = (CiChkDictObject*)temp_dict;
+    temp->ma_keys->dk_lookup(temp, key, hash, &val1, 0);
 
     int to_delete;
     if (val1 == NULL) {
@@ -4077,7 +4078,11 @@ static int dictitems_contains(_CiDictViewObject* dv, PyObject* obj) {
   }
   key = PyTuple_GET_ITEM(obj, 0);
   value = PyTuple_GET_ITEM(obj, 1);
-  found = PyDict_GetItemWithError((PyObject*)dv->dv_dict, key);
+  Py_hash_t hash = PyObject_Hash(key);
+  if (hash == -1) {
+    return -1;
+  }
+  dv->dv_dict->ma_keys->dk_lookup(dv->dv_dict, key, hash, &found, 0);
   if (found == NULL) {
     if (PyErr_Occurred()) {
       return -1;
