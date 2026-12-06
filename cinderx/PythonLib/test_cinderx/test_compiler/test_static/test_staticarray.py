@@ -66,6 +66,16 @@ class StaticArrayTests(StaticTestBase):
         with self.assertRaises(IndexError):
             my_array[-10]
 
+    def test_negative_index_below_length(self) -> None:
+        my_array = static.staticarray(3)
+        for index in (-4, -6):
+            with self.subTest(index=index):
+                with self.assertRaises(IndexError):
+                    my_array[index]
+                with self.assertRaises(IndexError):
+                    my_array[index] = 7
+        self.assertEqual(list(my_array), [0, 0, 0])
+
     def test_len(self) -> None:
         my_array = static.staticarray(3)
         self.assertEqual(len(my_array), 3)

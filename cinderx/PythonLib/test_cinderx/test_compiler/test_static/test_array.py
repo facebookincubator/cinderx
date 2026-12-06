@@ -5,6 +5,7 @@ from __static__ import Array, int64, StaticTypeError
 
 import re
 
+import cinderx.jit
 from cinderx.compiler.static.types import (
     FAST_LEN_ARRAY,
     SEQ_ARRAY_INT64,
@@ -402,6 +403,30 @@ class ArrayTests(StaticTestBase):
             m = mod.m
             with self.assertRaisesRegex(IndexError, "index out of range"):
                 m()
+
+    def test_array_negative_idx_below_length(self):
+        codestr = """
+            from __static__ import Array, int64, box
+
+            def load(a: Array[int64], i: int64) -> int:
+                return box(a[i])
+
+            def store(a: Array[int64], i: int64) -> None:
+                a[i] = 7
+        """
+        with self.in_module(codestr) as mod:
+            # Exercise the interpreter's SEQUENCE_GET/SEQUENCE_SET; the JIT's
+            # bounds check is tested separately.
+            load = cinderx.jit.jit_suppress(mod.load)
+            store = cinderx.jit.jit_suppress(mod.store)
+            a = Array[int64](3)
+            for i in (-4, -6):
+                with self.subTest(i=i):
+                    with self.assertRaisesRegex(IndexError, "index out of range"):
+                        load(a, i)
+                    with self.assertRaisesRegex(IndexError, "index out of range"):
+                        store(a, i)
+            self.assertEqual(list(a), [0, 0, 0])
 
     def test_array_set_failure_invalid_subscript(self):
         codestr = """

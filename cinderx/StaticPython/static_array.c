@@ -144,7 +144,6 @@ static PyObject* staticarray_repeat(PyStaticArrayObject* array, Py_ssize_t n) {
 static PyObject* staticarray_getitem(
     PyStaticArrayObject* array,
     Py_ssize_t index) {
-  index = index < 0 ? index + Py_SIZE(array) : index;
   if (index < 0 || index >= Py_SIZE(array)) {
     PyErr_SetString(PyExc_IndexError, "array index out of range");
     return NULL;
@@ -157,7 +156,6 @@ static int staticarray_setitem(
     PyStaticArrayObject* array,
     Py_ssize_t index,
     PyObject* value) {
-  index = index < 0 ? index + Py_SIZE(array) : index;
   if (index < 0 || index >= Py_SIZE(array)) {
     PyErr_SetString(PyExc_IndexError, "array index out of range");
     return -1;
