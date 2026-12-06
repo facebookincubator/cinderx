@@ -310,7 +310,7 @@ static int list_contains(PyListObject* a, PyObject* el) {
   int cmp;
 
   for (i = 0, cmp = 0; cmp == 0 && i < Py_SIZE(a); ++i) {
-    item = PyList_GET_ITEM(a, i);
+    item = a->ob_item[i];
     Py_INCREF(item);
     cmp = PyObject_RichCompareBool(item, el, Py_EQ);
     Py_DECREF(item);
@@ -2276,7 +2276,7 @@ static PyObject* list_subscript(PyListObject* self, PyObject* item) {
       return NULL;
     }
     if (i < 0) {
-      i += PyList_GET_SIZE(self);
+      i += Py_SIZE(self);
     }
     return list_item(self, i);
   } else if (PySlice_Check(item)) {
@@ -2418,7 +2418,7 @@ list_ass_subscript(PyListObject* self, PyObject* item, PyObject* value) {
 
       /* protect against a[::-1] = a */
       if (self == (PyListObject*)value) {
-        seq = list_slice((PyListObject*)value, 0, PyList_GET_SIZE(value));
+        seq = list_slice((PyListObject*)value, 0, Py_SIZE(value));
       } else {
         seq = PySequence_Fast(
             value,
@@ -2613,8 +2613,8 @@ static PyObject* listiter_setstate(listiterobject* it, PyObject* state) {
   if (it->it_seq != NULL) {
     if (index < 0) {
       index = 0;
-    } else if (index > PyList_GET_SIZE(it->it_seq)) {
-      index = PyList_GET_SIZE(it->it_seq); /* iterator exhausted */
+    } else if (index > Py_SIZE(it->it_seq)) {
+      index = Py_SIZE(it->it_seq); /* iterator exhausted */
     }
     it->it_index = index;
   }
@@ -2753,8 +2753,8 @@ static PyObject* listreviter_setstate(listreviterobject* it, PyObject* state) {
   if (it->it_seq != NULL) {
     if (index < -1) {
       index = -1;
-    } else if (index > PyList_GET_SIZE(it->it_seq) - 1) {
-      index = PyList_GET_SIZE(it->it_seq) - 1;
+    } else if (index > Py_SIZE(it->it_seq) - 1) {
+      index = Py_SIZE(it->it_seq) - 1;
     }
     it->it_index = index;
   }

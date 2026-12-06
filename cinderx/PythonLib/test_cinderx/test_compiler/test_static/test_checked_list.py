@@ -276,6 +276,43 @@ class CheckedListTests(StaticTestBase):
         with self.assertRaises(ValueError):
             x.index(1)
 
+    def test_checked_list_contains(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1, 2, 3])
+        self.assertIn(3, x)
+        self.assertNotIn(4, x)
+
+    def test_checked_list_getitem_negative_index(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1, 2, 3])
+        self.assertEqual(x[-1], 3)
+
+    def test_checked_list_assign_reversed_self_slice(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1, 2, 3])
+        x[::-1] = x
+        self.assertEqual(repr(x), "[3, 2, 1]")
+
+    def test_checked_list_iter_setstate(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1, 2, 3])
+        it = iter(x)
+        # pyrefly: ignore [missing-attribute]
+        it.__setstate__(10)
+        self.assertEqual(list(it), [])
+        it = iter(x)
+        # pyrefly: ignore [missing-attribute]
+        it.__setstate__(1)
+        self.assertEqual(list(it), [2, 3])
+
+    def test_checked_list_reversed_iter_setstate(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1, 2, 3])
+        it = reversed(x)
+        # pyrefly: ignore [missing-attribute]
+        it.__setstate__(10)
+        self.assertEqual(list(it), [3, 2, 1])
+
     def test_checked_list_count(self) -> None:
         # pyrefly: ignore [unsupported-operation]
         x = CheckedList[int]()
