@@ -2,6 +2,8 @@
 
 # pyre-strict
 
+import sys
+
 from .common import StaticTestBase
 
 
@@ -17,6 +19,26 @@ class SequenceTests(StaticTestBase):
             self.assertInBytecode(mod.f, "SEQUENCE_GET")
             self.assertInBytecode(mod.f, "SEQUENCE_SET")
             self.assertEqual(mod.f(2), 2)
+
+    def test_list_store_out_of_range_keeps_value_alive(self) -> None:
+        codestr = """
+            from __static__ import int64
+
+            def f(l: list, i: int64, v: object) -> None:
+                l[i] = v
+        """
+        with self.in_module(codestr) as mod:
+            self.assertInBytecode(mod.f, "SEQUENCE_SET")
+            v = object()
+            # Extra references keep v alive if a failed store over-releases it.
+            extra_refs = [v] * 4
+            with self.assertRaises(IndexError):
+                mod.f([], 5, v)
+            refcount = sys.getrefcount(v)
+            with self.assertRaises(IndexError):
+                mod.f([], 5, v)
+            self.assertEqual(sys.getrefcount(v), refcount)
+            del extra_refs
 
     def test_list_subclass_int_index(self) -> None:
         codestr = """

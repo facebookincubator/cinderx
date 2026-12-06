@@ -774,11 +774,10 @@ dummy_func(
                 }
 
                 if (extoparg == SEQ_LIST) {
-                    Py_INCREF(v);   // PyList_SetItem steals the reference
+                    Py_INCREF(v);   // PyList_SetItem steals the reference, even on failure
                     err = PyList_SetItem(sequence, idx, v);
 
                     if (err != 0) {
-                        Py_DECREF(v);
                         DECREF_INPUTS();
                         ERROR_IF(true);
                     }
@@ -786,11 +785,10 @@ dummy_func(
                     if (PyList_CheckExact(sequence) ||
                         Py_TYPE(sequence)->tp_as_sequence->sq_ass_item ==
                             PyList_Type.tp_as_sequence->sq_ass_item) {
-                        Py_INCREF(v);   // PyList_SetItem steals the reference
+                        Py_INCREF(v);   // PyList_SetItem steals the reference, even on failure
                         err = PyList_SetItem(sequence, idx, v);
 
                         if (err != 0) {
-                            Py_DECREF(v);
                             DECREF_INPUTS();
                             ERROR_IF(true);
                         }

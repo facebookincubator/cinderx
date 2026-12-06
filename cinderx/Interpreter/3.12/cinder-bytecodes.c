@@ -754,22 +754,20 @@ dummy_func(
             }
 
             if (oparg == SEQ_LIST) {
-                Py_INCREF(v);   // PyList_SetItem steals the reference
+                Py_INCREF(v);   // PyList_SetItem steals the reference, even on failure
                 err = PyList_SetItem(sequence, idx, v);
 
                 if (err != 0) {
-                    Py_DECREF(v);
                     goto error;
                 }
             } else if (oparg == SEQ_LIST_INEXACT) {
                 if (PyList_CheckExact(sequence) ||
                     Py_TYPE(sequence)->tp_as_sequence->sq_ass_item ==
                         PyList_Type.tp_as_sequence->sq_ass_item) {
-                    Py_INCREF(v);   // PyList_SetItem steals the reference
+                    Py_INCREF(v);   // PyList_SetItem steals the reference, even on failure
                     err = PyList_SetItem(sequence, idx, v);
 
                     if (err != 0) {
-                        Py_DECREF(v);
                         goto error;
                     }
                 } else {

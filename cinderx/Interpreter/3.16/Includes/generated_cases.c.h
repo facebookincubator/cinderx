@@ -6555,10 +6555,6 @@
                     err = PyList_SetItem(sequence, idx, v);
                     _PyFrame_StackPointerInvalidate(frame);
                     if (err != 0) {
-                        assert(stack_pointer == _PyFrame_GetStackPointer(frame));
-                        _PyFrame_StackPointerValidate(frame);
-                        Py_DECREF(v);
-                        _PyFrame_StackPointerInvalidate(frame);
                         stack_pointer += -(oparg >> 2) + (oparg & 0x03);
                         ASSERT_WITHIN_STACK_BOUNDS(__FILE__, __LINE__);
                         _PyFrame_SetStackPointer(frame, stack_pointer);
@@ -6581,10 +6577,6 @@
                         err = PyList_SetItem(sequence, idx, v);
                         _PyFrame_StackPointerInvalidate(frame);
                         if (err != 0) {
-                            assert(stack_pointer == _PyFrame_GetStackPointer(frame));
-                            _PyFrame_StackPointerValidate(frame);
-                            Py_DECREF(v);
-                            _PyFrame_StackPointerInvalidate(frame);
                             stack_pointer += -(oparg >> 2) + (oparg & 0x03);
                             ASSERT_WITHIN_STACK_BOUNDS(__FILE__, __LINE__);
                             _PyFrame_SetStackPointer(frame, stack_pointer);
