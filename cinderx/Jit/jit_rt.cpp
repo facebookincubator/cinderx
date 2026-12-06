@@ -2310,10 +2310,11 @@ void batchDecref(TaggedPyObject* args, int nargs) {
 
 Py_ssize_t checkSequenceBounds(PyObject* s, Py_ssize_t i) {
   JIT_DCHECK(!PyErr_Occurred(), "called with error set");
-  i = i < 0 ? i + Py_SIZE(s) : i;
-  if (i < 0 || i >= Py_SIZE(s)) {
+  const Py_ssize_t adjusted = i < 0 ? i + Py_SIZE(s) : i;
+  if (adjusted < 0 || adjusted >= Py_SIZE(s)) {
     // If the access is out of bounds then call the runtime lookup function just
     // to make sure we get a consistent exceptions between interpreter + JIT.
+    // The runtime normalizes a negative index itself, so pass the original.
     Ref<> i_obj = Ref<>::steal(PyLong_FromSsize_t(i));
     if (i_obj == nullptr) {
       return -1;
@@ -2323,7 +2324,7 @@ Py_ssize_t checkSequenceBounds(PyObject* s, Py_ssize_t i) {
         "JIT found bound error, but runtime did not");
     return -1;
   }
-  return i;
+  return adjusted;
 }
 
 int failedInitResult(PyObject* result) {

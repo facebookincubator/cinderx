@@ -1392,6 +1392,33 @@ TEST_F(BackendTest, StorePairWithZeroImmediate) {
   }
 }
 
+// An out-of-range index is left to the runtime with the index as given, so the
+// runtime's own error is the one raised.
+TEST_F(BackendTest, CheckSequenceBoundsRaisesTheRuntimesError) {
+  const char* src = R"(
+class Seq(list):
+    def __getitem__(self, i):
+        raise LookupError(f"runtime saw {i}")
+
+seq = Seq([1, 2, 3])
+)";
+  Ref<> seq = compileAndGet(src, "seq");
+  ASSERT_NE(seq, nullptr);
+  EXPECT_EQ(rt::checkSequenceBounds(seq, -3), 0);
+  ASSERT_FALSE(PyErr_Occurred());
+
+  EXPECT_EQ(rt::checkSequenceBounds(seq, -4), -1);
+  PyObject *etyp, *eval, *etb;
+  PyErr_Fetch(&etyp, &eval, &etb);
+  auto typ = Ref<>::steal(etyp);
+  auto val = Ref<>::steal(eval);
+  auto tb = Ref<>::steal(etb);
+  ASSERT_TRUE(PyErr_GivenExceptionMatches(typ, PyExc_LookupError));
+  auto msg = Ref<>::steal(PyObject_Str(val));
+  ASSERT_NE(msg, nullptr);
+  EXPECT_STREQ(PyUnicode_AsUTF8(msg), "runtime saw -4");
+}
+
 #if defined(CINDER_AARCH64)
 TEST_F(BackendTest, GetGpTranslatesZeroRegisters) {
   EXPECT_TRUE(autogen::AutoTranslator::getGp(DataType::k32bit, WZR).isZR());
