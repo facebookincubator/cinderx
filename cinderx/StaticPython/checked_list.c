@@ -144,18 +144,13 @@ static int list_preallocate_exact(PyListObject* self, Py_ssize_t size) {
 
 static PyObject* list_new_prealloc(Py_ssize_t size) {
   assert(size > 0);
-  PyListObject* op = (PyListObject*)PyList_New(0);
-  if (op == NULL) {
-    return NULL;
+  // Let CPython allocate the item array: free-threaded builds expect it to
+  // carry a header that list_dealloc frees with it.
+  PyObject* op = PyList_New(size);
+  if (op != NULL) {
+    Py_SET_SIZE(op, 0);
   }
-  assert(op->ob_item == NULL);
-  op->ob_item = PyMem_New(PyObject*, size);
-  if (op->ob_item == NULL) {
-    Py_DECREF(op);
-    return PyErr_NoMemory();
-  }
-  op->allocated = size;
-  return (PyObject*)op;
+  return op;
 }
 
 static inline int valid_index(Py_ssize_t i, Py_ssize_t limit) {

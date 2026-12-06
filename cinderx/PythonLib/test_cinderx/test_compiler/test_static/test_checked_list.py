@@ -131,6 +131,19 @@ class CheckedListTests(StaticTestBase):
         self.assertEqual(repr(x), "[]")
         self.assertEqual(str(type(x)), "<class '__static__.chklist[int]'>")
 
+    def test_checked_list_concat_repeat_and_self_slice(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1, 2])
+        self.assertEqual(x + [3], [1, 2, 3])
+        self.assertEqual(x * 2, [1, 2, 1, 2])
+        x[0:1] = x
+        self.assertEqual(repr(x), "[1, 2, 2]")
+        # Free-threaded release builds corrupt the heap silently here; the
+        # repeated large results make the damage visible in their contents.
+        for _ in range(100):
+            self.assertEqual(sum(x + list(range(10000))), 5 + 49995000)
+            self.assertEqual(sum(x * 1000), 5000)
+
     def test_checked_list_copy(self) -> None:
         # pyrefly: ignore [unsupported-operation]
         x = CheckedList[int]()
