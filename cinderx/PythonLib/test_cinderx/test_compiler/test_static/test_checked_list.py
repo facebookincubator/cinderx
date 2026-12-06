@@ -286,6 +286,39 @@ class CheckedListTests(StaticTestBase):
             x[2] = "A"
         self.assertEqual(x[2], 2)
 
+    def test_checked_list_del_subscript(self) -> None:
+        # pyrefly: ignore [unsupported-operation]
+        x = CheckedList[int]([1, 2, 3, 4, 5, 6])
+        del x[0]
+        self.assertEqual(repr(x), "[2, 3, 4, 5, 6]")
+        del x[-1]
+        self.assertEqual(repr(x), "[2, 3, 4, 5]")
+        del x[1:3]
+        self.assertEqual(repr(x), "[2, 5]")
+        del x[::2]
+        self.assertEqual(repr(x), "[5]")
+        with self.assertRaises(IndexError):
+            del x[1]
+        self.assertEqual(repr(x), "[5]")
+        x[-1] = 7
+        self.assertEqual(repr(x), "[7]")
+
+    def test_checked_list_compile_delitem(self) -> None:
+        codestr = """
+            from __static__ import CheckedList
+            def del_index_0(x: CheckedList[int]) -> None:
+                del x[0]
+            def del_slice(x: CheckedList[int]) -> None:
+                del x[0:2]
+        """
+        with self.in_module(codestr) as mod:
+            # pyrefly: ignore [unsupported-operation]
+            li = CheckedList[int]([1, 2, 3, 4])
+            mod.del_index_0(li)
+            self.assertEqual(repr(li), "[2, 3, 4]")
+            mod.del_slice(li)
+            self.assertEqual(repr(li), "[4]")
+
     def test_checked_list_init(self) -> None:
         # pyrefly: ignore [unsupported-operation]
         x = CheckedList[int]()

@@ -2478,7 +2478,7 @@ list_ass_subscript(PyListObject* self, PyObject* item, PyObject* value) {
       return -1;
     }
     if (i < 0) {
-      i += PyList_GET_SIZE(self);
+      i += Py_SIZE(self);
     }
     return list_ass_item(self, i, value);
   } else if (PySlice_Check(item)) {
@@ -2531,7 +2531,7 @@ list_ass_subscript(PyListObject* self, PyObject* item, PyObject* value) {
       for (cur = start, i = 0; cur < (size_t)stop; cur += step, i++) {
         Py_ssize_t lim = step - 1;
 
-        garbage[i] = PyList_GET_ITEM(self, cur);
+        garbage[i] = self->ob_item[cur];
 
         if (cur + step >= (size_t)Py_SIZE(self)) {
           lim = Py_SIZE(self) - cur - 1;
@@ -3577,6 +3577,9 @@ static void chklist_dealloc(PyListObject* self) {
 
 static int
 chklist_ass_subscript(PyListObject* self, PyObject* item, PyObject* value) {
+  if (value == NULL) {
+    return list_ass_subscript(self, item, NULL);
+  }
   if (PySlice_Check(item)) {
     if (Py_TYPE(value) != Py_TYPE(self)) {
       PyErr_Format(
