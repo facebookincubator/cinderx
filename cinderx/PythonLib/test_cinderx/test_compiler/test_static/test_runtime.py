@@ -1526,6 +1526,16 @@ class StaticRuntimeTests(StaticTestBase):
         with self.assertRaisesRegex(TypeError, "unhashable"):
             t().update([(k, 0) for k in keys])
 
+    def test_checked_dict_items_iter_result_hash(self):
+        x = chkdict[str, int](a=1, b=2, c=3)
+        it = iter(x.items())
+        hash(next(it))  # caches a hash on the tuple the iterator reuses
+        self.assertEqual(hash(next(it)), hash(("b", 2)))
+        it = reversed(x.items())
+        hash(next(it))
+        self.assertEqual(hash(next(it)), hash(("b", 2)))
+        self.assertEqual(x.items() - x.items(), set())
+
     def test_checked_dict_pop(self):
         x = chkdict[str, int](x=2)
         y = x.pop("x")

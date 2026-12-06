@@ -13,6 +13,7 @@
 #include "internal/pycore_gc.h" // _PyObject_GC_IS_TRACKED()
 #include "internal/pycore_object.h" // PyObject_GC_Track()
 #include "internal/pycore_pystate.h" // _Py_InterpreterState_GET
+#include "internal/pycore_tuple.h" // _PyTuple_RESET_HASH_CACHE()
 
 #include "cinderx/Common/py-portability.h"
 #include "cinderx/Common/string.h"
@@ -3303,6 +3304,9 @@ static PyObject* dictiter_iternextitem(dictiterobject* di) {
     Py_INCREF(result);
     Py_DECREF(oldkey);
     Py_DECREF(oldvalue);
+#if PY_VERSION_HEX >= 0x030E0000
+    _PyTuple_RESET_HASH_CACHE(result);
+#endif
     // bpo-42536: The GC may have untracked this result tuple. Since we're
     // recycling it, make sure it's tracked again:
     if (!_PyObject_GC_IS_TRACKED(result)) {
@@ -3414,6 +3418,9 @@ static PyObject* dictreviter_iternext(dictiterobject* di) {
       Py_INCREF(result);
       Py_DECREF(oldkey);
       Py_DECREF(oldvalue);
+#if PY_VERSION_HEX >= 0x030E0000
+      _PyTuple_RESET_HASH_CACHE(result);
+#endif
       // bpo-42536: The GC may have untracked this result tuple. Since
       // we're recycling it, make sure it's tracked again:
       if (!_PyObject_GC_IS_TRACKED(result)) {
