@@ -1502,6 +1502,30 @@ class StaticRuntimeTests(StaticTestBase):
             {("x", 1), ("x", 5), ("y", 2)},
         )
 
+    def test_checked_dict_unhashable_key(self):
+        class Unhashable:
+            def __hash__(self):
+                raise TypeError("unhashable")
+
+            def __eq__(self, other):
+                return False
+
+        class Mapping:
+            def keys(self):
+                return keys
+
+            def __getitem__(self, key):
+                return 0
+
+        keys = [Unhashable(), Unhashable()]
+        t = chkdict[object, int]
+        with self.assertRaisesRegex(TypeError, "unhashable"):
+            t.fromkeys(keys, 0)
+        with self.assertRaisesRegex(TypeError, "unhashable"):
+            t().update(Mapping())
+        with self.assertRaisesRegex(TypeError, "unhashable"):
+            t().update([(k, 0) for k in keys])
+
     def test_checked_dict_pop(self):
         x = chkdict[str, int](x=2)
         y = x.pop("x")

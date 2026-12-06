@@ -2535,7 +2535,7 @@ static int chkdict_merge_iterable(PyObject* a, PyObject* b) {
     if (chkdict_checkkey(mp, key) || chkdict_checkval(mp, value)) {
       status = -1;
     } else {
-      status = insertdict(mp, key, PyObject_Hash(key), value);
+      status = chkdict_ass_sub_unchecked(mp, key, value);
     }
 
     Py_DECREF(key);
@@ -2680,7 +2680,7 @@ int chkdict_mergefromseq2(PyObject* d, PyObject* seq2) {
         chkdict_checkval((CiChkDictObject*)d, value)) {
       status = -1;
     } else {
-      status = insertdict((CiChkDictObject*)d, key, PyObject_Hash(key), value);
+      status = chkdict_ass_sub_unchecked((CiChkDictObject*)d, key, value);
     }
     if (status < 0) {
       Py_DECREF(key);
@@ -2807,8 +2807,7 @@ skip_optional:
       goto Fail;
     }
 
-    int status =
-        insertdict((CiChkDictObject*)d, key, PyObject_Hash(key), value);
+    int status = chkdict_ass_sub_unchecked((CiChkDictObject*)d, key, value);
     Py_DECREF(key);
     if (status < 0) {
       goto Fail;
