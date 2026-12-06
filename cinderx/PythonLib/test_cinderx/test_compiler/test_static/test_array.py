@@ -491,6 +491,19 @@ class ArrayTests(StaticTestBase):
             r = m()
             self.assertEqual(list(r), [0, 37, 0])
 
+    def test_array_del_primitive_index_boxes_index(self):
+        for index_type in ("int64", "int8"):
+            with self.subTest(index_type=index_type):
+                codestr = f"""
+                    from __static__ import Array, int8, int64
+
+                    def f(x: Array[int64]) -> None:
+                        i: {index_type} = 1
+                        del x[i]
+                """
+                f = self.find_code(self.compile(codestr, modname="foo"), name="f")
+                self.assertInBytecode(f, "PRIMITIVE_BOX")
+
     def test_fast_forloop(self):
         codestr = """
             from __static__ import Array, int64

@@ -976,6 +976,9 @@ class Value:
     def emit_delete_subscr(
         self, node: ast.Subscript, code_gen: StaticCodeGenBase
     ) -> None:
+        index_type = code_gen.get_type(node.slice)
+        if isinstance(index_type, CInstance):
+            index_type.emit_box(code_gen)
         code_gen.emit("DELETE_SUBSCR")
 
     def emit_call(self, node: ast.Call, code_gen: StaticCodeGenBase) -> None:

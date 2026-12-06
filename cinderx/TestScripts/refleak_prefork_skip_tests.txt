@@ -22,6 +22,10 @@ test_cinderx.test_jit_attr_cache.LoadTypeMethodErrorTests.*
 # leaking references across refleak runs.
 test_cinderx.test_compiler.test_static.test_invoke.*
 
+# Force-compiles a function in a freshly compiled module, so each repetition
+# immortalizes another CompiledFunction (and the module it references).
+test_cinderx.test_compiler.test_static.test_checked_list.CheckedListTests.test_checked_list_del_primitive_index
+
 # Its specialize() helper does force_uncompile() then force_compile() for every
 # case, so each repetition allocates another immortal CompiledFunction that can
 # never be freed.  Measured at 2 references per specialize() under prefork and 0

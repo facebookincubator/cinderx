@@ -844,3 +844,21 @@ class CheckedListTests(StaticTestBase):
                 """
                 with self.in_strict_module(codestr) as mod:
                     self.assertEqual(list(mod.testfunc()), [1, 2, 3])
+
+    def test_checked_list_del_primitive_index(self) -> None:
+        codestr = """
+            from __static__ import CheckedList, int64
+
+            def f(x: CheckedList[int]) -> None:
+                i: int64 = 1
+                del x[i]
+        """
+        with self.in_module(codestr) as mod:
+            # The delete itself is checked everywhere; only the assertion that
+            # the JIT took the function needs the JIT.
+            if cinderx.jit.force_compile(mod.f):
+                self.assertTrue(cinderx.jit.is_jit_compiled(mod.f))
+            # pyrefly: ignore [unsupported-operation]
+            x = CheckedList[int]([1, 2, 3])
+            mod.f(x)
+            self.assertEqual(list(x), [1, 3])
