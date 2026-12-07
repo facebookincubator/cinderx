@@ -61,6 +61,7 @@ constexpr bool kInlineCachesTargetPromote =
 constexpr unsigned kAttrKindBitCount = 4;
 constexpr unsigned kAttrKindLimit = 1u << kAttrKindBitCount;
 
+class AttributeCache;
 class LoadAttrCache;
 class StoreAttrCache;
 
@@ -163,8 +164,14 @@ struct DescrOrClassVarMutator {
 // Used when a particular attribute name is absent from both the type's MRO
 // and the instance dict, causing __getattr__ to be invoked.
 struct GetAttrMutator {
-  static PyObject*
-  getAttr(PyObject* obj, PyObject* name, GetAttrMutator* getattr);
+  // `cache` is the cache holding this entry. A receiver the entry cannot answer
+  // for drops the entry from it, which has to go through the cache so that the
+  // cache stops watching the entry's type too.
+  static PyObject* getAttr(
+      PyObject* obj,
+      PyObject* name,
+      GetAttrMutator* getattr,
+      AttributeCache* cache);
 
   BorrowedRef<> getattr_method;
   uint32_t keys_version;
@@ -441,8 +448,12 @@ class AttributeMutator {
 
   BorrowedRef<PyTypeObject> watchedDescrType() const;
 
-  static PyObject*
-  getAttr(PyObject* obj, PyObject* name, AttributeMutator* entry);
+  // `cache` is the cache holding `entry`.
+  static PyObject* getAttr(
+      PyObject* obj,
+      PyObject* name,
+      AttributeMutator* entry,
+      AttributeCache* cache);
   static int setAttr(
       PyObject* obj,
       PyObject* name,
@@ -458,8 +469,11 @@ class AttributeMutator {
   // The caller is responsible for having checked the kind; calling these on a
   // mutator of a different kind reinterprets the union and is undefined.
   template <Kind K>
-  static PyObject*
-  getAttrForKind(PyObject* obj, PyObject* name, AttributeMutator* entry);
+  static PyObject* getAttrForKind(
+      PyObject* obj,
+      PyObject* name,
+      AttributeMutator* entry,
+      AttributeCache* cache);
   template <Kind K>
   static int setAttrForKind(
       PyObject* obj,
@@ -518,6 +532,10 @@ class AttributeCache {
 
   void typeChanged(PyTypeObject* type);
   void descrTypeChanged(PyTypeObject* type);
+
+  // Empty `entry`, which must belong to this cache and must not own a
+  // descriptor watch, and stop watching its type.
+  void resetEntry(AttributeMutator& entry);
 
  protected:
   std::span<AttributeMutator> entries();

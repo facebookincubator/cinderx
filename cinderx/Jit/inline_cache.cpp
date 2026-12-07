@@ -1161,7 +1161,8 @@ template <AttributeMutator::Kind K>
 inline PyObject* AttributeMutator::getAttrForKind(
     PyObject* obj,
     PyObject* name,
-    AttributeMutator* entry) {
+    AttributeMutator* entry,
+    [[maybe_unused]] AttributeCache* cache) {
   using Kind = AttributeMutator::Kind;
   // A descriptor kind and its *GetAttr twin share one body and one sub-mutator,
   // so match on the pair and let K decide only whether the fallback is compiled
@@ -1209,7 +1210,7 @@ inline PyObject* AttributeMutator::getAttrForKind(
     }
     return result;
   } else if constexpr (kBase == Kind::kGetAttr) {
-    return GetAttrMutator::getAttr(obj, name, &entry->getattr_);
+    return GetAttrMutator::getAttr(obj, name, &entry->getattr_, cache);
 #ifdef CINDERX_IC_USE_TARGET_PROMOTION
   } else if constexpr (kBase == Kind::kModule) {
     return ModuleMutator::getAttr(obj, name, &entry->module_);
@@ -1257,7 +1258,8 @@ inline int AttributeMutator::setAttr(
 inline PyObject* AttributeMutator::getAttr(
     PyObject* obj,
     PyObject* name,
-    AttributeMutator* entry) {
+    AttributeMutator* entry,
+    AttributeCache* cache) {
   JIT_CHECK(
       !entry->isEmpty(),
       "Empty attribute mutator getting field {} on object of type {}",
@@ -1268,7 +1270,7 @@ inline PyObject* AttributeMutator::getAttr(
 // KIND rather than `name` on purpose: see the note in setAttr.
 #define CINDERX_GET_ATTR_CASE(KIND, store_ok) \
   case Kind::KIND:                            \
-    return getAttrForKind<Kind::KIND>(obj, name, entry);
+    return getAttrForKind<Kind::KIND>(obj, name, entry, cache);
     CINDERX_FOREACH_ATTR_KIND(CINDERX_GET_ATTR_CASE)
 #undef CINDERX_GET_ATTR_CASE
     default:
@@ -1367,6 +1369,23 @@ void AttributeCache::descrTypeChanged(PyTypeObject* tp) {
   }
   // See the note in typeChanged.
   packEntries();
+}
+
+void AttributeCache::resetEntry(AttributeMutator& entry) {
+  JIT_DCHECK(
+      entry.watchedDescrType() == nullptr,
+      "resetEntry does not drop descriptor watches");
+  // ~AttributeCache only unwatches the types of entries that are still
+  // populated, so a watch has to be dropped along with the last entry naming
+  // its type. Otherwise the registration outlives this cache and the next
+  // change to the type calls typeChanged on freed memory.
+  PyTypeObject* type = entry.type();
+  entry.reset();
+  bool still_named = std::ranges::any_of(
+      entries(), [&](const AttributeMutator& e) { return e.type() == type; });
+  if (!still_named) {
+    ac_watcher.unwatch(type, this);
+  }
 }
 
 std::span<AttributeMutator> AttributeCache::entries() {
@@ -1970,7 +1989,7 @@ LoadAttrCache::invoke(PyObject* obj, PyObject* name, LoadAttrCache* cache) {
   PyTypeObject* tp = Py_TYPE(obj);
   for (auto& entry : cache->entries()) {
     if (entry.type() == tp) {
-      return AttributeMutator::getAttr(obj, name, &entry);
+      return AttributeMutator::getAttr(obj, name, &entry, cache);
     }
   }
   return invokeSlowPath(obj, name, cache);
@@ -1984,7 +2003,8 @@ PyObject* LoadAttrCache::specialized(
   // See the notes in StoreAttrCache::specialized.
   AttributeMutator& entry = cache->entries_[0];
   if (entry.type() == Py_TYPE(obj)) [[likely]] {
-    PyObject* result = AttributeMutator::getAttrForKind<K>(obj, name, &entry);
+    PyObject* result =
+        AttributeMutator::getAttrForKind<K>(obj, name, &entry, cache);
     if constexpr (AttributeMutator::kCanDriftInPlace<K>) {
       if (entry.getKind() != K) [[unlikely]] {
         cache->retarget(&entry);
@@ -2006,7 +2026,7 @@ PyObject* LoadAttrCache::invokeUnrolled(
   for (unsigned i = 0; i < N; i++) {
     AttributeMutator& entry = cache->entries_[i];
     if (entry.type() == tp) {
-      return AttributeMutator::getAttr(obj, name, &entry);
+      return AttributeMutator::getAttr(obj, name, &entry, cache);
     }
   }
   return invokeSlowPath(obj, name, cache);
@@ -2291,7 +2311,8 @@ LoadMethodResult LoadMethodCache::lookupHelper(
 PyObject* GetAttrMutator::getAttr(
     PyObject* obj,
     PyObject* name,
-    GetAttrMutator* getattr) {
+    GetAttrMutator* getattr,
+    AttributeCache* cache) {
   // Make sure the attribute we're cached against isn't overridden. We can
   // either have cached against a dictionary which doesn't have split keys
   // (keys_version == 0) or a dictionary with split keys w/ a valid version
@@ -2344,7 +2365,7 @@ PyObject* GetAttrMutator::getAttr(
 
   // We leave a hole in the caches here but it's fine, we'll stick with
   // our existing cache type until we re-fill
-  AttributeMutator::from(getattr)->reset();
+  cache->resetEntry(*AttributeMutator::from(getattr));
   return PyObject_GetAttr(obj, name);
 }
 

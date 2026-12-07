@@ -1944,6 +1944,58 @@ d = D()
 
 } // namespace
 
+TEST_F(InlineCacheTest, GetAttrEntryResetStopsWatchingType) {
+  // A __getattr__ entry drops itself when a receiver's dict does not match
+  // the keys version it was filled against. Doing so must also drop the
+  // cache's watch on the type: ~AttributeCache only unwatches the types of
+  // entries that are still populated, so a watch left behind would outlive the
+  // cache, and the next change to the type would call typeChanged on freed
+  // memory. ASAN reports that as a heap-use-after-free.
+  Ref<> locals = runToLocals(this, R"(
+class M:
+  def __init__(self):
+    self.a = 1
+
+  def __getattr__(self, name):
+    return 42
+
+  def method(self):
+    pass
+
+with_values = M()
+# Specializing the method load versions M's shared keys on 3.14+.
+for _ in range(100):
+  with_values.method
+
+with_dict = M()
+with_dict.__dict__ = {"b": 2}
+)");
+  ASSERT_NE(locals.get(), nullptr);
+  BorrowedRef<> cls = PyDict_GetItemString(locals, "M");
+  BorrowedRef<> with_values = PyDict_GetItemString(locals, "with_values");
+  BorrowedRef<> with_dict = PyDict_GetItemString(locals, "with_dict");
+  ASSERT_NE(cls.get(), nullptr);
+  ASSERT_NE(with_values.get(), nullptr);
+  ASSERT_NE(with_dict.get(), nullptr);
+  auto name = Ref<>::steal(PyUnicode_FromString("missing"));
+
+  // Each cache is left with its only entry reset. On 3.12 an entry filled
+  // without a keys version is reset by a receiver with inline values; one
+  // filled with a keys version is reset by a receiver whose dict is not on the
+  // shared keys.
+  for (BorrowedRef<> second : {with_values, with_dict}) {
+    CacheStorage<LoadAttrCache> cache;
+    for (BorrowedRef<> obj : {with_values, second}) {
+      auto res = callLoad(cache.get(), obj, name);
+      ASSERT_NE(res.get(), nullptr);
+      EXPECT_EQ(asLong(res), 42);
+    }
+  }
+
+  auto one = Ref<>::steal(PyLong_FromLong(1));
+  ASSERT_EQ(PyObject_SetAttrString(cls, "x", one), 0);
+}
+
 #ifdef CINDERX_IC_USE_TARGET_PROMOTION
 TEST_F(InlineCacheTest, AttrCacheStartsEmptyWhateverItsSize) {
   // Every cache begins on the "nothing cached yet" entry point regardless of
