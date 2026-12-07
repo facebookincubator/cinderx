@@ -575,4 +575,99 @@ TEST_F(CodegenTest, DecodeX86FramelessInitialExecTls) {
   EXPECT_EQ(decodeX86FramelessInitialExecOffset(no_ret), -1);
 }
 
+TEST_F(CodegenTest, DecodeX86TlsdescCall) {
+  // Framed Clang gnu2 TLSLD getter from ThinLTO libpython3.14.so:
+  //   push %rbp; mov %rsp,%rbp
+  //   lea 0x10(%rip), %rax
+  //   call *(%rax)
+  //   mov %fs:0x18(%rax), %rax
+  //   pop %rbp; ret
+  const uint8_t framed[] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8d, 0x05, 0x10,
+                            0x00, 0x00, 0x00, 0xff, 0x10, 0x64, 0x48, 0x8b,
+                            0x80, 0x18, 0x00, 0x00, 0x00, 0x5d, 0xc3};
+  X86TlsdescCall out;
+  ASSERT_TRUE(decodeX86TlsdescCall(framed, &out));
+  EXPECT_EQ(reinterpret_cast<const uint8_t*>(out.desc), framed + 4 + 7 + 0x10);
+  EXPECT_EQ(out.member_disp, 0x18);
+
+  // Clang frameless stack-align form (push %rax ... pop %rcx; ret) with disp8:
+  const uint8_t push_rax[] = {
+      0x50,
+      0x48,
+      0x8d,
+      0x05,
+      0x20,
+      0x00,
+      0x00,
+      0x00,
+      0xff,
+      0x10,
+      0x64,
+      0x48,
+      0x8b,
+      0x40,
+      0x10,
+      0x59,
+      0xc3};
+  ASSERT_TRUE(decodeX86TlsdescCall(push_rax, &out));
+  EXPECT_EQ(
+      reinterpret_cast<const uint8_t*>(out.desc), push_rax + 1 + 7 + 0x20);
+  EXPECT_EQ(out.member_disp, 0x10);
+
+  // GCC stack-align form (sub $8,%rsp ... mov %fs:(%rax),%rax; add $8,%rsp;
+  // ret):
+  const uint8_t gcc_tlsgd[] = {0x48, 0x83, 0xec, 0x08, 0x48, 0x8d, 0x05, 0x00,
+                               0x01, 0x00, 0x00, 0xff, 0x10, 0x64, 0x48, 0x8b,
+                               0x00, 0x48, 0x83, 0xc4, 0x08, 0xc3};
+  ASSERT_TRUE(decodeX86TlsdescCall(gcc_tlsgd, &out));
+  EXPECT_EQ(
+      reinterpret_cast<const uint8_t*>(out.desc), gcc_tlsgd + 4 + 7 + 0x100);
+  EXPECT_EQ(out.member_disp, 0);
+
+  // Mismatched prologue/epilogue is rejected.
+  const uint8_t bad_epilogue[] = {
+      0x55,
+      0x48,
+      0x89,
+      0xe5,
+      0x48,
+      0x8d,
+      0x05,
+      0x10,
+      0x00,
+      0x00,
+      0x00,
+      0xff,
+      0x10,
+      0x64,
+      0x48,
+      0x8b,
+      0x00,
+      0x59,
+      0xc3};
+  EXPECT_FALSE(decodeX86TlsdescCall(bad_epilogue, &out));
+
+  // Missing %fs segment override is rejected.
+  const uint8_t no_fs[] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8d, 0x05, 0x10,
+                           0x00, 0x00, 0x00, 0xff, 0x10, 0x48, 0x8b, 0x80,
+                           0x18, 0x00, 0x00, 0x00, 0x5d, 0xc3};
+  EXPECT_FALSE(decodeX86TlsdescCall(no_fs, &out));
+}
+
+TEST_F(CodegenTest, IsX86StaticTlsdescResolver) {
+  // Plain _dl_tlsdesc_return: mov 0x8(%rax), %rax; ret
+  const uint8_t plain[] = {0x48, 0x8b, 0x40, 0x08, 0xc3};
+  EXPECT_TRUE(isX86StaticTlsdescResolver(plain));
+
+  // CET-enabled _dl_tlsdesc_return: endbr64; mov 0x8(%rax), %rax; ret
+  const uint8_t cet[] = {0xf3, 0x0f, 0x1e, 0xfa, 0x48, 0x8b, 0x40, 0x08, 0xc3};
+  EXPECT_TRUE(isX86StaticTlsdescResolver(cet));
+
+  // Null or dynamic resolver (_dl_tlsdesc_dynamic) must not match.
+  EXPECT_FALSE(isX86StaticTlsdescResolver(nullptr));
+  const uint8_t dynamic_stub[] = {
+      0xf3, 0x0f, 0x1e, 0xfa, 0x48, 0x83, 0xec, 0x48, 0x48, 0x89, 0x04, 0x24};
+  EXPECT_FALSE(isX86StaticTlsdescResolver(dynamic_stub));
+}
+
 } // namespace cinderx::jit::codegen

@@ -74,6 +74,31 @@ int32_t decodeGeneralDynamicTstateOffset(const uint8_t* ts_func) {
       static_cast<int32_t>(tls_block - thread_ptr) + member_disp;
   return readsCurrentThreadState(offset) ? offset : -1;
 }
+
+// When libpython is compiled with -mtls-dialect=gnu2 (TLSDESC),
+// `_PyThreadState_GetCurrent` resolves a two-word GOT descriptor [resolver,
+// arg]. For a library whose TLS was placed in the static TLS block (DT_NEEDED
+// at startup, or dlopen while surplus remained), glibc sets resolver to
+// `_dl_tlsdesc_return`, which simply returns `desc[1]` — the module's static
+// %fs base offset. Verify the resolver is `_dl_tlsdesc_return` before reading
+// `desc[1]` so we never dereference or cache a dynamic DTV descriptor.
+int32_t decodeTlsdescTstateOffset(const uint8_t* ts_func) {
+  X86TlsdescCall call;
+  if (!decodeX86TlsdescCall(ts_func, &call)) {
+    return -1;
+  }
+  const auto* resolver = reinterpret_cast<const uint8_t*>(call.desc[0]);
+  if (!isX86StaticTlsdescResolver(resolver)) {
+    return -1;
+  }
+  const int64_t full_offset =
+      static_cast<int64_t>(call.desc[1]) + call.member_disp;
+  const auto offset = static_cast<int32_t>(full_offset);
+  if (static_cast<int64_t>(offset) != full_offset) {
+    return -1;
+  }
+  return readsCurrentThreadState(offset) ? offset : -1;
+}
 #endif
 
 } // namespace
@@ -152,6 +177,100 @@ int32_t decodeX86FramelessInitialExecOffset(const uint8_t* code) {
   return offset;
 }
 
+bool decodeX86TlsdescCall(const uint8_t* code, X86TlsdescCall* out) {
+  enum class PrologueKind {
+    kFramePointer, // push %rbp; mov %rsp,%rbp ... pop %rbp; ret
+    kPushRax, // push %rax ... pop %rcx; ret
+    kSubRsp8, // sub $0x8,%rsp ... add $0x8,%rsp; ret
+  };
+
+  size_t pos = 0;
+  PrologueKind prologue = PrologueKind::kFramePointer;
+  if (code[0] == 0x55 && code[1] == 0x48 && code[2] == 0x89 &&
+      code[3] == 0xe5) {
+    prologue = PrologueKind::kFramePointer;
+    pos = 4;
+  } else if (code[0] == 0x50) {
+    prologue = PrologueKind::kPushRax;
+    pos = 1;
+  } else if (
+      code[0] == 0x48 && code[1] == 0x83 && code[2] == 0xec &&
+      code[3] == 0x08) {
+    prologue = PrologueKind::kSubRsp8;
+    pos = 4;
+  } else {
+    return false;
+  }
+
+  // lea disp32(%rip), %rax (48 8d 05 <disp32>)
+  // call *(%rax)           (ff 10)
+  if (!(code[pos] == 0x48 && code[pos + 1] == 0x8d && code[pos + 2] == 0x05 &&
+        code[pos + 7] == 0xff && code[pos + 8] == 0x10)) {
+    return false;
+  }
+  int32_t lea_disp = 0;
+  std::memcpy(&lea_disp, code + pos + 3, sizeof(lea_disp));
+  const uint8_t* desc_bytes = code + pos + 7 + lea_disp;
+  pos += 9;
+
+  // %fs-relative load through %rax:
+  //   64 48 8b 80 <disp32>  mov %fs:disp32(%rax), %rax
+  //   64 48 8b 40 <disp8>   mov %fs:disp8(%rax), %rax
+  //   64 48 8b 00           mov %fs:(%rax), %rax
+  if (!(code[pos] == 0x64 && code[pos + 1] == 0x48 && code[pos + 2] == 0x8b)) {
+    return false;
+  }
+  int32_t member_disp = 0;
+  if (code[pos + 3] == 0x80) {
+    std::memcpy(&member_disp, code + pos + 4, sizeof(member_disp));
+    pos += 8;
+  } else if (code[pos + 3] == 0x40) {
+    member_disp = static_cast<int8_t>(code[pos + 4]);
+    pos += 5;
+  } else if (code[pos + 3] == 0x00) {
+    member_disp = 0;
+    pos += 4;
+  } else {
+    return false;
+  }
+
+  bool epilogue_ok = false;
+  switch (prologue) {
+    case PrologueKind::kFramePointer:
+      epilogue_ok = code[pos] == 0x5d && code[pos + 1] == 0xc3;
+      break;
+    case PrologueKind::kPushRax:
+      epilogue_ok = code[pos] == 0x59 && code[pos + 1] == 0xc3;
+      break;
+    case PrologueKind::kSubRsp8:
+      epilogue_ok = code[pos] == 0x48 && code[pos + 1] == 0x83 &&
+          code[pos + 2] == 0xc4 && code[pos + 3] == 0x08 &&
+          code[pos + 4] == 0xc3;
+      break;
+  }
+  if (!epilogue_ok) {
+    return false;
+  }
+
+  out->desc = reinterpret_cast<const uintptr_t*>(desc_bytes);
+  out->member_disp = member_disp;
+  return true;
+}
+
+bool isX86StaticTlsdescResolver(const uint8_t* resolver) {
+  if (resolver == nullptr) {
+    return false;
+  }
+  // Skip optional CET endbr64 (f3 0f 1e fa).
+  if (resolver[0] == 0xf3 && resolver[1] == 0x0f && resolver[2] == 0x1e &&
+      resolver[3] == 0xfa) {
+    resolver += 4;
+  }
+  // mov 0x8(%rax), %rax (48 8b 40 08); ret (c3).
+  return resolver[0] == 0x48 && resolver[1] == 0x8b && resolver[2] == 0x40 &&
+      resolver[3] == 0x08 && resolver[4] == 0xc3;
+}
+
 void initThreadStateOffset() {
   auto module_state = cinderx::getModuleState();
   if (module_state->tstate_offset_inited) {
@@ -186,11 +305,14 @@ void initThreadStateOffset() {
       !readsCurrentThreadState(module_state->tstate_offset)) {
     module_state->tstate_offset = -1;
   }
-  // General-dynamic TLS fallback (the form used when libpython is a shared
-  // library), so JIT code can load tstate with a direct %fs access rather than
-  // calling _PyThreadState_GetCurrent / __tls_get_addr on every use.
+  // General-dynamic / TLSDESC fallbacks (the forms used when libpython is a
+  // shared library), so JIT code can load tstate with a direct %fs access
+  // rather than calling _PyThreadState_GetCurrent on every use.
   if (module_state->tstate_offset == -1) {
     module_state->tstate_offset = decodeGeneralDynamicTstateOffset(ts_func);
+  }
+  if (module_state->tstate_offset == -1) {
+    module_state->tstate_offset = decodeTlsdescTstateOffset(ts_func);
   }
 #endif
 #elif defined(CINDER_AARCH64)
