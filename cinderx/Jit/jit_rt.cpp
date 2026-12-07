@@ -2327,6 +2327,15 @@ Py_ssize_t checkSequenceBounds(PyObject* s, Py_ssize_t i) {
   return adjusted;
 }
 
+#if PY_VERSION_HEX >= 0x030D0000
+PyObject* listItemRef(PyObject* list, Py_ssize_t i) {
+  if (i < 0) {
+    i += PyList_GET_SIZE(list);
+  }
+  return PyList_GetItemRef(list, i);
+}
+#endif
+
 int failedInitResult(PyObject* result) {
   JIT_DCHECK(result != Py_None, "__init__ result should not be None here");
   PyErr_Format(

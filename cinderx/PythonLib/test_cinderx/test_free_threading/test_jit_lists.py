@@ -6,16 +6,25 @@
 
 import dis
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import cast
 
 import cinderx.jit
+from cinderx.compiler.static import exec_static
 from cinderx.test_support import (
     CinderXTestCase,
     FREE_THREADING_BUILD,
     passUnless,
     run_in_fork,
 )
+
+
+@dataclass(eq=False)
+class Marker:
+    index: int
 
 
 class JITListTest(CinderXTestCase):
@@ -73,6 +82,119 @@ class JITListTest(CinderXTestCase):
                 future.result()
 
         self.assertTrue(values[0].startswith("w"))
+
+    @run_in_fork
+    def test_concurrent_static_python_subscript(self) -> None:
+        """Read with compiled Static Python while other threads replace items."""
+        namespace: dict[str, object] = {}
+        exec_static(
+            "from __static__ import int64\n"
+            "def read_at(l: list, i: int64) -> str:\n"
+            "    return l[i]\n",
+            namespace,
+            namespace,
+        )
+        read_at = cast(Callable[[list[str], int], str], namespace["read_at"])
+        self.assertTrue(cinderx.jit.force_compile(read_at))
+        self.exercise_concurrent_access(lambda values: read_at(values, 0))
+
+    def read_while_resizing(self, resize: Callable[[list[object]], None]) -> None:
+        """Read index 6 and -1 with compiled Static Python while lists resize.
+
+        Each list starts as Marker(0)..Marker(7) or Marker(0)..Marker(3), and
+        `resize` turns it into the other one.  A read returns the marker at the
+        index it asked for in either shape, or raises IndexError.
+        """
+        namespace: dict[str, object] = {}
+        exec_static(
+            "from __static__ import int64\n"
+            "def read_at(l: list, i: int64) -> object:\n"
+            "    return l[i]\n",
+            namespace,
+            namespace,
+        )
+        read_at = cast(Callable[[list[object], int], object], namespace["read_at"])
+        self.assertTrue(cinderx.jit.force_compile(read_at))
+        reader_count = 4
+        start = threading.Barrier(reader_count + 1)
+        stop = threading.Event()
+        current: list[list[object]] = [[Marker(i) for i in range(8)]]
+
+        def reader() -> int:
+            start.wait()
+            reads = 0
+            while not stop.is_set():
+                values = current[0]
+                for index, expected in ((6, {6}), (-1, {3, 7})):
+                    try:
+                        item = read_at(values, index)
+                    except IndexError:
+                        continue
+                    self.assertIsInstance(item, Marker)
+                    self.assertIn(cast(Marker, item).index, expected)
+                reads += 1
+            return reads
+
+        def resizer() -> None:
+            start.wait()
+            # Run for a fixed time so readers get scheduled on GIL builds too.
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                values: list[object] = [Marker(i) for i in range(8)]
+                current[0] = values
+                resize(values)
+            stop.set()
+
+        with ThreadPoolExecutor(max_workers=reader_count + 1) as executor:
+            readers = [executor.submit(reader) for _ in range(reader_count)]
+            executor.submit(resizer).result()
+            for future in readers:
+                self.assertGreater(future.result(), 0)
+
+    @run_in_fork
+    def test_static_python_subscript_with_narrow_index(self) -> None:
+        """Compiled reads with every signed index width match `list.__getitem__`."""
+        codestr = "from __static__ import int8, int16, int32, int64\n"
+        widths = ("int8", "int16", "int32", "int64")
+        for width in widths:
+            codestr += (
+                f"def get_{width}(l: list, i: int) -> object:\n"
+                f"    return l[{width}(i)]\n"
+            )
+        namespace: dict[str, object] = {}
+        exec_static(codestr, namespace, namespace)
+        values: list[object] = [Marker(i) for i in range(300)]
+        short: list[object] = values[:100]
+        for width in widths:
+            compiled = cast(
+                Callable[[list[object], int], object], namespace[f"get_{width}"]
+            )
+            self.assertTrue(cinderx.jit.force_compile(compiled))
+            for index in (-1, -3, 5, 127):
+                self.assertIs(compiled(values, index), values[index], (width, index))
+            with self.assertRaises(IndexError):
+                compiled(short, -101)
+            with self.assertRaises(IndexError):
+                compiled(short, 100)
+
+    @run_in_fork
+    def test_static_python_subscript_while_list_shrinks(self) -> None:
+        """A read can find the index in range and then lose the item."""
+
+        def shrink(values: list[object]) -> None:
+            del values[4:]
+
+        self.read_while_resizing(shrink)
+
+    @run_in_fork
+    def test_static_python_subscript_while_list_grows(self) -> None:
+        """A read can find the index out of range and then find the item."""
+
+        def grow(values: list[object]) -> None:
+            del values[4:]
+            values.extend([Marker(i) for i in range(4, 8)])
+
+        self.read_while_resizing(grow)
 
     @run_in_fork
     def test_concurrent_subscript_without_specialized_opcodes(self) -> None:

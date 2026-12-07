@@ -3912,6 +3912,31 @@ void HIRBuilder::emitSequenceGet(
     tc.emit<RefineType>(sequence, TListExact, sequence);
   }
 
+#if PY_VERSION_HEX >= 0x030D0000
+  // CheckedList isn't a PyList subtype, so it keeps the path below.
+  int list_oparg = oparg & ~SEQ_SUBSCR_UNCHECKED;
+  if (kFreeThreadedBuild &&
+      (list_oparg == SEQ_LIST || list_oparg == SEQ_LIST_INEXACT)) {
+    // Another thread can resize the list or replace and free the item, so
+    // read it the way the list type does, under the list's lock.
+    // The helper takes a Py_ssize_t, and CallStatic doesn't sign-extend an
+    // int32 argument, so widen the index first.
+    Register* wide_idx = allocateTemp();
+    tc.emit<PrimitiveConvert>(wide_idx, idx, TCInt64);
+    Register* result = allocateTemp();
+    auto load = tc.emit<CallStatic>(
+        2,
+        result,
+        reinterpret_cast<void*>(rt::listItemRef),
+        TOptObject,
+        "listItemRef");
+    load->setOperand(0, sequence);
+    load->setOperand(1, wide_idx);
+    tc.emit<CheckExc>(result, result, tc.frame);
+    stack.push(result);
+    return;
+  }
+#endif
   Register* adjusted_idx;
   int unchecked = oparg & SEQ_SUBSCR_UNCHECKED;
   if (!unchecked) {

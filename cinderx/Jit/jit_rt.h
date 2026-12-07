@@ -517,6 +517,16 @@ void batchDecref(TaggedPyObject* args, int nargs);
  **/
 Py_ssize_t checkSequenceBounds(PyObject* seq, Py_ssize_t i);
 
+#if PY_VERSION_HEX >= 0x030D0000
+/* Read `list[i]` the way the list type does on free-threaded builds: a
+ * negative `i` counts from the end, and the item is read and given a new
+ * reference under the list's lock, which also checks the bounds.
+ *
+ * Returns NULL and raises IndexError when `i` is out of range.
+ **/
+PyObject* listItemRef(PyObject* list, Py_ssize_t i);
+#endif
+
 /* Enforce the slot_tp_init() rule that __init__() must return None:
  * only called when `result` is not None; sets the same TypeError
  * slot_tp_init() sets and returns -1. Does not consume the reference to
