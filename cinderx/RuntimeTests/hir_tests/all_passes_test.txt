@@ -773,6 +773,7 @@ fun jittestmodule:test {
       }
     }
     v19:CInt64 = LoadField<ob_size@16, CInt64, borrowed> v14
+    UpdatePrevInstr<idx:12 line_no:3: no parent>
     v20:LongExact = PrimitiveBox<CInt64> v19 {
       LiveValues<1> s:v19
       FrameState {
@@ -827,6 +828,7 @@ fun jittestmodule:test {
       }
     }
     v19:CInt64 = LoadField<ob_size@16, CInt64, borrowed> v14
+    UpdatePrevInstr<idx:12 line_no:3: no parent>
     v20:LongExact = PrimitiveBox<CInt64> v19 {
       LiveValues<1> s:v19
       FrameState {
@@ -2049,6 +2051,7 @@ fun jittestmodule:test {
   }
 
   bb 1 (preds 0, 2) {
+    UpdatePrevInstr<idx:2 line_no:2: no parent>
     v13:MortalListExact = MakeList<0> {
       LiveValues<1> unc:v11
       FrameState {
@@ -2099,6 +2102,7 @@ fun jittestmodule:test {
   }
 
   bb 1 (preds 0, 2) {
+    UpdatePrevInstr<idx:2 line_no:2: no parent>
     v13:MortalListExact = MakeList<0> {
       LiveValues<1> unc:v11
       FrameState {
@@ -2201,6 +2205,7 @@ fun jittestmodule:test {
   }
 
   bb 1 (preds 0, 2) {
+    UpdatePrevInstr<idx:2 line_no:2: no parent>
     v13:MortalListExact = MakeList<0> {
       LiveValues<1> unc:v11
       FrameState {
@@ -3918,6 +3923,7 @@ fun jittestmodule:test {
   }
 
   bb 1 (preds 0, 2) {
+    UpdatePrevInstr<idx:2 line_no:2: no parent>
     v13:MortalListExact = MakeList<0> {
       LiveValues<3> b:v8 b:v9 unc:v11
       FrameState {
@@ -3963,6 +3969,7 @@ fun jittestmodule:test {
   }
 
   bb 1 (preds 0, 2) {
+    UpdatePrevInstr<idx:2 line_no:2: no parent>
     v13:MortalListExact = MakeList<0> {
       LiveValues<3> b:v8 b:v9 unc:v11
       FrameState {
@@ -4059,6 +4066,7 @@ fun jittestmodule:test {
   }
 
   bb 1 (preds 0, 2) {
+    UpdatePrevInstr<idx:2 line_no:2: no parent>
     v17:MortalListExact = MakeList<0> {
       LiveValues<3> b:v13 b:v14 unc:v15
       FrameState {
@@ -4289,6 +4297,7 @@ fun jittestmodule:test {
   }
 
   bb 1 (preds 0, 2) {
+    UpdatePrevInstr<idx:3 line_no:2: no parent>
     v19:MortalListExact = MakeList<1> {
       LiveValues<2> b:v15 unc:v17
       FrameState {
@@ -4299,6 +4308,7 @@ fun jittestmodule:test {
     }
     Incref v15
     InitListElements<1> v19 v15
+    UpdatePrevInstr<idx:6 line_no:3: no parent>
     v21:MortalListExact = MakeList<2> {
       LiveValues<3> b:v15 unc:v17 o:v19
       FrameState {
@@ -4321,6 +4331,7 @@ fun jittestmodule:test {
       }
     }
     v47:CInt64 = LoadField<ob_size@16, CInt64, borrowed> v19
+    UpdatePrevInstr<idx:14 line_no:4: no parent>
     v48:LongExact = PrimitiveBox<CInt64> v47 {
       LiveValues<4> b:v15 o:v19 o:v21 s:v47
       FrameState {
@@ -4358,7 +4369,6 @@ fun jittestmodule:test {
         Stack<2> v48 v50
       }
     }
-    UpdatePrevInstr<idx:28 line_no:4: no parent>
     Decref v19
     Decref v21
     v41:LongCompact = RefineType<LongCompact> v48
@@ -4395,6 +4405,7 @@ fun jittestmodule:test {
   }
 
   bb 1 (preds 0, 2) {
+    UpdatePrevInstr<idx:3 line_no:2: no parent>
     v19:MortalListExact = MakeList<1> {
       LiveValues<2> b:v15 unc:v17
       FrameState {
@@ -4405,6 +4416,7 @@ fun jittestmodule:test {
     }
     Incref v15
     InitListElements<1> v19 v15
+    UpdatePrevInstr<idx:6 line_no:3: no parent>
     v21:MortalListExact = MakeList<2> {
       LiveValues<3> b:v15 unc:v17 o:v19
       FrameState {
@@ -4427,6 +4439,7 @@ fun jittestmodule:test {
       }
     }
     v47:CInt64 = LoadField<ob_size@16, CInt64, borrowed> v19
+    UpdatePrevInstr<idx:14 line_no:4: no parent>
     v48:LongExact = PrimitiveBox<CInt64> v47 {
       LiveValues<4> b:v15 o:v19 o:v21 s:v47
       FrameState {
@@ -4464,7 +4477,6 @@ fun jittestmodule:test {
         Stack<2> v48 v50
       }
     }
-    UpdatePrevInstr<idx:28 line_no:4: no parent>
     Decref v19
     Decref v21
     v41:LongCompact = RefineType<LongCompact> v48
@@ -4612,6 +4624,7 @@ fun jittestmodule:test {
   }
 
   bb 1 (preds 0, 2) {
+    UpdatePrevInstr<idx:3 line_no:2: no parent>
     v21:MortalListExact = MakeList<1> {
       LiveValues<2> b:v18 unc:v19
       FrameState {
@@ -4623,6 +4636,7 @@ fun jittestmodule:test {
     Incref v18
     v49:Object = MaterializeRef v18
     InitListElements<1> v21 v49
+    UpdatePrevInstr<idx:6 line_no:3: no parent>
     v23:MortalListExact = MakeList<2> {
       LiveValues<3> b:v18 unc:v19 o:v21
       FrameState {

@@ -60,6 +60,42 @@ struct InlineStackState {
   BeginInlinedFunction* parent;
 };
 
+// Whether the frame's current instruction may be read while `instr` runs.
+// Besides arbitrary code, any allocation can read it: tracemalloc records it,
+// and a collection can run finalizers. Every allocating instruction can raise,
+// so treat all deopting instructions as readers, except checks and guards,
+// which only deopt (and deopting restores the current instruction itself).
+[[maybe_unused]] bool readsCurrentInstr(const Instr& instr) {
+  if (hasArbitraryExecution(instr)) {
+    return true;
+  }
+  if (instr.asDeoptBase() == nullptr) {
+    return false;
+  }
+  switch (instr.opcode()) {
+    case Opcode::kCast:
+    case Opcode::kCheckErrOccurred:
+    case Opcode::kCheckExc:
+    case Opcode::kCheckField:
+    case Opcode::kCheckFreevar:
+    case Opcode::kCheckNeg:
+    case Opcode::kCheckSequenceBounds:
+    case Opcode::kCheckVar:
+    case Opcode::kDeopt:
+    case Opcode::kDeoptPatchpoint:
+    case Opcode::kGuard:
+    case Opcode::kGuardIs:
+    case Opcode::kGuardType:
+    case Opcode::kIsNegativeAndErrOccurred:
+    case Opcode::kRaise:
+    case Opcode::kRaiseStatic:
+    case Opcode::kRaiseUnhandled:
+      return false;
+    default:
+      return true;
+  }
+}
+
 } // namespace
 
 bool InsertUpdatePrevInstr::run(Function& func) {
@@ -169,7 +205,7 @@ bool InsertUpdatePrevInstr::run(Function& func) {
         inited_once = true;
       }
 #else
-      if (hasArbitraryExecution(instr)) {
+      if (readsCurrentInstr(instr)) {
         update_one();
         last_emitted = nullptr;
       }

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import textwrap
 import traceback
+import tracemalloc
 import unittest
 
 import cinderx.jit
@@ -142,6 +143,25 @@ class GetFrameLineNumberTests(unittest.TestCase):
         base = firstlineno(f)
         for i, stack in enumerate(stacks):
             self.assertEqual(stack[-2].lineno, base + 2 + i)
+
+    def test_line_number_seen_by_tracemalloc(self) -> None:
+        """tracemalloc reads the frame's current instruction when it records an
+        allocation, so the line must be up to date even before an allocating
+        instruction that cannot run arbitrary code."""
+
+        @cinder_support.failUnlessJITCompiled
+        def f():
+            n = 100_000
+            return b"x" * n
+
+        tracemalloc.start(1)
+        try:
+            data = f()
+            tb = tracemalloc.get_object_traceback(data)
+        finally:
+            tracemalloc.stop()
+        self.assertIsNotNone(tb)
+        self.assertEqual(tb[0].lineno, firstlineno(f) + 3)
 
     @cinder_support.skip_if_ft_not_linux(
         "Releasing a local does not run the finalizer inside `double` under "

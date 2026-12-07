@@ -91,6 +91,39 @@ def test(a):
   EXPECT_GT(update_count, 0);
 }
 
+TEST_F(InsertUpdatePrevInstrTest, AllocationOnNewLineUpdatesLine) {
+  if constexpr (kLightweightFrames) {
+    GTEST_SKIP() << "Lightweight frames compute the line lazily";
+  }
+  // `b"x" * n` allocates but cannot run arbitrary code. tracemalloc records
+  // the frame's line on that allocation, so it must be updated first.
+  const char* src = R"(
+def test():
+  n = 1000
+  return b"x" * n
+)";
+  auto irfunc = compileAndRunPass(this, src);
+  ASSERT_NE(irfunc, nullptr);
+
+  const Instr* multiply = nullptr;
+  const Instr* before_multiply = nullptr;
+  for (const auto& block : irfunc->cfg.blocks) {
+    const Instr* prev = nullptr;
+    for (const auto& instr : block) {
+      if (instr.isBinaryOp()) {
+        multiply = &instr;
+        before_multiply = prev;
+      }
+      prev = &instr;
+    }
+  }
+  ASSERT_NE(multiply, nullptr);
+  ASSERT_FALSE(hasArbitraryExecution(*multiply));
+  ASSERT_NE(before_multiply, nullptr);
+  ASSERT_TRUE(before_multiply->isUpdatePrevInstr());
+  EXPECT_EQ(static_cast<const UpdatePrevInstr*>(before_multiply)->lineNo(), 4);
+}
+
 TEST_F(InsertUpdatePrevInstrTest, RunReportsInsertedInstrs) {
   const char* src = R"(
 def test(a):
