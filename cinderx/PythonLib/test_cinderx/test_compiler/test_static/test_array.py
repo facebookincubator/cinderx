@@ -12,9 +12,73 @@ from cinderx.compiler.static.types import (
     TypedSyntaxError,
 )
 from cinderx.static import SEQ_SUBSCR_UNCHECKED, TYPED_INT64
-from cinderx.test_support import is_sanitizer_build, passIf
+from cinderx.test_support import (
+    is_sanitizer_build,
+    passIf,
+    run_in_fork,
+    skip_unless_jit,
+)
 
 from .common import StaticTestBase
+
+
+# Index an Array[int64] with every primitive int kind, each holding 1.
+ARRAY_INT_INDEX_KINDS = (
+    "int8",
+    "int16",
+    "int32",
+    "int64",
+    "uint8",
+    "uint16",
+    "uint32",
+    "uint64",
+    "cbool",
+)
+# The same shapes with the index as a parameter, so the conversion survives
+# into the JIT's HIR instead of being folded into a constant.
+ARRAY_PARAM_INDEX = (
+    "from __static__ import Array, box, cbool, double, "
+    + ", ".join(k for k in ARRAY_INT_INDEX_KINDS if k != "cbool")
+    + "\n"
+    + "".join(
+        f"""
+def param_{kind}(x: Array[int64], i: {kind}) -> int:
+    return box(x[i])
+"""
+        for kind in ARRAY_INT_INDEX_KINDS
+    )
+)
+
+ARRAY_PRIMITIVE_INDEX = (
+    "from __static__ import Array, box, cbool, double, "
+    + ", ".join(k for k in ARRAY_INT_INDEX_KINDS if k != "cbool")
+    + "\n"
+    + "".join(
+        f"""
+def load_{kind}(x: Array[int64]) -> int:
+    i: {kind} = {"True" if kind == "cbool" else "1"}
+    return box(x[i])
+
+def store_{kind}(x: Array[int64]) -> None:
+    i: {kind} = {"True" if kind == "cbool" else "1"}
+    x[i] = 42
+"""
+        for kind in ARRAY_INT_INDEX_KINDS
+    )
+    + """
+def load_double(x: Array[int64]) -> int:
+    d: double = 1.0
+    return box(x[d])
+
+def store_double(x: Array[int64]) -> None:
+    d: double = 1.0
+    x[d] = 5
+
+def del_double(x: Array[int64]) -> None:
+    d: double = 1.0
+    del x[d]
+"""
+)
 
 
 class ArrayTests(StaticTestBase):
@@ -503,6 +567,74 @@ class ArrayTests(StaticTestBase):
                 """
                 f = self.find_code(self.compile(codestr, modname="foo"), name="f")
                 self.assertInBytecode(f, "PRIMITIVE_BOX")
+
+    def check_primitive_index(self, mod):
+        # Unannotated like the other Array tests in this file: `Array[int64]`
+        # is a static type the type checker does not model.
+        def make():
+            a = Array[int64](3)
+            a[0], a[1], a[2] = 10, 11, 12
+            return a
+
+        for kind in ARRAY_INT_INDEX_KINDS:
+            load, store = getattr(mod, f"load_{kind}"), getattr(mod, f"store_{kind}")
+            self.assertEqual(load(make()), 11, kind)
+            array = make()
+            store(array)
+            self.assertEqual(list(array), [10, 42, 12], kind)
+        # A double is not a valid index; the generic subscript opcodes raise
+        # the same error the interpreter does.
+        for name in ("load_double", "store_double", "del_double"):
+            array = make()
+            with self.assertRaises(TypeError, msg=name):
+                getattr(mod, name)(array)
+            self.assertEqual(list(array), [10, 11, 12], name)
+
+    def test_non_int64_primitive_index(self):
+        with self.in_module(ARRAY_PRIMITIVE_INDEX) as mod:
+            self.check_primitive_index(mod)
+            # SEQUENCE_GET/SET take an int64 index, so every other primitive
+            # int is converted to one first.
+            for kind in ARRAY_INT_INDEX_KINDS:
+                if kind != "int64":
+                    for f in (
+                        getattr(mod, f"load_{kind}"),
+                        getattr(mod, f"store_{kind}"),
+                    ):
+                        self.assertInBytecode(f, "CONVERT_PRIMITIVE")
+
+    @skip_unless_jit("compiles each function with the JIT")
+    @run_in_fork
+    def test_non_int64_primitive_index_converts_in_hir(self):
+        # The JIT's results are the same either way for most kinds, because
+        # it keeps a narrow int extended, so assert the conversion itself:
+        # every non-int64 index reaches HIR as a PrimitiveConvert.
+        with self.in_module(ARRAY_PARAM_INDEX) as mod:
+            for kind in ARRAY_INT_INDEX_KINDS:
+                f = getattr(mod, f"param_{kind}")
+                self.assertTrue(cinderx.jit.force_compile(f), kind)
+                counts = cinderx.jit.get_function_hir_opcode_counts(f)
+                self.assertIsNotNone(counts, kind)
+                if kind == "int64":
+                    self.assertNotIn("PrimitiveConvert", counts, kind)
+                else:
+                    self.assertIn("PrimitiveConvert", counts, kind)
+
+    @skip_unless_jit("compiles each function with the JIT")
+    @run_in_fork
+    def test_non_int64_primitive_index_jit(self):
+        # Without the conversion the JIT gets an index that is not an int64,
+        # and aborts compiling (cbool) or uses the raw register (double).
+        with self.in_module(ARRAY_PRIMITIVE_INDEX) as mod:
+            names = [
+                f"{op}_{kind}"
+                for kind in ARRAY_INT_INDEX_KINDS
+                for op in ("load", "store")
+            ]
+            names += ["load_double", "store_double", "del_double"]
+            for name in names:
+                self.assertTrue(cinderx.jit.force_compile(getattr(mod, name)), name)
+            self.check_primitive_index(mod)
 
     def test_fast_forloop(self):
         codestr = """

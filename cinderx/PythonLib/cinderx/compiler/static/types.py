@@ -8818,11 +8818,24 @@ class ArrayInstance(Object["ArrayClass"]):
         self, node: ast.Subscript, code_gen: StaticCodeGenBase
     ) -> None:
         index_type = code_gen.get_type(node.slice)
-        if not isinstance(index_type, CIntInstance):
-            # If the index is not a primitive, unbox its value to an int64, our implementation of
-            # SEQUENCE_{GET/SET} expects the index to be a primitive int.
+        # Our implementation of SEQUENCE_{GET/SET} expects an int64 index:
+        # unbox an object, and convert another primitive int (int8, cbool).
+        if isinstance(index_type, CIntInstance):
+            self.klass.type_env.int64.instance.emit_convert(index_type, code_gen)
+        else:
             code_gen.emit("REFINE_TYPE", index_type.klass.type_descr)
             code_gen.emit("PRIMITIVE_UNBOX", TYPED_INT64)
+
+    def _maybe_box_index(
+        self, node: ast.Subscript, code_gen: StaticCodeGenBase
+    ) -> None:
+        # The generic subscript opcodes take an object index, so box a
+        # primitive one (any primitive that is not a valid index, e.g. a
+        # `double`) rather than passing the raw value; the runtime then
+        # raises the same error the interpreter does.
+        index_type = code_gen.get_type(node.slice)
+        if isinstance(index_type, CInstance):
+            index_type.emit_box(code_gen)
 
     def emit_load_subscr(
         self, node: ast.Subscript, code_gen: StaticCodeGenBase
@@ -8831,6 +8844,7 @@ class ArrayInstance(Object["ArrayClass"]):
             self._maybe_unbox_index(node, code_gen)
             code_gen.emit("SEQUENCE_GET", self._seq_type())
         else:
+            self._maybe_box_index(node, code_gen)
             super().emit_load_subscr(node, code_gen)
             if code_gen.get_type(node.slice).klass != self.klass.type_env.slice:
                 # Falling back to BINARY_SUBSCR here, so we need to unbox the output
@@ -8844,6 +8858,7 @@ class ArrayInstance(Object["ArrayClass"]):
             self._maybe_unbox_index(node, code_gen)
             code_gen.emit("SEQUENCE_SET", self._seq_type())
         else:
+            self._maybe_box_index(node, code_gen)
             if code_gen.get_type(node.slice).klass != self.klass.type_env.slice:
                 # Falling back to STORE_SUBSCR here, so need to box the value first
                 code_gen.emit_rotate_stack(3)
