@@ -106,6 +106,14 @@ callfunc_opcode_info = {
 
 INT_MAX: int = (2**31) - 1
 
+# Upstream renamed INTRINSIC_BUILD_FROZENSET to INTRINSIC_FREEZE_SET in 3.16;
+# the numeric oparg is unchanged.
+FROZENSET_INTRINSIC: str = (
+    "INTRINSIC_FREEZE_SET"
+    if "INTRINSIC_FREEZE_SET" in INTRINSIC_1
+    else "INTRINSIC_BUILD_FROZENSET"
+)
+
 # enum fblocktype
 WHILE_LOOP = 1
 FOR_LOOP = 2
@@ -5370,7 +5378,7 @@ class CodeGenerator314(CodeGenerator312):
         if const is tuple:
             self.emit_call_intrinsic_1("INTRINSIC_LIST_TO_TUPLE")
         elif const is frozenset:
-            self.emit_call_intrinsic_1("INTRINSIC_BUILD_FROZENSET")
+            self.emit_call_intrinsic_1(FROZENSET_INTRINSIC)
         elif const is list or const is set:
             # already the right type
             pass
@@ -6979,7 +6987,7 @@ class CodeGenerator316(CodeGenerator315):
 
     def maybe_optimize_function_call(self, node: ast.Call) -> bool:
         # frozenset({...}) / frozenset({... comprehension}) builds the set then
-        # converts it via INTRINSIC_BUILD_FROZENSET, guarded by an identity check
+        # converts it via INTRINSIC_FREEZE_SET, guarded by an identity check
         # that `frozenset` is still the builtin. The genexpr form is handled by
         # the shared implementation via SUPPORTED_FUNCTION_CALL_OPS.
         if (
@@ -7005,7 +7013,7 @@ class CodeGenerator316(CodeGenerator315):
         self.nextBlock()
         self.emit("POP_TOP")
         self.visit(node.args[0])
-        self.emit_call_intrinsic_1("INTRINSIC_BUILD_FROZENSET")
+        self.emit_call_intrinsic_1(FROZENSET_INTRINSIC)
         self.emit("JUMP", end)
 
         self.nextBlock(skip_optimization)
