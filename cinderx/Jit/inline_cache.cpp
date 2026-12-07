@@ -3355,8 +3355,10 @@ fillTypeMutator(AttributeMutator& entry, PyObject* obj, PyObject* name) {
   if (entry.getKind() == AttributeMutator::Kind::kMetaType) {
     BorrowedRef<PyTypeObject> metatype{Py_TYPE(obj)};
     if (!PyUnstable_Type_AssignVersionTag(metatype)) {
-      // Can't guard the meta class
-      entry.reset();
+      // Can't guard the metaclass, so return the value without caching it and
+      // leave the entry claimed, as for an uncacheable read above. Resetting it
+      // here would drop the class's only entry without dropping the cache's
+      // watch on the class.
       return value.release();
     }
     MetaTypeMutator* mut = entry.asMetaTypeAttr();

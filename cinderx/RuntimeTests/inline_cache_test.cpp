@@ -1944,6 +1944,56 @@ d = D()
 
 } // namespace
 
+#if defined(CINDERX_IC_USE_TARGET_PROMOTION) && PY_VERSION_HEX >= 0x030E0000
+TEST_F(InlineCacheTest, MetaTypeAttrWithUnversionableMetatypeKeepsEntry) {
+  // A class-receiver entry for a class with a metaclass only caches a value
+  // guarded by the metaclass's version tag. When the metaclass cannot be given
+  // one -- 3.14+ stops assigning tags to a type modified too many times -- the
+  // entry has to stay claimed. Resetting it would leave the cache watching the
+  // class with no entry naming it, a registration that outlives the cache; the
+  // next change to the class would then call typeChanged on freed memory, which
+  // ASAN reports as a heap-use-after-free.
+  Ref<> locals = runToLocals(this, R"(
+class Meta(type):
+  pass
+
+class C(metaclass=Meta):
+  x = 5
+)");
+  ASSERT_NE(locals.get(), nullptr);
+  BorrowedRef<PyTypeObject> meta{PyDict_GetItemString(locals, "Meta")};
+  BorrowedRef<> cls = PyDict_GetItemString(locals, "C");
+  ASSERT_NE(meta.get(), nullptr);
+  ASSERT_NE(cls.get(), nullptr);
+  auto name = Ref<>::steal(PyUnicode_FromString("x"));
+
+  {
+    CacheStorage<LoadAttrCache> cache;
+    // Claims the entry, which needs the metaclass to have a version tag.
+    auto res = callLoad(cache.get(), cls, name);
+    ASSERT_NE(res.get(), nullptr);
+    EXPECT_EQ(asLong(res), 5);
+
+    // Use up the metaclass's version tags.
+    int modifications = 0;
+    while (PyUnstable_Type_AssignVersionTag(meta) && modifications < 100000) {
+      PyType_Modified(meta);
+      modifications++;
+    }
+    ASSERT_FALSE(PyUnstable_Type_AssignVersionTag(meta));
+
+    for (int i = 0; i < 2; i++) {
+      res = callLoad(cache.get(), cls, name);
+      ASSERT_NE(res.get(), nullptr);
+      EXPECT_EQ(asLong(res), 5);
+    }
+  }
+
+  auto one = Ref<>::steal(PyLong_FromLong(1));
+  ASSERT_EQ(PyObject_SetAttrString(cls, "y", one), 0);
+}
+#endif
+
 TEST_F(InlineCacheTest, GetAttrEntryResetStopsWatchingType) {
   // A __getattr__ entry drops itself when a receiver's dict does not match
   // the keys version it was filled against. Doing so must also drop the
