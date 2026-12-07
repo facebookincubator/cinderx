@@ -18,7 +18,7 @@ import types
 import unittest
 import weakref
 from collections.abc import Iterable
-from typing import Any, Callable, cast, TYPE_CHECKING
+from typing import Any, Callable, cast, NoReturn, TYPE_CHECKING
 
 try:
     _testcapi = importlib.import_module("_testcapi")
@@ -61,7 +61,10 @@ if TYPE_CHECKING:
 elif not is_oss():
     from .test_compiler.test_static.common import StaticTestBase
 else:
-    StaticTestBase = unittest.TestCase
+
+    class StaticTestBase(unittest.TestCase):
+        def in_module(self, *args: object, **kwargs: object) -> NoReturn:
+            raise unittest.SkipTest("StaticTestBase is not available in OSS")
 
 
 class ExampleException(Exception):
