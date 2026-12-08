@@ -757,6 +757,190 @@ class InvokeTests(StaticTestBase):
             self.assertEqual(43, mod.x(d))
             self.assertEqual(43, mod.x(d))
 
+    def test_override_instance_lookup_replaces_method(self) -> None:
+        codestr = """
+            class C:
+                def f(self) -> int:
+                    return 1
+
+            def x(c: C) -> int:
+                return c.f()
+        """
+
+        with self.in_module(codestr) as mod:
+
+            class D(mod.C):
+                pass
+
+            armed = False
+
+            class ReplacesMethodOnEq(str):
+                def __hash__(self) -> int:
+                    return hash("f")
+
+                def __eq__(self, other: object) -> bool:
+                    nonlocal armed
+                    if armed:
+                        armed = False
+                        D.f = lambda self: 2
+                    return False
+
+            d = D()
+            self.assertEqual(mod.x(d), 1)
+            # The instance dict lookup for "f" compares against this key, which
+            # replaces D.f while the old vtable entry is being loaded.
+            d.__dict__[ReplacesMethodOnEq("g")] = None
+            armed = True
+            self.assertEqual(mod.x(d), 1)
+            self.assertEqual(mod.x(d), 2)
+
+    def test_override_instance_lookup_replaces_instance_dict(self) -> None:
+        codestr = """
+            class C:
+                def f(self) -> int:
+                    return 1
+
+            def x(c: C) -> int:
+                return c.f()
+        """
+
+        with self.in_module(codestr) as mod:
+
+            class D(mod.C):
+                pass
+
+            d = D()
+            armed = False
+
+            class ReplacesDictOnEq(str):
+                def __hash__(self) -> int:
+                    return hash("f")
+
+                def __eq__(self, other: object) -> bool:
+                    nonlocal armed
+                    if armed:
+                        armed = False
+                        d.__dict__ = {}
+                    return False
+
+            self.assertEqual(mod.x(d), 1)
+            # The instance dict lookup for "f" compares against this key, which
+            # replaces (and frees) the dict being searched.
+            d.__dict__[ReplacesDictOnEq("g")] = None
+            for i in range(8):
+                d.__dict__[f"pad{i}"] = i
+            armed = True
+            self.assertEqual(mod.x(d), 1)
+
+    def test_override_property_lookup_replaces_instance_dict(self) -> None:
+        codestr = """
+            class C:
+                @property
+                def p(self) -> int:
+                    return 1
+
+            def x(c: C) -> int:
+                return c.p
+        """
+
+        with self.in_module(codestr) as mod:
+
+            class NonDataDescriptor:
+                def __get__(self, obj: object, typ: object = None) -> int:
+                    return 5
+
+            class D(mod.C):
+                p = NonDataDescriptor()
+
+            d = D()
+            armed = False
+
+            class ReplacesDictOnEq(str):
+                def __hash__(self) -> int:
+                    return hash("p")
+
+                def __eq__(self, other: object) -> bool:
+                    nonlocal armed
+                    if armed:
+                        armed = False
+                        d.__dict__ = {}
+                    return False
+
+            self.assertEqual(mod.x(d), 5)
+            d.__dict__[ReplacesDictOnEq("q")] = None
+            for i in range(8):
+                d.__dict__[f"pad{i}"] = i
+            armed = True
+            self.assertEqual(mod.x(d), 5)
+
+    def test_override_descriptor_get_replaces_method(self) -> None:
+        codestr = """
+            class C:
+                def f(self) -> int:
+                    return 1
+
+            def x(c: C) -> int:
+                return c.f()
+        """
+
+        with self.in_module(codestr) as mod:
+            armed = False
+
+            class ReplacesMethodOnGet:
+                def __get__(self, obj: object, typ: object = None) -> object:
+                    nonlocal armed
+                    if armed:
+                        armed = False
+                        D.f = lambda self: 2
+                    return lambda: 3
+
+            class D(mod.C):
+                f: object = ReplacesMethodOnGet()
+
+            d = D()
+            self.assertEqual(mod.x(d), 3)
+            # The load of D.f runs __get__, which replaces the slot (and frees
+            # its state) while the load is still using it.
+            armed = True
+            self.assertEqual(mod.x(d), 3)
+            self.assertEqual(mod.x(d), 2)
+
+    def test_override_classmethod_lookup_replaces_classmethod(self) -> None:
+        codestr = """
+            class C:
+                @classmethod
+                def m(cls) -> int:
+                    return 1
+
+            def x(c: C) -> int:
+                return c.m()
+        """
+
+        with self.in_module(codestr) as mod:
+
+            class D(mod.C):
+                pass
+
+            d = D()
+            armed = False
+
+            class ReplacesClassmethodOnEq(str):
+                def __hash__(self) -> int:
+                    return hash("m")
+
+                def __eq__(self, other: object) -> bool:
+                    nonlocal armed
+                    if armed:
+                        armed = False
+                        D.m = classmethod(lambda cls: 2)
+                    return False
+
+            self.assertEqual(mod.x(d), 1)
+            d.__dict__[ReplacesClassmethodOnEq("g")] = None
+            armed = True
+            self.assertEqual(mod.x(d), 1)
+            self.assertEqual(mod.x(d), 2)
+
     def test_override_instance_mutate_in_args(self) -> None:
         codestr = """
             class C:

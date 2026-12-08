@@ -316,9 +316,12 @@ PyObject* call_descr(
     if (dictptr != NULL) {
       PyObject* dict = *dictptr;
       if (dict != NULL) {
-        PyObject* res = PyDict_GetItem(dict, PyTuple_GET_ITEM(name, 0));
+        // The lookup can run a key's __eq__, which can replace the dict.
+        Py_INCREF(dict);
+        PyObject* res =
+            Py_XNewRef(PyDict_GetItem(dict, PyTuple_GET_ITEM(name, 0)));
+        Py_DECREF(dict);
         if (res != NULL) {
-          Py_INCREF(res);
           return res;
         }
       }
@@ -374,13 +377,17 @@ static bool check_instance_func(
     return false;
   }
   PyObject* name = thunk->tcs_rt.rt_name;
-  PyObject* callable = PyDict_GetItem(dict, name);
+  // The lookup can run a key's __eq__, which can replace the instance dict.
+  Py_INCREF(dict);
+  PyObject* callable = Py_XNewRef(PyDict_GetItem(dict, name));
+  Py_DECREF(dict);
   if (callable == NULL) {
     return false;
   }
   _PyClassLoader_ThunkSignature* sig =
       _PyClassLoader_CopyThunkSig(thunk->tcs_rt.rt_base.mt_sig);
   if (sig == NULL) {
+    Py_DECREF(callable);
     goto error;
   }
 
@@ -392,6 +399,7 @@ static bool check_instance_func(
           thunk->tcs_rt.rt_optional,
           thunk->tcs_rt.rt_exact,
           sig);
+  Py_DECREF(callable);
   if (new_thunk == NULL) {
     _PyClassLoader_FreeThunkSignature(sig);
     goto error;

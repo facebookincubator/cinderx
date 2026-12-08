@@ -81,5 +81,9 @@ StaticMethodInfo _PyClassLoader_LoadStaticMethod(
     Py_ssize_t slot,
     PyObject* self) {
   loadmethodfunc func = vtable->vt_entries[slot].vte_load;
-  return func(vtable->vt_entries[slot].vte_state, self);
+  // The load can run Python code that replaces this slot and frees its state.
+  PyObject* state = Py_NewRef(vtable->vt_entries[slot].vte_state);
+  StaticMethodInfo res = func(state, self);
+  Py_DECREF(state);
+  return res;
 }
