@@ -12,6 +12,7 @@ import subprocess
 import sys
 import types
 import unittest
+import warnings
 import weakref
 from dataclasses import dataclass, FrozenInstanceError
 from textwrap import dedent
@@ -2200,6 +2201,71 @@ class LoadAttrCacheTests(unittest.TestCase):
         # Instance dict miss should fall through to __getattr__
         self.assertEqual(get_missing(c), "fallback:missing")
         self.assertEqual(get_missing(c), "fallback:missing")
+
+
+class TypeAttrFillReentrancyTests(unittest.TestCase):
+    """The MRO lookup that fills a class attribute entry can run arbitrary code.
+
+    Looking up `mykey` in a class dict that also holds a non-str key with the
+    same hash calls that key's __eq__, which here modifies the class being read
+    (as test_descr's test_type_lookup_mro_reference does).
+    """
+
+    def make_class(self, on_eq):
+        class Base:
+            mykey = "from Base"
+
+        class Base2:
+            mykey = "from Base2"
+
+        class MyKey:
+            def __hash__(self):
+                return hash("mykey")
+
+            def __eq__(self, other):
+                X.__bases__ = (Base2,)
+                on_eq()
+                return False
+
+        with warnings.catch_warnings():
+            # 3.14+ warns about the non-str key.
+            warnings.simplefilter("ignore", RuntimeWarning)
+            X = type("X", (Base,), {MyKey(): 5})
+        return X
+
+    def test_class_modified_during_fill(self):
+        @cinder_support.failUnlessJITCompiled
+        def read(cls):
+            return cls.mykey
+
+        class Y:
+            mykey = "from Y"
+
+        # Puts the cache on class receivers before X's first lookup, so that
+        # lookup happens while filling X's entry.
+        self.assertEqual(read(Y), "from Y")
+        X = self.make_class(lambda: None)
+        self.assertEqual(read(X), "from Base")
+        self.assertEqual(read(Y), "from Y")
+
+    def test_cache_reentered_during_fill(self):
+        @cinder_support.failUnlessJITCompiled
+        def read(cls):
+            return cls.mykey
+
+        class Y:
+            mykey = "from Y"
+
+        class Z:
+            mykey = "from Z"
+
+        self.assertEqual(read(Y), "from Y")
+        # Modifying X frees its entry, which the nested read of Z then claims.
+        # X's value must not be written into Z's entry.
+        X = self.make_class(lambda: read(Z))
+        self.assertEqual(read(X), "from Base")
+        self.assertEqual(read(Z), "from Z")
+        self.assertEqual(read(Y), "from Y")
 
 
 def has_materialized_dict(obj) -> bool:

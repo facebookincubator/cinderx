@@ -3349,12 +3349,28 @@ PyObject* LoadAttrCache::invokeModule(
   return PyObject_GetAttr(obj, name);
 }
 
-// Populate (or re-populate) `entry` for the class `obj`, and return the
-// attribute. Split out of the class-receiver entry points so their hit paths
-// stay a straight line.
+// Populate (or re-populate) the class-receiver entry for `obj` in `entries`,
+// and return the attribute. Split out of the class-receiver entry points so
+// their hit paths stay a straight line.
+//
+// The lookup can run arbitrary code: the MRO walk compares `name` with every
+// colliding key in each class dict, and a non-str key's __eq__ can do anything,
+// including modify the class or read through this same cache. Modifying the
+// class resets its entry, packEntries() can then slide another class's entry
+// into the slot, and a re-entrant read can claim the slot for a different
+// class. So the entry is looked up again afterwards, and the value is only
+// stored if neither the class nor its metatype changed during the lookup.
 CINDERX_NOINLINE
-static PyObject*
-fillTypeMutator(AttributeMutator& entry, PyObject* obj, PyObject* name) {
+static PyObject* fillTypeMutator(
+    std::span<AttributeMutator> entries,
+    PyObject* obj,
+    PyObject* name) {
+  BorrowedRef<PyTypeObject> cls{obj};
+  BorrowedRef<PyTypeObject> metatype{Py_TYPE(obj)};
+  uint32_t cls_version = cls->tp_version_tag;
+  uint32_t metatype_version =
+      PyUnstable_Type_AssignVersionTag(metatype) ? metatype->tp_version_tag : 0;
+
   auto [value, cacheable] = lookupTypeAttr(obj, name);
   if (value == nullptr || !cacheable) {
     // Either an error, or an answer that depends on more than (class, name) --
@@ -3365,9 +3381,22 @@ fillTypeMutator(AttributeMutator& entry, PyObject* obj, PyObject* name) {
     return value.release();
   }
 
+  if (cls_version == 0 || cls->tp_version_tag != cls_version ||
+      metatype->tp_version_tag != metatype_version) {
+    // The lookup modified the class or its metatype. The value is still this
+    // read's answer, but not one to cache.
+    return value.release();
+  }
+  auto it = std::ranges::find_if(entries, [&](const AttributeMutator& e) {
+    return e.type() == cls && AttributeMutator::isTypeAttrKind(e.getKind());
+  });
+  if (it == entries.end()) {
+    return value.release();
+  }
+  AttributeMutator& entry = *it;
+
   if (entry.getKind() == AttributeMutator::Kind::kMetaType) {
-    BorrowedRef<PyTypeObject> metatype{Py_TYPE(obj)};
-    if (!PyUnstable_Type_AssignVersionTag(metatype)) {
+    if (metatype_version == 0) {
       // Can't guard the metaclass, so return the value without caching it and
       // leave the entry claimed, as for an uncacheable read above. Resetting it
       // here would drop the class's only entry without dropping the cache's
@@ -3375,7 +3404,7 @@ fillTypeMutator(AttributeMutator& entry, PyObject* obj, PyObject* name) {
       return value.release();
     }
     MetaTypeMutator* mut = entry.asMetaTypeAttr();
-    mut->metatype_version = metatype->tp_version_tag;
+    mut->metatype_version = metatype_version;
     mut->value = value.get();
     return value.release();
   }
@@ -3483,7 +3512,7 @@ PyObject* LoadAttrCache::invokeTypeSlow(
       if (PyObject* value = typeAttrEntryValue(entry, obj)) {
         return Py_NewRef(value);
       }
-      return fillTypeMutator(entry, obj, name);
+      return fillTypeMutator(cache->entries(), obj, name);
     }
   }
   if (std::optional<AttributeMutator::Kind> kind = typeAttrKindFor(obj)) {
@@ -3493,7 +3522,7 @@ PyObject* LoadAttrCache::invokeTypeSlow(
       setTypeAttrEntry(*mut, cls, *kind);
       ac_watcher.watch(cls, cache);
       cache->setTypeTarget();
-      return fillTypeMutator(*mut, obj, name);
+      return fillTypeMutator(cache->entries(), obj, name);
     }
   } else {
     // polymorphic class + other things, just give up...
