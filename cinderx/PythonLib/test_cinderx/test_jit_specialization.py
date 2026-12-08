@@ -716,3 +716,76 @@ class SpecializationTests(CinderXTestCase):
         self.assertTrue(cinderx.jit.force_compile(count))
         self.assertEqual(count(3, [1, 1, 1]), 3)
         self.assertEqual(count(2, [1, ForceDeopt()]), 100)
+
+    # Call `func`, which must raise IndexError, and return the value its frame
+    # held for `name` when the exception left it.
+    def _local_at_raise(
+        self, func: Callable[..., object], name: str, *args: object
+    ) -> object:
+        try:
+            func(*args)
+        except IndexError as e:
+            tb = e.__traceback__
+            while tb is not None and tb.tb_frame.f_code is not func.__code__:
+                tb = tb.tb_next
+            self.assertIsNotNone(tb)
+            return tb.tb_frame.f_locals[name]
+        self.fail(f"{func.__name__} did not raise")
+
+    def test_for_iter_range_preassigned_loop_variable_unused_after(self) -> None:
+        # The loop variable is boxed only for deopt frame states, so its boxes
+        # can be sunk, but the merge after the loop also sees the pre-loop
+        # constant.  That merge must stay boxed.
+        def scan(n: int, values: list[int]) -> int:
+            i = -1
+            for i in range(n):
+                if i > 100:
+                    break
+            return values.pop()
+
+        cinderx.jit.jit_suppress(scan)
+        for _ in range(100):
+            scan(5, [1])
+        cinderx.jit.jit_unsuppress(scan)
+
+        self.assertTrue(cinderx.jit.force_compile(scan))
+        self.assertEqual(scan(5, [7]), 7)
+        self.assertEqual(scan(0, [8]), 8)
+        for n, expected in ((5, 4), (0, -1)):
+            self.assertEqual(self._local_at_raise(scan, "i", n, []), expected)
+
+    def test_for_iter_range_reuses_unpacked_loop_variable(self) -> None:
+        # The shape of torchvision's `RandomResizedCrop.get_params`: `_` is
+        # bound by an unpacking, then reused but never read as the loop
+        # variable of a range loop.
+        def pick(n: int, dims: tuple[int, int], values: list[int]) -> int:
+            _, width = dims
+            for _ in range(n):
+                if values and values[-1] > width:
+                    return values.pop()
+            return values.pop() - width
+
+        cinderx.jit.jit_suppress(pick)
+        for _ in range(100):
+            pick(3, (0, 5), [1, 2])
+        cinderx.jit.jit_unsuppress(pick)
+
+        self.assertTrue(cinderx.jit.force_compile(pick))
+        self.assertEqual(pick(3, (0, 5), [1, 9]), 9)
+        self.assertEqual(pick(3, (0, 5), [1, 2]), -3)
+        for n, expected in ((3, 2), (0, 7)):
+            self.assertEqual(self._local_at_raise(pick, "_", n, (7, 5), []), expected)
+
+    def test_conditional_len_unused_after(self) -> None:
+        # Same merge, from an unboxed list length on one branch and a boxed
+        # constant on the other.
+        def size(flag: bool, items: list[int], values: list[int]) -> int:
+            n = len([x for x in items]) if flag else -1  # noqa: F841, C416
+            return values.pop()
+
+        self.assertTrue(cinderx.jit.force_compile(size))
+        self.assertEqual(size(True, [1, 2], [3]), 3)
+        for flag, expected in ((True, 2), (False, -1)):
+            self.assertEqual(
+                self._local_at_raise(size, "n", flag, [1, 2], []), expected
+            )

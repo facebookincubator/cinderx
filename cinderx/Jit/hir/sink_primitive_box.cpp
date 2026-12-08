@@ -27,6 +27,83 @@ bool hasConditionalUses(const Instr& instr) {
   return instr.isPhi() || instr.isAssign() || isSinkable(instr);
 }
 
+// What a not-yet-required Phi or Assign would carry once every unrequired box
+// is sunk: the union of the primitive kinds reaching it, and whether any input
+// will still be an object.
+struct MergeInputs {
+  Type primitive{TBottom};
+  bool has_object{false};
+};
+
+bool isMerge(const Instr& instr) {
+  return instr.isPhi() || instr.isAssign();
+}
+
+// Mark each Phi or Assign whose inputs would end up mixing unboxed and boxed
+// values (or different primitive kinds) as requiring an object.  Returns true
+// if anything was marked.
+template <typename MarkFn>
+bool keepMixedMergesBoxed(
+    Function& func,
+    const RegisterSet& required_objects,
+    MarkFn&& markBoxed) {
+  std::unordered_map<Register*, MergeInputs> merges;
+  for (auto& block : func.cfg.blocks) {
+    for (Instr& instr : block) {
+      if (isMerge(instr) && !required_objects.contains(instr.output())) {
+        merges.emplace(instr.output(), MergeInputs{});
+      }
+    }
+  }
+  if (merges.empty()) {
+    return false;
+  }
+
+  // Propagate through chains (and loops) of merges until nothing changes.
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (auto& [output, state] : merges) {
+      MergeInputs next = state;
+      for (Register* operand : output->instr()->getOperands()) {
+        const Instr& def = *operand->instr();
+        if (required_objects.contains(operand)) {
+          next.has_object = true;
+        } else if (isSinkable(def)) {
+          next.primitive |= def.as<PrimitiveBox>().type();
+        } else if (auto it = merges.find(operand); it != merges.end()) {
+          next.primitive |= it->second.primitive;
+          next.has_object |= it->second.has_object;
+        } else if (operand->type() <= TNullptr) {
+          // An unset local.  Frame states already keep nullable merges boxed.
+        } else if (operand->type().couldBe(TObject)) {
+          next.has_object = true;
+        } else {
+          next.primitive |= operand->type();
+        }
+      }
+      if (next.primitive != state.primitive ||
+          next.has_object != state.has_object) {
+        state = next;
+        changed = true;
+      }
+    }
+  }
+
+  bool marked = false;
+  for (auto& [output, state] : merges) {
+    if (state.primitive == TBottom || !output->type().couldBe(TObject)) {
+      continue;
+    }
+    bool single_kind = state.primitive <= TCInt64 ||
+        state.primitive <= TCUInt64 || state.primitive <= TCDouble;
+    if (state.has_object || !single_kind) {
+      markBoxed(output);
+      marked |= required_objects.contains(output);
+    }
+  }
+  return marked;
+}
+
 // Collect the registers that must still hold a real PyObject after this pass.
 //
 // A box whose output is missing from this set is never consumed as a PyObject:
@@ -72,6 +149,24 @@ RegisterSet collectBoxedUses(Function& func) {
     }
   };
 
+  auto propagate = [&] {
+    while (!worklist.empty()) {
+      Register* reg = worklist.back();
+      worklist.pop_back();
+      if (auto it = direct_uses.find(reg); it != direct_uses.end()) {
+        for (Instr* user : it->second) {
+          if (user->isPhi() || user->isAssign()) {
+            markBoxed(user->output());
+          }
+        }
+      }
+      const Instr& instr = *reg->instr();
+      if (hasConditionalUses(instr)) {
+        markRequiredInputs(instr);
+      }
+    }
+  };
+
   for (const auto& block : func.cfg.blocks) {
     for (const Instr& instr : block) {
       if (!hasConditionalUses(instr)) {
@@ -79,20 +174,14 @@ RegisterSet collectBoxedUses(Function& func) {
       }
     }
   }
-  while (!worklist.empty()) {
-    Register* reg = worklist.back();
-    worklist.pop_back();
-    if (auto it = direct_uses.find(reg); it != direct_uses.end()) {
-      for (Instr* user : it->second) {
-        if (user->isPhi() || user->isAssign()) {
-          markBoxed(user->output());
-        }
-      }
-    }
-    const Instr& instr = *reg->instr();
-    if (hasConditionalUses(instr)) {
-      markRequiredInputs(instr);
-    }
+  propagate();
+
+  // A Phi or Assign produces one register, so after sinking its inputs must
+  // all be objects or all be the same primitive kind.  Keep boxed any merge
+  // that would otherwise combine a sunk box with an object (or with a box of a
+  // different primitive kind), then repeat until no such merge remains.
+  while (keepMixedMergesBoxed(func, required_objects, markBoxed)) {
+    propagate();
   }
   return required_objects;
 }
