@@ -300,6 +300,42 @@ void _PyClassLoader_FreeHydratedArgs(
   }
 }
 
+// Returns a new reference to dict[key], or NULL. On free-threaded builds
+// another thread can replace the value as soon as the lookup returns, so the
+// reference has to come from the lookup itself.
+static PyObject* dict_get_ref(PyObject* dict, PyObject* key) {
+#if PY_VERSION_HEX >= 0x030D0000
+  PyObject* res;
+  if (PyDict_GetItemRef(dict, key, &res) < 0) {
+    PyErr_Clear();
+  }
+  return res;
+#else
+  return Py_XNewRef(PyDict_GetItem(dict, key));
+#endif
+}
+
+// Returns a new reference to the instance dict of self, or NULL if it has
+// none. The reference keeps the dict alive if a lookup in it runs a key's
+// __eq__ that replaces it; on free-threaded builds another thread can replace
+// it too, so the reference is taken under the object's lock, as
+// PyObject_GenericGetDict does.
+static PyObject* instance_dict_ref(PyObject* self) {
+  PyObject** dictptr = _PyObject_GetDictPtr(self);
+  if (dictptr == NULL) {
+    return NULL;
+  }
+  PyObject* dict;
+#ifdef Py_GIL_DISABLED
+  Py_BEGIN_CRITICAL_SECTION(self);
+  dict = Py_XNewRef(*dictptr);
+  Py_END_CRITICAL_SECTION();
+#else
+  dict = Py_XNewRef(*dictptr);
+#endif
+  return dict;
+}
+
 PyObject* call_descr(
     _PyClassLoader_TypeCheckThunk* state,
     PyObject* self,
@@ -312,18 +348,12 @@ PyObject* call_descr(
    * descriptor type can be modified preventing us from being able to have
    * more optimized fast paths */
   if (!PyDescr_IsData(descr)) {
-    PyObject** dictptr = _PyObject_GetDictPtr(self);
-    if (dictptr != NULL) {
-      PyObject* dict = *dictptr;
-      if (dict != NULL) {
-        // The lookup can run a key's __eq__, which can replace the dict.
-        Py_INCREF(dict);
-        PyObject* res =
-            Py_XNewRef(PyDict_GetItem(dict, PyTuple_GET_ITEM(name, 0)));
-        Py_DECREF(dict);
-        if (res != NULL) {
-          return res;
-        }
+    PyObject* dict = instance_dict_ref(self);
+    if (dict != NULL) {
+      PyObject* res = dict_get_ref(dict, PyTuple_GET_ITEM(name, 0));
+      Py_DECREF(dict);
+      if (res != NULL) {
+        return res;
       }
     }
   }
@@ -371,15 +401,11 @@ static bool check_instance_func(
     PyObject* self,
     vectorcallfunc call,
     StaticMethodInfo* res) {
-  PyObject** dictptr = _PyObject_GetDictPtr(self);
-  PyObject* dict = dictptr != NULL ? *dictptr : NULL;
+  PyObject* dict = instance_dict_ref(self);
   if (dict == NULL) {
     return false;
   }
-  PyObject* name = thunk->tcs_rt.rt_name;
-  // The lookup can run a key's __eq__, which can replace the instance dict.
-  Py_INCREF(dict);
-  PyObject* callable = Py_XNewRef(PyDict_GetItem(dict, name));
+  PyObject* callable = dict_get_ref(dict, thunk->tcs_rt.rt_name);
   Py_DECREF(dict);
   if (callable == NULL) {
     return false;
