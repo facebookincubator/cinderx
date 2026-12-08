@@ -1615,7 +1615,8 @@ def test(a, b):
     EXPECT_EQ(result.get(), Py_True);
   }
 
-  auto funcs = jit::preloadFuncAndDeps(func, true /* forcePreload */);
+  auto funcs =
+      jit::preloadFuncAndDeps(*moduleState(), func, true /* forcePreload */);
   ASSERT_FALSE(funcs.empty());
   const jit::hir::Preloader* preloader = nullptr;
   for (const auto& unit : funcs) {
@@ -1675,7 +1676,8 @@ def test(a, b):
     EXPECT_EQ(result.get(), Py_True);
   }
 
-  auto funcs = jit::preloadFuncAndDeps(func, true /* forcePreload */);
+  auto funcs =
+      jit::preloadFuncAndDeps(*moduleState(), func, true /* forcePreload */);
   ASSERT_FALSE(funcs.empty());
   const jit::hir::Preloader* preloader = nullptr;
   for (const auto& unit : funcs) {

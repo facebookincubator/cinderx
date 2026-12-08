@@ -130,6 +130,7 @@ void scheduleRecompile(
  * PyErr_Occurred() distinguishes this from a Python error during preloading.
  */
 std::vector<CompilationUnit> preloadFuncAndDeps(
+    ModuleState& state,
     BorrowedRef<PyFunctionObject> func,
     bool forcePreload = false);
 

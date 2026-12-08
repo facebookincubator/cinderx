@@ -5039,7 +5039,7 @@ void scheduleBackgroundCompile(
   // preloaders so they outlive this call.
   hir::PreloaderMap preloaders;
   {
-    auto targets = preloadFuncAndDeps(func);
+    auto targets = preloadFuncAndDeps(state, func);
     if (std::none_of(targets.begin(), targets.end(), [&](const auto& target) {
           return target.func == func && target.preloader->code() == code;
         })) {
@@ -5678,7 +5678,7 @@ Result compileFunction(ModuleState& state, BorrowedRef<PyFunctionObject> func) {
     trackEligibleCodeObjects(state, func, code);
   }
 
-  auto targets = preloadFuncAndDeps(func);
+  auto targets = preloadFuncAndDeps(state, func);
   if (targets.empty()) {
     return PyErr_Occurred() ? Result::PYTHON_EXCEPTION : Result::NO_PRELOADER;
   }
@@ -5748,17 +5748,12 @@ Result compileFunction(ModuleState& state, BorrowedRef<PyFunctionObject> func) {
 }
 
 std::vector<CompilationUnit> preloadFuncAndDeps(
+    ModuleState& state,
     BorrowedRef<PyFunctionObject> func,
     bool forcePreload) {
   if (!hasDictNamespaces(func)) {
     return {};
   }
-  auto* module_state = cinderx::getModuleState();
-  if (module_state == nullptr) {
-    return {};
-  }
-  ModuleOwner owner = retainModuleOwner(*module_state);
-  ModuleState& state = *module_state;
   // Add one for the original function itself.  When forcePreload is set the
   // caller wants all dependents regardless of the configured limit.
   size_t limit = forcePreload ? std::numeric_limits<size_t>::max()
@@ -5777,7 +5772,7 @@ std::vector<CompilationUnit> preloadFuncAndDeps(
          getCompilationEligibility(state, f) != JitEligibility::Ineligible);
   };
 
-  auto* jit_ctx = jitCtx();
+  auto* jit_ctx = jitCtx(state);
   while (worklist.size() > 0 && result.size() < limit) {
     auto f = std::move(worklist.front());
     worklist.pop_front();

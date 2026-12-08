@@ -59,7 +59,8 @@ jit::CompilerContext<jit::Compiler>* RuntimeTest::getContext() const {
 std::unique_ptr<jit::hir::Function> RuntimeTest::buildHIR(
     BorrowedRef<PyFunctionObject> func) {
   // Force preloading dependent functions to test the inliner.
-  auto funcs = jit::preloadFuncAndDeps(func, true /* forcePreload */);
+  auto funcs =
+      jit::preloadFuncAndDeps(*moduleState(), func, true /* forcePreload */);
   JIT_CHECK(!funcs.empty(), "Failed to preload function");
   auto preloader = funcs.back().preloader;
   JIT_CHECK(
@@ -71,7 +72,8 @@ std::unique_ptr<jit::hir::Function> RuntimeTest::buildHIR(
 jit::CompiledFunctionData RuntimeTest::recompileWithProfile(
     BorrowedRef<PyFunctionObject> func,
     jit::Profile& profile) {
-  auto funcs = jit::preloadFuncAndDeps(func, true /* forcePreload */);
+  auto funcs =
+      jit::preloadFuncAndDeps(*moduleState(), func, true /* forcePreload */);
   JIT_CHECK(!funcs.empty(), "Failed to preload function");
   const jit::hir::Preloader* preloader = nullptr;
   for (const auto& unit : funcs) {
