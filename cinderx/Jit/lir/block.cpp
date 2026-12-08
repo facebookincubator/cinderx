@@ -45,8 +45,12 @@ size_t IncomingEdge::incomingSlot() const {
 
 BasicBlock::BasicBlock(Function* func) : id_(func->allocateId()), func_(func) {}
 
-int BasicBlock::id() const {
+BlockId BasicBlock::id() const {
   return id_;
+}
+
+void BasicBlock::setId(BlockId id) {
+  id_ = id;
 }
 
 Function* BasicBlock::function() {

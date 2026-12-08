@@ -51,8 +51,12 @@ Instruction::Instruction(
       basic_block_(bb),
       origin_(origin) {}
 
-int Instruction::id() const {
+uint32_t Instruction::id() const {
   return id_;
+}
+
+void Instruction::setId(uint32_t id) {
+  id_ = id;
 }
 
 Operand* Instruction::output() {

@@ -19,6 +19,8 @@ class Instr;
 
 namespace lir {
 
+constexpr uint32_t kInvalidId = UINT32_MAX;
+
 class BasicBlock;
 class IncomingEdge;
 
@@ -50,7 +52,11 @@ class Instruction {
   Instruction(BasicBlock* block, Instruction* instr, const hir::Instr* origin);
 
   // Get the unique ID representing this instruction within its function.
-  int id() const;
+  uint32_t id() const;
+
+  // Change the instruction's ID.  This is only meant to be used by the LIR
+  // parser.  LIR strongly expects unique instruction IDs.
+  void setId(uint32_t id);
 
   // Get the output of this function.
   //
@@ -276,7 +282,7 @@ class Instruction {
     }
   }
 
-  int id_;
+  uint32_t id_;
   Opcode opcode_;
   Condition cond_{Condition::kInvalid};
   MemoryOrder mem_order_{MemoryOrder::kNone};

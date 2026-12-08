@@ -5,6 +5,7 @@
 #include "cinderx/Jit/codegen/code_section.h"
 #include "cinderx/Jit/lir/instruction.h"
 
+#include <cstdint>
 #include <list>
 #include <memory>
 #include <vector>
@@ -14,6 +15,8 @@ class Instr;
 } // namespace cinderx::jit::hir
 
 namespace cinderx::jit::lir {
+
+using BlockId = uint32_t;
 
 class BasicBlock;
 class Function;
@@ -44,7 +47,11 @@ class BasicBlock {
   explicit BasicBlock(Function* func);
 
   // Get the unique ID representing this block within its function.
-  int id() const;
+  BlockId id() const;
+
+  // Change the block's ID.  This is only meant to be used by the LIR
+  // parser.  LIR strongly expects unique instruction IDs.
+  void setId(BlockId id);
 
   // Get the function that has this block as part of its CFG.
   Function* function();
@@ -194,7 +201,7 @@ class BasicBlock {
   void erasePredecessor(size_t index);
   void compactPredecessors(const std::vector<bool>& keep);
   void applyPendingAnnotation(Instruction* instr);
-  int id_;
+  BlockId id_;
   Function* func_;
 
   std::vector<BasicBlock*> successors_;

@@ -36,17 +36,17 @@ class Query {
   Query& memoryOrder(MemoryOrder order);
   // Match the output operand's data type / LIR id (`%id`).
   Query& outType(DataType dt);
-  Query& outVreg(int id);
+  Query& outVreg(uint32_t id);
   // Match physical-register identity. Combine with outType() to match width.
   Query& outPhyReg(PhyLocation reg);
   Query& outInd(
-      int base_vreg,
+      uint32_t base_vreg,
       int32_t offset,
-      std::optional<int> index_vreg = std::nullopt,
+      std::optional<uint32_t> index_vreg = std::nullopt,
       DataType dt = DataType::kObject);
-  Query& outInd(int base_vreg, int32_t offset, DataType dt);
-  Query& outIndBaseVreg(int id);
-  Query& outIndIndexVreg(int id);
+  Query& outInd(uint32_t base_vreg, int32_t offset, DataType dt);
+  Query& outIndBaseVreg(uint32_t id);
+  Query& outIndIndexVreg(uint32_t id);
   Query& outIndOffset(int32_t offset);
   Query& outIndNoIndex();
   // Match input operand `index` as the immediate `v`.
@@ -54,7 +54,7 @@ class Query {
   // Match input operand `index` as the immediate or memory address `addr`.
   Query& inAddr(size_t index, uintptr_t addr);
   // Match input operand `index` as a reference to the definition `%id`.
-  Query& inVreg(size_t index, int id);
+  Query& inVreg(size_t index, uint32_t id);
   // Match physical-register identity. Combine with inType() to match width.
   Query& inPhyReg(size_t index, PhyLocation reg);
   // Match input operand `index`'s data type.
@@ -87,7 +87,7 @@ class Query {
     size_t index{0};
     std::optional<uint64_t> imm;
     std::optional<uintptr_t> addr;
-    std::optional<int> vreg;
+    std::optional<uint32_t> vreg;
     std::optional<PhyLocation> phy_reg;
     std::optional<DataType> type;
     std::optional<Opcode> def_opcode;
@@ -106,10 +106,10 @@ class Query {
   std::optional<Condition> condition_;
   std::optional<MemoryOrder> mem_order_;
   std::optional<DataType> out_type_;
-  std::optional<int> out_vreg_;
+  std::optional<uint32_t> out_vreg_;
   std::optional<PhyLocation> out_phy_reg_;
-  std::optional<int> out_ind_base_vreg_;
-  std::optional<int> out_ind_index_vreg_;
+  std::optional<uint32_t> out_ind_base_vreg_;
+  std::optional<uint32_t> out_ind_index_vreg_;
   std::optional<int32_t> out_ind_offset_;
   bool out_ind_no_index_{false};
   std::vector<InputMatch> inputs_;

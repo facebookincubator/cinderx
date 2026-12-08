@@ -5,6 +5,7 @@
 #include "cinderx/Common/containers.h"
 #include "cinderx/Jit/lir/block.h"
 
+#include <cstdint>
 #include <deque>
 #include <string>
 #include <vector>
@@ -25,7 +26,11 @@ class Function {
   explicit Function(const hir::Function* hir_func = nullptr);
 
   // Allocate a new ID for a basic block or an instruction.
-  int allocateId();
+  uint32_t allocateId();
+
+  // Set the next ID to return from allocateId().  Only meant to be used by the
+  // LIR parser.
+  void setNextId(uint32_t id);
 
   // Deep copy function into dest_func.
   // Insert the blocks between prev_bb and next_bb.
@@ -129,7 +134,7 @@ class Function {
   BasicBlock* resume_entry_block_{nullptr};
 
   // The next id to assign to a BasicBlock or Instruction.
-  int next_id_{0};
+  uint32_t next_id_{0};
 
   // Debug annotation map: instruction → label string for CINDERX_JIT_DUMP_ASM.
   UnorderedMap<const Instruction*, std::string> annotations_;

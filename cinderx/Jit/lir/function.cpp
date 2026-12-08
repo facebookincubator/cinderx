@@ -16,7 +16,7 @@ using CopiedEdgeMap =
 
 // Helper for copyOperand.
 void copyIndirect(
-    UnorderedMap<Operand*, int>& instr_refs,
+    UnorderedMap<Operand*, uint32_t>& instr_refs,
     Operand* dest_op,
     MemoryIndirect* source_op) {
   auto base = source_op->getBaseRegOperand();
@@ -61,8 +61,8 @@ void copyIndirect(
 // Helper for copyOperand.
 // Assume that type and data type are already be set.
 void copyOperand(
-    UnorderedMap<int, BasicBlock*>& block_index_map,
-    UnorderedMap<Operand*, int>& instr_refs,
+    UnorderedMap<BlockId, BasicBlock*>& block_index_map,
+    UnorderedMap<Operand*, uint32_t>& instr_refs,
     Operand* operand,
     Operand* operand_copy) {
   switch (operand->type()) {
@@ -102,8 +102,8 @@ void copyOperand(
 
 // Helper for deepCopyBasicBlocks.
 std::unique_ptr<Operand> copyInput(
-    UnorderedMap<int, BasicBlock*>& block_index_map,
-    UnorderedMap<Operand*, int>& instr_refs,
+    UnorderedMap<BlockId, BasicBlock*>& block_index_map,
+    UnorderedMap<Operand*, uint32_t>& instr_refs,
     Operand* input,
     Instruction* instr_copy) {
   auto input_copy = std::make_unique<Operand>(instr_copy);
@@ -118,8 +118,8 @@ std::unique_ptr<Operand> copyInput(
 
 // Helper for deepCopyBasicBlocks.
 void connectLinkedOperands(
-    UnorderedMap<int, Instruction*>& output_index_map_,
-    UnorderedMap<Operand*, int>& instr_refs_) {
+    UnorderedMap<uint32_t, Instruction*>& output_index_map_,
+    UnorderedMap<Operand*, uint32_t>& instr_refs_) {
   for (auto& [operand, instr_index] : instr_refs_) {
     auto instr = map_get_strict(output_index_map_, instr_index);
     operand->setLinkedInstr(instr);
@@ -131,10 +131,10 @@ void connectLinkedOperands(
 // Copies the instructions and successors from src_blocks.
 void deepCopyBasicBlocks(
     const std::vector<BasicBlock*>& src_blocks,
-    UnorderedMap<int, BasicBlock*>& block_index_map_,
+    UnorderedMap<BlockId, BasicBlock*>& block_index_map_,
     const hir::Instr* origin) {
-  UnorderedMap<int, Instruction*> output_index_map;
-  UnorderedMap<Operand*, int> instr_refs;
+  UnorderedMap<uint32_t, Instruction*> output_index_map;
+  UnorderedMap<Operand*, uint32_t> instr_refs;
   CopiedEdgeMap copied_edges;
 
   for (auto bb : src_blocks) {
@@ -193,8 +193,13 @@ void deepCopyBasicBlocks(
 
 Function::Function(const hir::Function* hir_func) : hir_func_{hir_func} {}
 
-int Function::allocateId() {
+uint32_t Function::allocateId() {
+  JIT_CHECK(next_id_ != kInvalidId, "LIR ID space exhausted");
   return next_id_++;
+}
+
+void Function::setNextId(uint32_t id) {
+  next_id_ = id;
 }
 
 Function::CopyResult Function::copyFrom(
@@ -207,7 +212,7 @@ Function::CopyResult Function::copyFrom(
       "prev_bb should only have 1 successor which should be next_bb.");
   const size_t next_bb_incoming_slot = prev_bb->outgoingEdge(0).incomingSlot();
 
-  UnorderedMap<int, BasicBlock*> block_index_map;
+  UnorderedMap<BlockId, BasicBlock*> block_index_map;
 
   // Initialize the basic blocks.
   for (auto bb : src_func->basicBlocks()) {

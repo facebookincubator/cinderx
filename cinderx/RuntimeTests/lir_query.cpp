@@ -24,7 +24,7 @@ std::optional<uintptr_t> immOrMemoryAddress(const Operand& operand) {
   return std::nullopt;
 }
 
-bool isLinkedVreg(const Operand& operand, int id) {
+bool isLinkedVreg(const Operand& operand, uint32_t id) {
   if (!operand.isLinked()) {
     return false;
   }
@@ -68,7 +68,7 @@ Query& Query::outType(DataType dt) {
   out_type_ = dt;
   return *this;
 }
-Query& Query::outVreg(int id) {
+Query& Query::outVreg(uint32_t id) {
   out_vreg_ = id;
   return *this;
 }
@@ -77,9 +77,9 @@ Query& Query::outPhyReg(PhyLocation reg) {
   return *this;
 }
 Query& Query::outInd(
-    int base_vreg,
+    uint32_t base_vreg,
     int32_t offset,
-    std::optional<int> index_vreg,
+    std::optional<uint32_t> index_vreg,
     DataType dt) {
   outType(dt);
   outIndBaseVreg(base_vreg);
@@ -91,14 +91,14 @@ Query& Query::outInd(
   }
   return *this;
 }
-Query& Query::outInd(int base_vreg, int32_t offset, DataType dt) {
+Query& Query::outInd(uint32_t base_vreg, int32_t offset, DataType dt) {
   return outInd(base_vreg, offset, std::nullopt, dt);
 }
-Query& Query::outIndBaseVreg(int id) {
+Query& Query::outIndBaseVreg(uint32_t id) {
   out_ind_base_vreg_ = id;
   return *this;
 }
-Query& Query::outIndIndexVreg(int id) {
+Query& Query::outIndIndexVreg(uint32_t id) {
   out_ind_index_vreg_ = id;
   out_ind_no_index_ = false;
   return *this;
@@ -130,7 +130,7 @@ Query& Query::inAddr(size_t index, uintptr_t addr) {
   input(index).addr = addr;
   return *this;
 }
-Query& Query::inVreg(size_t index, int id) {
+Query& Query::inVreg(size_t index, uint32_t id) {
   input(index).vreg = id;
   return *this;
 }

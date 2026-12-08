@@ -93,6 +93,19 @@ TEST(LIRInstructionTest, RejectsInputCountAboveUint32BeforeAllocation) {
   }
 }
 
+TEST(LIRFunctionTest, AllocatesUint32IdsAndRejectsExhaustion) {
+  Function function;
+  function.setNextId(uint32_t{1} << 31);
+  BasicBlock* block = function.allocateBasicBlock();
+  Instruction* instruction = block->allocateInstr(Opcode::kNop, nullptr);
+  EXPECT_EQ(block->id(), uint32_t{1} << 31);
+  EXPECT_EQ(instruction->id(), (uint32_t{1} << 31) + 1);
+
+  function.setNextId(kInvalidId - 1);
+  EXPECT_EQ(function.allocateId(), kInvalidId - 1);
+  EXPECT_DEATH(function.allocateId(), "LIR ID space exhausted");
+}
+
 TEST(LIRTypeTest, DataTypeByteShift) {
   EXPECT_EQ(byteShift(DataType::k8bit), 0);
   EXPECT_EQ(byteShift(DataType::k16bit), 1);
@@ -392,6 +405,37 @@ TEST(LIRBlockTest, PhiInputsMustBeValues) {
 
   Instruction* branch = block->allocateInstr(Opcode::kBranch, nullptr);
   EXPECT_EQ(branch->allocateLabelInput(block)->getBasicBlock(), block);
+}
+
+TEST(LIRFunctionTest, CopyFromSupportsIdsAboveIntMax) {
+  Function source;
+  source.setNextId(uint32_t{1} << 31);
+  BasicBlock* entry = source.allocateBasicBlock();
+  BasicBlock* exit = source.allocateBasicBlock();
+  entry->addSuccessor(exit);
+  Instruction* value =
+      entry->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, lir::Imm{42});
+  entry->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, VReg{value});
+  entry->allocateInstr(Opcode::kBranch, nullptr, Lbl{exit});
+
+  Function destination;
+  destination.setNextId((uint32_t{1} << 31) + 100);
+  BasicBlock* previous = destination.allocateBasicBlock();
+  BasicBlock* next = destination.allocateBasicBlock();
+  previous->addSuccessor(next);
+  destination.copyFrom(&source, previous, next, nullptr);
+
+  BasicBlock* copied_entry = previous->successors().front();
+  BasicBlock* copied_exit = copied_entry->successors().front();
+  Instruction* copied_value = copied_entry->getFirstInstr();
+  Instruction* copied_use =
+      std::next(copied_entry->instructions().begin())->get();
+  EXPECT_EQ(copied_value->getInput(0)->getConstant(), 42);
+  EXPECT_EQ(copied_use->getInput(0)->getLinkedInstr(), copied_value);
+  EXPECT_NE(copied_value->id(), value->id());
+  EXPECT_EQ(
+      copied_entry->getLastInstr()->getInput(0)->getBasicBlock(), copied_exit);
+  EXPECT_EQ(copied_exit->successors().front(), next);
 }
 
 TEST(LIRFunctionTest, CopyFromPreservesPhiValuesAcrossEdgeReordering) {
