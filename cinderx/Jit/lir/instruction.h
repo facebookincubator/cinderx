@@ -2,10 +2,12 @@
 
 #pragma once
 
+#include "cinderx/Common/bounded_vector.h"
 #include "cinderx/Common/define.h"
 #include "cinderx/Jit/lir/operand.h"
 #include "cinderx/Jit/lir/ops.h"
 
+#include <cstdint>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -60,9 +62,9 @@ class Instruction {
   const hir::Instr* origin() const;
 
   // Get the number of inputs passed into this instruction.
-  size_t getNumInputs() const;
+  uint32_t getNumInputs() const;
 
-  size_t numPhiInputs() const;
+  uint32_t numPhiInputs() const;
   BasicBlock* phiPredecessor(size_t index) const;
   Operand* phiInput(size_t index);
   const Operand* phiInput(size_t index) const;
@@ -281,7 +283,7 @@ class Instruction {
   Operand output_;
   BasicBlock* basic_block_;
   const hir::Instr* origin_;
-  std::vector<std::unique_ptr<Operand>> inputs_;
+  BoundedVector<std::unique_ptr<Operand>> inputs_;
 };
 
 // Kind of condition that a Guard instruction will execute.

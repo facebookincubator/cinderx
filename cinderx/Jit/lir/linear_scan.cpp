@@ -606,9 +606,7 @@ void LinearScanAllocator::calculateLiveIntervals() {
       // call rewriting splits operands into separate Move instructions, the
       // last operand becomes the chronologically last Move, which is the
       // correct one to carry lastUse for spill-deletion decisions.
-      size_t num_inputs = instr->getNumInputs();
-      for (size_t i = 0; i < num_inputs; ++i) {
-        size_t idx = num_inputs - i - 1;
+      for (uint32_t idx = instr->getNumInputs(); idx-- > 0;) {
         const Operand* opnd = instr->getInput(idx);
         if (!opnd->isVreg() && !opnd->isInd()) {
           continue;

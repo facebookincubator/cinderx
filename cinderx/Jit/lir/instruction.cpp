@@ -67,13 +67,13 @@ const hir::Instr* Instruction::origin() const {
   return origin_;
 }
 
-size_t Instruction::getNumInputs() const {
-  return inputs_.size();
+uint32_t Instruction::getNumInputs() const {
+  return static_cast<uint32_t>(inputs_.size());
 }
 
-size_t Instruction::numPhiInputs() const {
+uint32_t Instruction::numPhiInputs() const {
   JIT_CHECK(isPhi(), "Instruction is not a phi");
-  return inputs_.size();
+  return getNumInputs();
 }
 
 BasicBlock* Instruction::phiPredecessor(size_t index) const {
@@ -153,6 +153,7 @@ void Instruction::compactPhiInputs(const std::vector<bool>& keep) {
 }
 
 void Instruction::setNumInputs(size_t n) {
+  JIT_CHECK(n <= UINT32_MAX, "LIR input count exceeds uint32_t");
   inputs_.resize(n);
 }
 

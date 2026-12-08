@@ -81,6 +81,18 @@ TEST(LIRFrameInitTest, JitMarkerPreservesOtherFlags) {
 }
 #endif
 
+TEST(LIRInstructionTest, RejectsInputCountAboveUint32BeforeAllocation) {
+  Function function;
+  auto* block = function.allocateBasicBlock();
+  auto* instruction = block->allocateInstr(Opcode::kCall, nullptr);
+
+  if constexpr (sizeof(size_t) > sizeof(uint32_t)) {
+    constexpr size_t count = uint64_t{1} << 32;
+    EXPECT_DEATH(
+        instruction->setNumInputs(count), "LIR input count exceeds uint32_t");
+  }
+}
+
 TEST(LIRTypeTest, DataTypeByteShift) {
   EXPECT_EQ(byteShift(DataType::k8bit), 0);
   EXPECT_EQ(byteShift(DataType::k16bit), 1);
