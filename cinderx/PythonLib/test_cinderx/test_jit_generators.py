@@ -8,6 +8,7 @@ import gc
 import inspect
 import sys
 import threading
+import traceback
 import types
 import unittest
 import weakref
@@ -76,6 +77,27 @@ class GeneratorsTest(unittest.TestCase):
         with self.assertRaises(StopIteration) as exc:
             g.send(None)
         self.assertEqual(exc.exception.value, 10)
+
+    def test_genexpr_non_iterable_raises(self) -> None:
+        # Since 3.15, a generator expression calls iter() on its first
+        # iterable inside its own code, before RETURN_GENERATOR, so the JIT'd
+        # genexpr raises (and deopts) before its initial yield.
+        def make(it):
+            return (x for x in it)
+
+        code = next(c for c in make.__code__.co_consts if isinstance(c, types.CodeType))
+        genexpr = cinder_support.failUnlessJITCompiled(
+            types.FunctionType(code, globals())
+        )
+        for _ in range(2):
+            try:
+                list(genexpr(1))
+            except TypeError as e:
+                names = [frame.name for frame in traceback.extract_tb(e.__traceback__)]
+            else:
+                self.fail("Expected TypeError")
+            self.assertEqual(names[-1], "<genexpr>")
+            self.assertEqual(list(genexpr(iter([1, 2]))), [1, 2])
 
     @cinder_support.failUnlessJITCompiled
     def _f5(

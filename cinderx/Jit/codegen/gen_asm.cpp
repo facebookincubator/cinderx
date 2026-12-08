@@ -331,6 +331,28 @@ PyObject* handleRaiseUnhandled(
   return nullptr;
 }
 
+// A JIT generator allocates its generator object and frame in its prologue,
+// but the frame is only linked into the thread state when the generator is
+// first resumed. Code before the initial yield, such as the `GET_ITER` that
+// 3.15+ generator expressions run before `RETURN_GENERATOR`, can still deopt.
+// Link the not-yet-started generator's frame on top of its caller, where the
+// interpreter has it at that point, so it is the frame that gets reified and
+// resumed.
+_PyInterpreterFrame* linkUnstartedGeneratorFrame(
+    PyThreadState* tstate,
+    uintptr_t frame_base,
+    _PyInterpreterFrame* caller) {
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
+  PyGenObject* gen = reinterpret_cast<GenDataFooter*>(frame_base)->gen;
+  if (gen->gi_frame_state != FRAME_CREATED) {
+    return caller;
+  }
+  _PyInterpreterFrame* frame = generatorFrame(gen);
+  frame->previous = caller;
+  setCurrentFrame(tstate, frame);
+  return frame;
+}
+
 PyObject* resumeInInterpreter(
     const uint64_t* regs,
     CodeRuntime* code_runtime,
@@ -349,6 +371,9 @@ PyObject* resumeInInterpreter(
   const auto config =
       FrameBaseConfig::getConfig(code_runtime->code()->co_flags);
   const uintptr_t frame_base = regs[config.frameBase().loc];
+  if (code_runtime->code()->co_flags & kCoFlagsAnyGenerator) {
+    frame = linkUnstartedGeneratorFrame(tstate, frame_base, frame);
+  }
 
   size_t linked = deepestLinkedDepth(
       frame_base, deopt_meta, deopt_meta.inline_depth(), frame);
