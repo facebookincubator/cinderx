@@ -1588,6 +1588,43 @@ class ImportTests(unittest.TestCase):
 
         self.addCleanup(restore)
 
+    @unittest.skipIf(sys.version_info < (3, 15), "lazy imports (PEP 810) are 3.15+")
+    def test_module_attr_holding_lazy_import(self) -> None:
+        # A lazy import in a module's dict is only resolved by the module's
+        # getattr; the JIT's module attribute caches must not hand out the
+        # unresolved proxy, for plain loads or method-style calls. Like the
+        # interpreter, the load replaces the proxy in the module dict, and
+        # later loads see the imported object.
+        class Thing:
+            pass
+
+        dep_name = "_cinderx_jit_lazy_attr_dep"
+        cases = [("load_attr", "mod.Thing"), ("call_attr", "mod.Thing()")]
+        funcs = {}
+        mods = {}
+        for name, expr in cases:
+            mod = types.ModuleType(f"_cinderx_jit_lazy_attr_{name}")
+            mods[name] = mod
+            exec(f"lazy from {dep_name} import Thing", mod.__dict__)
+            self.assertEqual(type(mod.__dict__["Thing"]).__name__, "lazy_import")
+            namespace: dict[str, Any] = {
+                "__builtins__": builtins.__dict__,
+                "__name__": __name__,
+                "mod": mod,
+            }
+            exec(f"def {name}():\n    return {expr}\n", namespace, namespace)
+            funcs[name] = namespace[name]
+            self.assertTrue(force_compile(funcs[name]))
+
+        dep = types.ModuleType(dep_name)
+        dep.__dict__["Thing"] = Thing
+        self._install_module(dep_name, dep)
+        for _ in range(2):
+            self.assertIs(funcs["load_attr"](), Thing)
+            self.assertIsInstance(funcs["call_attr"](), Thing)
+        for mod in mods.values():
+            self.assertIs(mod.__dict__["Thing"], Thing)
+
     def _make_import_name(
         self, module_name: str, return_expr: str = "imported"
     ) -> Callable[[], object]:

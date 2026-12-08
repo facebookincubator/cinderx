@@ -5,6 +5,10 @@
 #include "internal/pycore_long.h"
 #include "internal/pycore_object.h"
 
+#if PY_VERSION_HEX >= 0x030F0000
+#include "internal/pycore_lazyimportobject.h" // PyLazyImport_CheckExact
+#endif
+
 #include "cinderx/Common/compiler.h"
 #include "cinderx/Common/containers.h"
 #include "cinderx/Common/dict.h"
@@ -3153,6 +3157,15 @@ static std::pair<BorrowedRef<PyDictObject>, Ref<>> getModuleDictAndAttribute(
     // left null on miss or error; errors remain represented by the exception
     // state.
     PyDict_GetItemRef(dict, name, &value);
+#if PY_VERSION_HEX >= 0x030F0000
+    // A lazy import (PEP 810) in the module dict is only resolved by the
+    // module's getattr, which also replaces it in the dict, so leave it to the
+    // generic path.
+    if (value != nullptr && PyLazyImport_CheckExact(value)) {
+      Py_DECREF(value);
+      return {nullptr, nullptr};
+    }
+#endif
     return {dict, Ref<>::steal(value)};
 #else
     PyObject* value = PyDict_GetItemWithError(dict, name);
