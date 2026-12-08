@@ -9,6 +9,8 @@
 #include "cinderx/Jit/lir/function.h"
 #include "cinderx/Jit/lir/linear_scan.h"
 #include "cinderx/Jit/lir/operand.h"
+#include "cinderx/Jit/lir/postalloc.h"
+#include "cinderx/Jit/lir/printer.h"
 #include "cinderx/Jit/lir/spill_alloc.h"
 #include "cinderx/RuntimeTests/lir_query.h"
 
@@ -424,6 +426,60 @@ TEST_F(LinearScanAllocatorTest, RegAllocation) {
   }
 }
 
+TEST_F(
+    LinearScanAllocatorTest,
+    LastUsesDistinguishInstructionsAndRepeatedInputs) {
+  Function function;
+  BasicBlock* block = function.allocateBasicBlock();
+  Instruction* value =
+      block->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, Imm{42});
+  Instruction* first = block->allocateInstr(
+      Opcode::kCall, nullptr, Imm{0}, VReg{value}, VReg{value});
+  Instruction* last = block->allocateInstr(
+      Opcode::kCall, nullptr, Imm{0}, VReg{value}, VReg{value});
+
+  LinearScanAllocator allocator(&function);
+  allocator.run();
+  LastUses last_uses{allocator.takeLastUses()};
+
+  EXPECT_FALSE(last_uses.contains({first->id(), 1}));
+  EXPECT_FALSE(last_uses.contains({first->id(), 2}));
+  EXPECT_FALSE(last_uses.contains({last->id(), 1}));
+  EXPECT_TRUE(last_uses.contains({last->id(), 2}));
+  EXPECT_TRUE(allocator.takeLastUses().empty());
+}
+
+TEST_F(LinearScanAllocatorTest, LastUsesPreserveSeparateBranchEndpoints) {
+  Function function;
+  auto* entry = function.allocateBasicBlock();
+  auto* left = function.allocateBasicBlock();
+  auto* right = function.allocateBasicBlock();
+  auto* exit = function.allocateBasicBlock();
+  auto* value =
+      entry->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, Imm{42});
+  auto* condition =
+      entry->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, Imm{1});
+  auto* earlier =
+      entry->allocateInstr(Opcode::kCall, nullptr, Imm{0}, VReg{value});
+  entry->allocateInstr(Opcode::kCondBranch, nullptr, VReg{condition});
+  entry->addSuccessor(left);
+  entry->addSuccessor(right);
+  auto* left_use =
+      left->allocateInstr(Opcode::kCall, nullptr, Imm{0}, VReg{value});
+  left->allocateInstr(Opcode::kReturn, nullptr);
+  left->addSuccessor(exit);
+  auto* right_use =
+      right->allocateInstr(Opcode::kCall, nullptr, Imm{0}, VReg{value});
+  right->allocateInstr(Opcode::kReturn, nullptr);
+  right->addSuccessor(exit);
+  LinearScanAllocator allocator(&function);
+  allocator.run();
+  LastUses last_uses{allocator.takeLastUses()};
+  EXPECT_FALSE(last_uses.contains({earlier->id(), 1}));
+  EXPECT_TRUE(last_uses.contains({left_use->id(), 1}));
+  EXPECT_TRUE(last_uses.contains({right_use->id(), 1}));
+}
+
 TEST_F(LinearScanAllocatorTest, RewriteSpilledMoveInputAsLoad) {
   auto function = std::make_unique<Function>();
   BasicBlock* block = function->allocateBasicBlock();
@@ -443,7 +499,7 @@ TEST_F(LinearScanAllocatorTest, RewriteSpilledMoveInputAsLoad) {
   interval.allocateTo(PhyLocation{-kPointerSize});
   LinearScanAllocator::IntervalMapping mapping{{source_id, &interval}};
 
-  allocator.rewriteInstrOneInput(move, 0, mapping, nullptr);
+  allocator.rewriteInstrOneInput(move, 0, mapping);
 
   EXPECT_TRUE(move->isLoad());
   EXPECT_TRUE(move->getInput(0)->isStack());

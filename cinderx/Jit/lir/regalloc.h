@@ -4,9 +4,19 @@
 
 #include "cinderx/Jit/codegen/arch.h"
 
+#include <cstdint>
+#include <type_traits>
+#include <vector>
+
 namespace cinderx::jit::lir {
 
-class Operand;
+struct UseSite {
+  uint32_t instruction;
+  uint32_t input;
+};
+
+static_assert(sizeof(UseSite) == 8);
+static_assert(std::is_trivial_v<UseSite>);
 
 // Abstract interface for a register allocator.
 //
@@ -19,6 +29,10 @@ class RegisterAllocator {
 
   // Run register allocation, rewriting the function's LIR in place.
   virtual void run() = 0;
+
+  virtual std::vector<UseSite> takeLastUses() {
+    return {};
+  }
 
   // The set of physical registers modified by the allocated function.
   virtual codegen::PhyRegisterSet getChangedRegs() const = 0;

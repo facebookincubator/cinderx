@@ -362,7 +362,6 @@ TEST(LIRBlockTest, AddPhiInputUsesIncomingSlot) {
       second->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, lir::Imm{20});
   auto moved_value = second_value->removeInput(0);
   auto* moved_value_ptr = moved_value.get();
-  moved_value_ptr->setLastUse();
 
   Instruction* phi = join->allocateInstr(Opcode::kPhi, nullptr, OutVReg{});
   EXPECT_EQ(phi->getNumInputs(), 1);
@@ -375,7 +374,6 @@ TEST(LIRBlockTest, AddPhiInputUsesIncomingSlot) {
   EXPECT_EQ(phi->phiInput(0), nullptr);
   EXPECT_EQ(phi->phiInput(1), moved_value_ptr);
   EXPECT_EQ(moved_value_ptr->instr(), phi);
-  EXPECT_TRUE(moved_value_ptr->isLastUse());
   EXPECT_EQ(phi->phiPredecessor(0), first);
   EXPECT_EQ(phi->phiPredecessor(1), second);
 

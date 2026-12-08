@@ -9,11 +9,73 @@
 #include "cinderx/Jit/lir/operand.h"
 #include "cinderx/Jit/lir/printer.h"
 
+#include <algorithm>
 #include <optional>
 
 using namespace cinderx::jit::codegen;
 
 namespace cinderx::jit::lir {
+
+namespace {
+
+uint64_t useSiteKey(UseSite use) {
+  return (uint64_t{use.instruction} << 32) | use.input;
+}
+
+bool useSiteLess(UseSite lhs, UseSite rhs) {
+  return useSiteKey(lhs) < useSiteKey(rhs);
+}
+
+bool sameUseSite(UseSite lhs, UseSite rhs) {
+  return useSiteKey(lhs) == useSiteKey(rhs);
+}
+
+} // namespace
+
+LastUses::LastUses(std::vector<UseSite> uses) : uses_(std::move(uses)) {
+  std::ranges::sort(uses_, useSiteLess);
+  uses_.erase(
+      std::unique(uses_.begin(), uses_.end(), sameUseSite), uses_.end());
+}
+
+bool LastUses::contains(UseSite use) const {
+  return std::ranges::binary_search(uses_, use, useSiteLess);
+}
+
+void LastUses::transfer(UseSite source, UseSite dest) {
+  auto source_iter = std::ranges::lower_bound(uses_, source, useSiteLess);
+  if (source_iter == uses_.end() || !sameUseSite(*source_iter, source)) {
+    return;
+  }
+  auto dest_iter = std::ranges::lower_bound(uses_, dest, useSiteLess);
+  if (dest_iter != uses_.end() && sameUseSite(*dest_iter, dest)) {
+    if (dest_iter != source_iter) {
+      uses_.erase(source_iter);
+    }
+    return;
+  }
+  *source_iter = dest;
+  if (dest_iter > source_iter) {
+    std::rotate(source_iter, source_iter + 1, dest_iter);
+  } else {
+    std::rotate(dest_iter, source_iter, source_iter + 1);
+  }
+}
+
+void LastUses::swapInputs(
+    uint32_t instruction,
+    uint32_t first,
+    uint32_t second) {
+  UseSite first_use{instruction, first};
+  UseSite second_use{instruction, second};
+  bool first_is_last = contains(first_use);
+  bool second_is_last = contains(second_use);
+  if (first_is_last != second_is_last) {
+    transfer(
+        first_is_last ? first_use : second_use,
+        first_is_last ? second_use : first_use);
+  }
+}
 
 namespace {
 
@@ -32,7 +94,7 @@ RewriteResult removePhiInstructions(instr_iter_t instr_iter) {
 // Insert a store from an operand to a memory location given by base + index.
 // This function handles cases where operand is a >32-bit immediate and operand
 // is a stack location.
-void insertMoveToMemoryLocation(
+Instruction* insertMoveToMemoryLocation(
     BasicBlock* block,
     instr_iter_t instr_iter,
     PhyLocation base,
@@ -62,7 +124,7 @@ void insertMoveToMemoryLocation(
           OutInd{base, index, data_type},
           Imm{constant, data_type});
     }
-    return;
+    return nullptr;
   }
 
   if (operand->isReg()) {
@@ -72,7 +134,7 @@ void insertMoveToMemoryLocation(
         Opcode::kStore,
         OutInd{base, index, data_type},
         PhyReg{loc, data_type});
-    return;
+    return nullptr;
   }
 
   // When the operand is a double spilled to the stack, use k64bit for the GP
@@ -82,13 +144,14 @@ void insertMoveToMemoryLocation(
       data_type == DataType::kDouble ? DataType::k64bit : data_type;
 
   PhyLocation loc = operand->getStackSlot();
-  block->allocateInstrBefore(
+  auto* load = block->allocateInstrBefore(
       instr_iter, Opcode::kLoad, OutPhyReg{temp, scratch_data_type}, Stk{loc});
   block->allocateInstrBefore(
       instr_iter,
       Opcode::kStore,
       OutInd{base, index, scratch_data_type},
       PhyReg{temp, scratch_data_type});
+  return load;
 }
 
 #if defined(CINDER_AARCH64)
@@ -308,32 +371,55 @@ void pairAdjacentMemoryOps(
 }
 #endif
 
-// Copy the last-use bit to an operand that is replacing another.
-void syncLastUse(Operand* new_operand, const Operand* existing_operand) {
-  if (existing_operand->isLastUse()) {
-    new_operand->setLastUse();
-  }
+} // namespace
+
+void PostRegAllocRewrite::transferLastUse(
+    Instruction* source,
+    uint32_t source_input,
+    Instruction* dest,
+    uint32_t dest_input) {
+  last_uses_.transfer({source->id(), source_input}, {dest->id(), dest_input});
+}
+
+void PostRegAllocRewrite::moveInput(
+    Instruction* dest,
+    Instruction* source,
+    uint32_t input) {
+  transferLastUse(source, input, dest, dest->getNumInputs());
+  dest->appendInput(source->releaseInput(input));
 }
 
 // Lower call operands according to the platform ABI. For C variadic calls,
 // first_variadic_input identifies the first unnamed argument after the fixed
 // argument count is removed; some ABIs need only its presence.
-int rewriteRegularFunction(
+int PostRegAllocRewrite::rewriteRegularFunction(
     instr_iter_t instr_iter,
     int base_offset,
-    std::optional<size_t> first_variadic_input = std::nullopt) {
+    std::optional<size_t> first_variadic_input) {
   auto instr = instr_iter->get();
   auto block = instr->basicBlock();
 
   auto num_inputs = instr->getNumInputs();
   int stack_arg_size = kShadowSpaceSize;
 
+  auto store_argument = [&](uint32_t input, int offset) {
+    Instruction* load = insertMoveToMemoryLocation(
+        block,
+        instr_iter,
+        arch::reg_stack_pointer_loc,
+        offset,
+        instr->getInput(input));
+    if (load != nullptr) {
+      transferLastUse(instr, input, load, 0);
+    }
+  };
+
 #ifdef _WIN32
   // Windows x64: GP and FP arguments share the same 4 positional slots.
   // Position 0 → RCX or XMM0, position 1 → RDX or XMM1, etc.
   size_t arg_pos = 0;
 
-  for (size_t i = 1; i < num_inputs; i++) {
+  for (uint32_t i = 1; i < num_inputs; i++) {
     auto operand = instr->getInput(i);
     bool operand_imm = operand->isImm();
 
@@ -353,7 +439,7 @@ int rewriteRegularFunction(
               Opcode::kLoad,
               OutPhyReg(FP_ARGUMENT_REGS[arg_pos], Operand::kDouble),
               Stk{loc, Operand::kDouble});
-          syncLastUse(load->getInput(0), operand);
+          transferLastUse(instr, i, load, 0);
           instr->releaseInput(i);
         } else {
           auto move = block->allocateInstrBefore(instr_iter, Opcode::kMove);
@@ -363,7 +449,7 @@ int rewriteRegularFunction(
           if (operand_imm) {
             move->allocatePhyRegisterInput(arch::reg_scratch_0_loc);
           } else {
-            move->appendInput(instr->releaseInput(i));
+            moveInput(move, instr, i);
           }
         }
         // Win64 duplicates every FP register argument for a variadic callee,
@@ -384,23 +470,18 @@ int rewriteRegularFunction(
               Opcode::kLoad,
               OutPhyReg(ARGUMENT_REGS[arg_pos], dt),
               Stk{loc, dt});
-          syncLastUse(load->getInput(0), operand);
+          transferLastUse(instr, i, load, 0);
           instr->releaseInput(i);
         } else {
           auto move = block->allocateInstrBefore(instr_iter, Opcode::kMove);
           move->output()->setPhyRegister(ARGUMENT_REGS[arg_pos]);
           move->output()->setDataType(operand->dataType());
-          move->appendInput(instr->releaseInput(i));
+          moveInput(move, instr, i);
         }
       }
       arg_pos++;
     } else {
-      insertMoveToMemoryLocation(
-          block,
-          instr_iter,
-          arch::reg_stack_pointer_loc,
-          stack_arg_size,
-          operand);
+      store_argument(i, stack_arg_size);
       stack_arg_size += sizeof(void*);
     }
   }
@@ -409,7 +490,7 @@ int rewriteRegularFunction(
   size_t arg_reg = 0;
   size_t fp_arg_reg = 0;
 
-  for (size_t i = 1; i < num_inputs; i++) {
+  for (uint32_t i = 1; i < num_inputs; i++) {
     auto operand = instr->getInput(i);
     bool operand_imm = operand->isImm();
 
@@ -417,12 +498,7 @@ int rewriteRegularFunction(
       // Apple AArch64 passes unnamed arguments on the stack even when argument
       // registers remain available.
       if (first_variadic_input.has_value() && i >= *first_variadic_input) {
-        insertMoveToMemoryLocation(
-            block,
-            instr_iter,
-            arch::reg_stack_pointer_loc,
-            base_offset + stack_arg_size,
-            operand);
+        store_argument(i, base_offset + stack_arg_size);
         stack_arg_size += sizeof(void*);
         continue;
       }
@@ -444,7 +520,7 @@ int rewriteRegularFunction(
               Opcode::kLoad,
               OutPhyReg(FP_ARGUMENT_REGS[fp_arg_reg++], Operand::kDouble),
               Stk{loc, Operand::kDouble});
-          syncLastUse(load->getInput(0), operand);
+          transferLastUse(instr, i, load, 0);
           // Release original stack input (keep vector size stable)
           instr->releaseInput(i);
         } else {
@@ -455,16 +531,11 @@ int rewriteRegularFunction(
           if (operand_imm) {
             move->allocatePhyRegisterInput(arch::reg_scratch_0_loc);
           } else {
-            move->appendInput(instr->releaseInput(i));
+            moveInput(move, instr, i);
           }
         }
       } else {
-        insertMoveToMemoryLocation(
-            block,
-            instr_iter,
-            arch::reg_stack_pointer_loc,
-            base_offset + stack_arg_size,
-            operand);
+        store_argument(i, base_offset + stack_arg_size);
         stack_arg_size += sizeof(void*);
       }
       continue;
@@ -479,13 +550,13 @@ int rewriteRegularFunction(
             Opcode::kLoad,
             OutPhyReg(ARGUMENT_REGS[arg_reg++], dt),
             Stk{loc, dt});
-        syncLastUse(load->getInput(0), operand);
+        transferLastUse(instr, i, load, 0);
         instr->releaseInput(i);
       } else {
         auto move = block->allocateInstrBefore(instr_iter, Opcode::kMove);
         move->output()->setPhyRegister(ARGUMENT_REGS[arg_reg++]);
         move->output()->setDataType(operand->dataType());
-        move->appendInput(instr->releaseInput(i));
+        moveInput(move, instr, i);
       }
     } else {
 #if defined(CINDER_AARCH64)
@@ -506,12 +577,7 @@ int rewriteRegularFunction(
       }
 #endif
 
-      insertMoveToMemoryLocation(
-          block,
-          instr_iter,
-          arch::reg_stack_pointer_loc,
-          base_offset + stack_arg_size,
-          operand);
+      store_argument(i, base_offset + stack_arg_size);
       stack_arg_size += sizeof(void*);
     }
   }
@@ -535,7 +601,9 @@ int rewriteRegularFunction(
   return stack_arg_size;
 }
 
-int rewriteCVarArgCall(instr_iter_t instr_iter, int base_offset) {
+int PostRegAllocRewrite::rewriteCVarArgCall(
+    instr_iter_t instr_iter,
+    int base_offset) {
   auto instr = instr_iter->get();
   JIT_THROW_IF(
       instr->getNumInputs() < 2 || !instr->getInput(1)->isImm(),
@@ -550,6 +618,9 @@ int rewriteCVarArgCall(instr_iter_t instr_iter, int base_offset) {
 
   // The fixed argument count is metadata retained through register allocation;
   // remove it before lowering the remaining operands as a regular call.
+  for (uint32_t input = 2; input < instr->getNumInputs(); input++) {
+    transferLastUse(instr, input, instr, input - 1);
+  }
   instr->removeInput(1);
   return rewriteRegularFunction(instr_iter, base_offset, fixed_arg_count + 1);
 }
@@ -558,7 +629,8 @@ int rewriteCVarArgCall(instr_iter_t instr_iter, int base_offset) {
 //   - move function arguments to the right registers.
 //   - handle special cases such as rt::call, rt::invokeMethod,
 //   rt::getMethod, etc.
-RewriteResult rewriteCallInstrs(instr_iter_t instr_iter, Environ* env) {
+RewriteResult PostRegAllocRewrite::rewriteCallInstrs(instr_iter_t instr_iter) {
+  auto* env = environment();
   auto instr = instr_iter->get();
   // Call arguments are placed at SP+0, which is where the callee expects them
   // per the ABI. ReserveStack data is placed above (at SP+max_arg_buffer_size)
@@ -617,6 +689,8 @@ RewriteResult rewriteCallInstrs(instr_iter_t instr_iter, Environ* env) {
 
   return kChanged;
 }
+
+namespace {
 
 // Replaces the Zext and Sext instructions that aren't really extending
 // anything with plain Moves.
@@ -1117,7 +1191,10 @@ RewriteResult rewriteCondBranch(Function* function) {
   return changed ? kChanged : kUnchanged;
 }
 
-RewriteResult rewriteBinaryOpInstrs(instr_iter_t instr_iter) {
+} // namespace
+
+RewriteResult PostRegAllocRewrite::rewriteBinaryOpInstrs(
+    instr_iter_t instr_iter) {
   auto instr = instr_iter->get();
 
   // For a binary operation:
@@ -1164,6 +1241,7 @@ RewriteResult rewriteBinaryOpInstrs(instr_iter_t instr_iter) {
   if (out_reg == in1_reg) {
     instr->output()->setNone();
 
+    last_uses_.swapInputs(instr->id(), 0, 1);
     auto opnd0 = instr->removeInput(0);
     instr->appendInput(std::move(opnd0));
     return kChanged;
@@ -1171,6 +1249,8 @@ RewriteResult rewriteBinaryOpInstrs(instr_iter_t instr_iter) {
 
   return kUnchanged;
 }
+
+namespace {
 
 #if defined(CINDER_AARCH64)
 // AARCH64 only has 32-bit (W) and 64-bit (X) register operands. Rewrite 8-bit
@@ -1464,9 +1544,11 @@ bool insertMoveToRegister(
   return true;
 }
 
+} // namespace
+
 #if defined(CINDER_X86_64)
 // Rewrite division instructions to use correct registers.
-RewriteResult rewriteDivide(instr_iter_t instr_iter) {
+RewriteResult PostRegAllocRewrite::rewriteDivide(instr_iter_t instr_iter) {
   Instruction* instr = instr_iter->get();
   if (!instr->isDiv() && !instr->isDivUn()) {
     return kUnchanged;
@@ -1517,6 +1599,8 @@ RewriteResult rewriteDivide(instr_iter_t instr_iter) {
       dividend_lower->setDataType(DataType::k16bit);
     }
 
+    transferLastUse(instr, 1, move, 0);
+    transferLastUse(instr, 2, instr, 1);
     auto divisor_removed = instr->removeInput(2);
     auto div_lower_removed = instr->removeInput(1);
     move->appendInput(std::move(div_lower_removed));
@@ -1581,6 +1665,8 @@ RewriteResult rewriteDivide(instr_iter_t instr_iter) {
   return changed ? kChanged : kUnchanged;
 }
 #endif
+
+namespace {
 
 // record register-to-memory moves and map between them.
 class RegisterToMemoryMoves {
@@ -1650,9 +1736,12 @@ class RegisterToMemoryMoves {
   }
 };
 
+} // namespace
+
 // Replace memory input with register when possible within a basic block and
 // remove the unnecessary moves after the replacement.
-RewriteResult optimizeMoveSequence(BasicBlock* basicblock) {
+RewriteResult PostRegAllocRewrite::optimizeMoveSequence(
+    BasicBlock* basicblock) {
   auto changed = kUnchanged;
   RegisterToMemoryMoves registerMemoryMoves;
 
@@ -1672,15 +1761,16 @@ RewriteResult optimizeMoveSequence(BasicBlock* basicblock) {
       auto out_reg = instr->output()->isReg()
           ? instr->output()->getPhyRegister()
           : PhyLocation::REG_INVALID;
-      instr->foreachInputOperand([&](Operand* operand) {
+      for (uint32_t input = 0; input < instr->getNumInputs(); input++) {
+        auto* operand = instr->getInput(input);
         if (!operand->isStack()) {
-          return;
+          continue;
         }
 
         PhyLocation stack_slot = operand->getStackSlot();
         auto reg = registerMemoryMoves.getRegisterFromMemory(stack_slot);
         if (reg == PhyLocation::REG_INVALID || reg == out_reg) {
-          return;
+          continue;
         }
 
         Operand* opnd = operand;
@@ -1706,12 +1796,12 @@ RewriteResult optimizeMoveSequence(BasicBlock* basicblock) {
         changed = kChanged;
 
         // If this is the last use of the stack operand, remove the spill.
-        if (opnd->isLastUse()) {
+        if (last_uses_.contains({instr->id(), input})) {
           auto opt_iter = registerMemoryMoves.getInstrFromMemory(stack_slot);
           JIT_CHECK(opt_iter.has_value(), "There must be a def instruction.");
           basicblock->instructions().erase(*opt_iter);
         }
-      });
+      }
     }
 
     auto invalidateOperand = [&](const Operand* opnd) {
@@ -1746,15 +1836,22 @@ RewriteResult optimizeMoveSequence(BasicBlock* basicblock) {
   return changed;
 }
 
-} // namespace
+void PostRegAllocRewrite::run() {
+  Rewrite::run();
+  last_uses_ = LastUses{};
+}
 
 void PostRegAllocRewrite::registerRewrites() {
-  registerOneRewriteFunction(rewriteCallInstrs);
+  registerOneRewriteFunction(instruction_rewrite_t{[this](instr_iter_t instr) {
+    return rewriteCallInstrs(instr);
+  }});
   registerOneRewriteFunction(rewriteBitExtensionInstrs);
   registerOneRewriteFunction(rewriteBranchInstrs);
   registerOneRewriteFunction(rewriteLoadInstrs);
   registerOneRewriteFunction(rewriteCondBranch);
-  registerOneRewriteFunction(rewriteBinaryOpInstrs);
+  registerOneRewriteFunction(instruction_rewrite_t{[this](instr_iter_t instr) {
+    return rewriteBinaryOpInstrs(instr);
+  }});
   registerOneRewriteFunction(removePhiInstructions);
 
 #if defined(CINDER_X86_64)
@@ -1764,11 +1861,16 @@ void PostRegAllocRewrite::registerRewrites() {
   registerOneRewriteFunction(rewriteMemoryInputsToReg);
 #endif
 
-  registerOneRewriteFunction(optimizeMoveSequence, 1);
+  registerOneRewriteFunction(
+      basic_block_rewrite_t{
+          [this](BasicBlock* block) { return optimizeMoveSequence(block); }},
+      1);
   registerOneRewriteFunction(optimizeMoveInstrs, 1);
 
 #if defined(CINDER_X86_64)
-  registerOneRewriteFunction(rewriteDivide);
+  registerOneRewriteFunction(instruction_rewrite_t{[this](instr_iter_t instr) {
+    return rewriteDivide(instr);
+  }});
 #endif
 }
 

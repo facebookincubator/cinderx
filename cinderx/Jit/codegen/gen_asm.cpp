@@ -1271,7 +1271,8 @@ void* NativeGenerator::getVectorcallEntry() {
       getFunction()->fullname,
       *lir_func);
 
-  PostRegAllocRewrite post_rewrite(lir_func.get(), &env_);
+  PostRegAllocRewrite post_rewrite(
+      lir_func.get(), &env_, allocator->takeLastUses());
   {
     ScopedTimer timer{
         getFunction()->compilation_phase_timer.get(), "Post Reg Alloc Rewrite"};

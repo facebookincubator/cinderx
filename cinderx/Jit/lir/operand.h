@@ -140,9 +140,6 @@ class Operand {
   bool isFp() const;
   bool isVecD() const;
 
-  bool isLastUse() const;
-  void setLastUse();
-
   uint64_t getConstant() const;
   void setConstant(uint64_t n, DataType data_type = k64bit);
 
@@ -209,7 +206,6 @@ class Operand {
   const Operand* linkedDef() const;
 
   Instruction* parent_instr_{nullptr};
-  bool last_use_{false};
   Type type_{kNone};
   DataType data_type_{kObject};
 

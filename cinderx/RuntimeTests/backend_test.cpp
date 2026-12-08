@@ -52,7 +52,7 @@ class BackendTest : public RuntimeTest {
     env.shadow_frames_and_spill_size = lsalloc.getFrameSize();
     env.changed_regs = lsalloc.getChangedRegs();
 
-    PostRegAllocRewrite post_rewrite(lir_func, &env);
+    PostRegAllocRewrite post_rewrite(lir_func, &env, lsalloc.takeLastUses());
     post_rewrite.run();
     arg_buffer_size = std::max(arg_buffer_size, env.max_arg_buffer_size);
 
@@ -816,10 +816,10 @@ TEST_F(BackendTest, MoveSequenceOptTest) {
       lir::Stk(-16),
       lir::Stk(-24),
       lir::Stk(-32));
-  call->getInput(3)->setLastUse();
+  std::vector<UseSite> last_uses{{call->id(), 3}};
 
   Environ env;
-  PostRegAllocRewrite post_rewrite(lirfunc.get(), &env);
+  PostRegAllocRewrite post_rewrite(lirfunc.get(), &env, std::move(last_uses));
   post_rewrite.run();
 
   /*
@@ -910,6 +910,116 @@ TEST_F(BackendTest, MoveSequenceOpt2Test) {
 #endif
 }
 
+TEST_F(BackendTest, LastUseOnRepeatedCallArgumentsRemovesSpill) {
+  Function function;
+  auto* block = function.allocateBasicBlock();
+  block->allocateInstr(
+      Opcode::kStore, nullptr, OutStk{-16}, PhyReg{ARGUMENT_REGS[3]});
+  auto* call =
+      block->allocateInstr(Opcode::kCall, nullptr, Imm{0}, Stk{-16}, Stk{-16});
+  std::vector<UseSite> last_uses{{call->id(), 2}};
+  Environ env;
+  PostRegAllocRewrite(&function, &env, std::move(last_uses)).run();
+  ASSERT_EQ(block->getNumInstrs(), 3);
+  for (const auto& instr : block->instructions()) {
+    EXPECT_FALSE(instr->isStore());
+  }
+}
+TEST_F(BackendTest, LastUseSurvivesCVarArgMetadataRemoval) {
+  Function function;
+  auto* block = function.allocateBasicBlock();
+  block->allocateInstr(
+      Opcode::kStore, nullptr, OutStk{-16}, PhyReg{ARGUMENT_REGS[3]});
+  auto* call = block->allocateInstr(
+      Opcode::kCVarArgCall, nullptr, Imm{0}, Imm{1}, Stk{-16}, Stk{-16});
+  std::vector<UseSite> last_uses{{call->id(), 3}};
+  Environ env;
+  PostRegAllocRewrite(&function, &env, std::move(last_uses)).run();
+  size_t stores = 0;
+  for (const auto& instr : block->instructions()) {
+    if (!instr->isStore()) {
+      continue;
+    }
+    ++stores;
+    ASSERT_TRUE(instr->output()->isInd());
+    const MemoryIndirect* address = instr->output()->getMemoryIndirect();
+    EXPECT_EQ(
+        address->getBaseRegOperand()->getPhyRegister(),
+        arch::reg_stack_pointer_loc);
+    EXPECT_EQ(address->getOffset(), 0);
+  }
+  EXPECT_EQ(stores, kOS == OS::kMacOS && kBuildArch == Arch::kAarch64 ? 1 : 0);
+}
+
+TEST_F(BackendTest, LastUseOnStackCallArgumentRemovesSpill) {
+  Function function;
+  auto* block = function.allocateBasicBlock();
+  block->allocateInstr(
+      Opcode::kStore,
+      nullptr,
+      OutStk{-16},
+      PhyReg{arch::reg_scratch_deopt_loc});
+  auto* call = block->allocateInstr(Opcode::kCall, nullptr, Imm{0});
+  for (size_t i = 0; i < ARGUMENT_REGS.size(); ++i) {
+    call->addOperands(Imm{42});
+  }
+  call->addOperands(Stk{-16});
+  std::vector<UseSite> last_uses{{call->id(), call->getNumInputs() - 1}};
+  Environ env;
+  PostRegAllocRewrite(&function, &env, std::move(last_uses)).run();
+  size_t stores = 0;
+  for (const auto& instr : block->instructions()) {
+    if (!instr->isStore()) {
+      continue;
+    }
+    ++stores;
+    ASSERT_TRUE(instr->output()->isInd());
+    const MemoryIndirect* address = instr->output()->getMemoryIndirect();
+    EXPECT_EQ(
+        address->getBaseRegOperand()->getPhyRegister(),
+        arch::reg_stack_pointer_loc);
+    EXPECT_EQ(address->getOffset(), kShadowSpaceSize);
+  }
+  EXPECT_EQ(stores, 1);
+}
+
+#if defined(CINDER_X86_64)
+TEST_F(BackendTest, LastUseFollowsDividendWithoutKillingDivisorSpill) {
+  Function function;
+  auto* block = function.allocateBasicBlock();
+  block->allocateInstr(
+      Opcode::kStore,
+      nullptr,
+      OutStk{-16, DataType::k8bit},
+      PhyReg{ARGUMENT_REGS[2], DataType::k8bit});
+  block->allocateInstr(
+      Opcode::kStore,
+      nullptr,
+      OutStk{-24, DataType::k8bit},
+      PhyReg{ARGUMENT_REGS[3], DataType::k8bit});
+  auto* divide = block->allocateInstr(
+      Opcode::kDiv,
+      nullptr,
+      OutPhyReg{AL, DataType::k8bit},
+      Imm{0, DataType::k8bit},
+      Stk{-16, DataType::k8bit},
+      Stk{-24, DataType::k8bit});
+  block->allocateInstr(
+      Opcode::kLoad,
+      nullptr,
+      OutPhyReg{ARGUMENT_REGS[0], DataType::k8bit},
+      Stk{-24, DataType::k8bit});
+  std::vector<UseSite> last_uses{{divide->id(), 1}};
+  Environ env;
+  PostRegAllocRewrite(&function, &env, std::move(last_uses)).run();
+  EXPECT_TRUE(
+      std::ranges::any_of(block->instructions(), [&](const auto& instr) {
+        return instr->isStore() && instr->output()->isStack() &&
+            instr->output()->getStackSlot().loc == -24;
+      }));
+}
+#endif
+
 TEST_F(BackendTest, MoveSequenceOptLeavesSelfReloadsIntact) {
   auto lirfunc = std::make_unique<Function>();
   auto bb = lirfunc->allocateBasicBlock();
@@ -950,7 +1060,7 @@ TEST_F(BackendTest, MoveSequenceOptLeavesSelfReloadsIntact) {
       nullptr,
       OutPhyReg{kReloadReg, Operand::k64bit},
       Stk{kSharedSlot, Operand::k64bit});
-  self_reload->getInput(0)->setLastUse();
+  std::vector<UseSite> last_uses{{self_reload->id(), 0}};
   bb->allocateInstr(
       Opcode::kLoad,
       nullptr,
@@ -959,6 +1069,8 @@ TEST_F(BackendTest, MoveSequenceOptLeavesSelfReloadsIntact) {
   bb->allocateInstr(Opcode::kReturn, nullptr);
   bb->addSuccessor(epilogue);
 
+  Environ env;
+  PostRegAllocRewrite(lirfunc.get(), &env, std::move(last_uses)).run();
   auto func = reinterpret_cast<uint64_t (*)()>(SimpleCompile(lirfunc.get()));
 
   bool saw_spill = false;

@@ -166,6 +166,7 @@ class LinearScanAllocator : public RegisterAllocator {
       codegen::FrameBaseConfig frame_base = {});
 
   void run() override;
+  std::vector<UseSite> takeLastUses() override;
 
   codegen::PhyRegisterSet getChangedRegs() const override;
   int getFrameSize() const override;
@@ -174,6 +175,12 @@ class LinearScanAllocator : public RegisterAllocator {
   const IntervalList& intervalList() const;
 
  private:
+  struct LastUse {
+    LIRLocation location;
+    UseSite use;
+  };
+  static_assert(sizeof(LastUse) == 12);
+
   struct LiveIntervalPtrGreater {
     bool operator()(const LiveInterval* lhs, const LiveInterval* rhs) const {
       return rhs->startLocation() < lhs->startLocation();
@@ -244,32 +251,23 @@ class LinearScanAllocator : public RegisterAllocator {
 
   void rewriteLIR();
 
-  void rewriteInstrOutput(
-      Instruction* instr,
-      const IntervalMapping& mapping,
-      const UnorderedSet<const Operand*>* last_use_vregs);
+  void rewriteInstrOutput(Instruction* instr, const IntervalMapping& mapping);
 
-  void rewriteInstrInputs(
-      Instruction* instr,
-      const IntervalMapping& mapping,
-      const UnorderedSet<const Operand*>* last_use_vregs);
+  void rewriteInstrInputs(Instruction* instr, const IntervalMapping& mapping);
 
   void rewriteInstrOneInput(
       Instruction* instr,
       size_t i,
-      const IntervalMapping& mapping,
-      const UnorderedSet<const Operand*>* last_use_vregs);
+      const IntervalMapping& mapping);
 
   std::unique_ptr<Operand> rewriteInstrInput(
       Instruction* instr,
       Operand* input,
-      const IntervalMapping& mapping,
-      const UnorderedSet<const Operand*>* last_use_vregs);
+      const IntervalMapping& mapping);
 
   void rewriteInstrOneIndirectOperand(
       MemoryIndirect* indirect,
-      const IntervalMapping& mapping,
-      const UnorderedSet<const Operand*>* last_use_vregs);
+      const IntervalMapping& mapping);
 
   // Update the virtual register to physical register mapping.  If the mapping
   // is changed for a virtual register and `copies` is not nullptr, insert a
@@ -320,8 +318,7 @@ class LinearScanAllocator : public RegisterAllocator {
   UnorderedMap<const Operand*, RegAllocVRegId> vreg_ids_;
   std::vector<LiveInterval> vreg_intervals_;
   std::vector<std::vector<LIRLocation>> vreg_phy_uses_;
-  std::vector<std::vector<std::pair<const Operand*, LIRLocation>>>
-      vreg_last_uses_;
+  std::vector<std::vector<LastUse>> vreg_last_uses_;
   std::vector<LIRLocation> vreg_global_last_uses_;
   std::vector<PhyLocation> vreg_stack_slots_;
 

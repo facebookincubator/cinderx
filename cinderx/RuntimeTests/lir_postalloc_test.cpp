@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <limits>
 
 using namespace cinderx::jit;
 using namespace cinderx::jit::codegen;
@@ -43,6 +44,80 @@ class LIRPostAllocRewriteTest : public RuntimeTest {
         branch->getInput(branch->getNumInputs() - 1)->getBasicBlock(), target);
   }
 };
+
+TEST(LastUsesTest, TransfersPreserveMaximumInputIndex) {
+  constexpr auto instruction = kInvalidId - 1;
+  constexpr auto input = std::numeric_limits<uint32_t>::max() - 1;
+  LastUses uses{{{instruction, input}}};
+
+  uses.transfer({instruction, input}, {0, input});
+
+  EXPECT_FALSE(uses.contains({instruction, input}));
+  EXPECT_TRUE(uses.contains({0, input}));
+  EXPECT_FALSE(uses.contains({0, 0}));
+}
+
+TEST(LastUsesTest, TransfersFollowCurrentInputSite) {
+  LastUses uses{{{10, 0}, {10, 1}}};
+
+  uses.transfer({10, 1}, {20, 2});
+  uses.transfer({20, 2}, {30, 0});
+  uses.transfer({30, 0}, {30, 1});
+  uses.transfer({10, 2}, {40, 0});
+
+  EXPECT_TRUE(uses.contains({10, 0}));
+  EXPECT_FALSE(uses.contains({10, 1}));
+  EXPECT_FALSE(uses.contains({20, 2}));
+  EXPECT_FALSE(uses.contains({30, 0}));
+  EXPECT_TRUE(uses.contains({30, 1}));
+  EXPECT_FALSE(uses.contains({40, 0}));
+}
+
+TEST(LastUsesTest, TransfersHandleUnsortedDuplicatesAndExistingDestination) {
+  LastUses uses{{{30, 1}, {10, 2}, {30, 1}, {20, 0}}};
+
+  uses.transfer({30, 1}, {30, 1});
+  uses.transfer({30, 1}, {10, 2});
+  uses.transfer({10, 2}, {40, 0});
+
+  EXPECT_FALSE(uses.contains({10, 2}));
+  EXPECT_TRUE(uses.contains({20, 0}));
+  EXPECT_FALSE(uses.contains({30, 1}));
+  EXPECT_TRUE(uses.contains({40, 0}));
+}
+
+TEST(LastUsesTest, TransfersPreserveOtherSitesInBothDirections) {
+  LastUses uses{{{10, 0}, {20, 0}, {30, 0}}};
+
+  uses.transfer({30, 0}, {5, 1});
+  uses.transfer({5, 1}, {40, 2});
+
+  EXPECT_FALSE(uses.contains({5, 1}));
+  EXPECT_TRUE(uses.contains({10, 0}));
+  EXPECT_TRUE(uses.contains({20, 0}));
+  EXPECT_FALSE(uses.contains({30, 0}));
+  EXPECT_TRUE(uses.contains({40, 2}));
+}
+
+TEST(LastUsesTest, SwapsPreserveEachInputLastUse) {
+  for (bool first_is_last : {false, true}) {
+    for (bool second_is_last : {false, true}) {
+      std::vector<UseSite> sites;
+      if (first_is_last) {
+        sites.push_back({10, 0});
+      }
+      if (second_is_last) {
+        sites.push_back({10, 1});
+      }
+      LastUses uses{std::move(sites)};
+
+      uses.swapInputs(10, 0, 1);
+
+      EXPECT_EQ(uses.contains({10, 0}), second_is_last);
+      EXPECT_EQ(uses.contains({10, 1}), first_is_last);
+    }
+  }
+}
 
 TEST_F(LIRPostAllocRewriteTest, TestInsertBranchForSuccessorsInCondBranch) {
   Function function;

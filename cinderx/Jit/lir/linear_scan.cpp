@@ -381,6 +381,22 @@ void LinearScanAllocator::run() {
   resolveEdges();
 }
 
+std::vector<UseSite> LinearScanAllocator::takeLastUses() {
+  size_t count = 0;
+  for (const auto& uses : vreg_last_uses_) {
+    count += uses.size();
+  }
+  std::vector<UseSite> result;
+  result.reserve(count);
+  for (const auto& uses : vreg_last_uses_) {
+    for (const auto& use : uses) {
+      result.push_back(use.use);
+    }
+  }
+  vreg_last_uses_.clear();
+  return result;
+}
+
 codegen::PhyRegisterSet LinearScanAllocator::getChangedRegs() const {
   return changed_regs_;
 }
@@ -563,7 +579,9 @@ void LinearScanAllocator::calculateLiveIntervals() {
         }
       }
 
-      auto register_input = [&](const Operand* operand, bool reguse) {
+      auto register_input = [&](const Operand* operand,
+                                bool reguse,
+                                std::optional<uint32_t> input = std::nullopt) {
         const Operand* def = operand->getDefine();
         RegAllocVRegId id = getVRegId(def);
 
@@ -571,8 +589,8 @@ void LinearScanAllocator::calculateLiveIntervals() {
         int range_end = live_across ? instr_loc + kIdsPerInstr : instr_loc + 1;
         vreg_intervals_.at(id).addRange({bb_start_id, range_end});
 
-        if (live.insert(id).second && operand->isLinked()) {
-          vreg_last_uses_.at(id).emplace_back(operand, instr_loc);
+        if (live.insert(id).second && input.has_value()) {
+          vreg_last_uses_.at(id).push_back({instr_loc, {instr->id(), *input}});
         }
         if (reguse) {
           vreg_phy_uses_.at(id).push_back(instr_loc);
@@ -617,7 +635,7 @@ void LinearScanAllocator::calculateLiveIntervals() {
           continue;
         }
 
-        register_input(opnd, instr->getInputPhyRegUse(idx));
+        register_input(opnd, instr->getInputPhyRegUse(idx), idx);
       }
 
       if (instr_opcode == Opcode::kCall ||
@@ -696,7 +714,7 @@ void LinearScanAllocator::calculateLiveIntervals() {
           // if the last use is in a loop, it is not a real last use
           auto& uses = vreg_last_uses_.at(id);
           std::erase_if(uses, [&](const auto& use) {
-            return loop_range.isInRange(use.second);
+            return loop_range.isInRange(use.location);
           });
         }
       }
@@ -1167,13 +1185,6 @@ void LinearScanAllocator::rewriteLIR() {
 
   auto allocated_iter = allocated_.begin();
 
-  UnorderedSet<const lir::Operand*> last_use_vregs;
-  for (const auto& uses : vreg_last_uses_) {
-    for (const auto& pair : uses) {
-      last_use_vregs.emplace(pair.first);
-    }
-  }
-
   // Update mappings for before the entry block.
   while (allocated_iter != allocated_.end() &&
          (*allocated_iter)->startLocation() <= START_LOCATION) {
@@ -1246,19 +1257,19 @@ void LinearScanAllocator::rewriteLIR() {
       if (process_input) {
         // phi node inputs have to be handled by its predecessor
         if (!instr->isPhi() && !instr->inputsLiveAcross()) {
-          rewriteInstrInputs(instr, mapping, &last_use_vregs);
+          rewriteInstrInputs(instr, mapping);
 
           if (instr->output()->isInd()) {
-            rewriteInstrOutput(instr, mapping, &last_use_vregs);
+            rewriteInstrOutput(instr, mapping);
           }
         }
       } else {
         // Output-position split copies execute before the instruction too.
         // Live-across inputs must use the mapping after those copies.
         if (instr->inputsLiveAcross()) {
-          rewriteInstrInputs(instr, mapping, &last_use_vregs);
+          rewriteInstrInputs(instr, mapping);
         }
-        rewriteInstrOutput(instr, mapping, &last_use_vregs);
+        rewriteInstrOutput(instr, mapping);
 
         if (instr->isNop()) {
           instr_iter = instrs.erase(instr_iter);
@@ -1278,11 +1289,8 @@ void LinearScanAllocator::rewriteLIR() {
       const size_t incoming_slot =
           bb->outgoingEdge(outgoing_slot).incomingSlot();
       succ->foreachPhiInstr([&](Instruction* phi) {
-        auto replacement = rewriteInstrInput(
-            phi,
-            phi->phiInput(incoming_slot),
-            mapping,
-            nullptr /* last_use_vregs */);
+        auto replacement =
+            rewriteInstrInput(phi, phi->phiInput(incoming_slot), mapping);
         if (replacement != nullptr) {
           phi->setPhiInput(incoming_slot, std::move(replacement));
         }
@@ -1297,12 +1305,10 @@ void LinearScanAllocator::rewriteLIR() {
 
 void LinearScanAllocator::rewriteInstrOutput(
     Instruction* instr,
-    const IntervalMapping& mapping,
-    const UnorderedSet<const Operand*>* last_use_vregs) {
+    const IntervalMapping& mapping) {
   auto output = instr->output();
   if (output->isInd()) {
-    rewriteInstrOneIndirectOperand(
-        output->getMemoryIndirect(), mapping, last_use_vregs);
+    rewriteInstrOneIndirectOperand(output->getMemoryIndirect(), mapping);
     return;
   }
 
@@ -1338,21 +1344,19 @@ void LinearScanAllocator::rewriteInstrOutput(
 
 void LinearScanAllocator::rewriteInstrInputs(
     Instruction* instr,
-    const IntervalMapping& mapping,
-    const UnorderedSet<const Operand*>* last_use_vregs) {
+    const IntervalMapping& mapping) {
   for (size_t i = 0; i < instr->getNumInputs(); i++) {
-    rewriteInstrOneInput(instr, i, mapping, last_use_vregs);
+    rewriteInstrOneInput(instr, i, mapping);
   }
 }
 
 void LinearScanAllocator::rewriteInstrOneInput(
     Instruction* instr,
     size_t i,
-    const IntervalMapping& mapping,
-    const UnorderedSet<const Operand*>* last_use_vregs) {
+    const IntervalMapping& mapping) {
   auto input = instr->getInput(i);
 
-  auto replacement = rewriteInstrInput(instr, input, mapping, last_use_vregs);
+  auto replacement = rewriteInstrInput(instr, input, mapping);
   if (replacement != nullptr) {
     bool spilled = replacement->isStack();
     instr->setInput(i, std::move(replacement));
@@ -1367,11 +1371,9 @@ void LinearScanAllocator::rewriteInstrOneInput(
 std::unique_ptr<Operand> LinearScanAllocator::rewriteInstrInput(
     Instruction* instr,
     Operand* input,
-    const IntervalMapping& mapping,
-    const UnorderedSet<const Operand*>* last_use_vregs) {
+    const IntervalMapping& mapping) {
   if (input->isInd()) {
-    rewriteInstrOneIndirectOperand(
-        input->getMemoryIndirect(), mapping, last_use_vregs);
+    rewriteInstrOneIndirectOperand(input->getMemoryIndirect(), mapping);
     return nullptr;
   }
 
@@ -1394,36 +1396,24 @@ std::unique_ptr<Operand> LinearScanAllocator::rewriteInstrInput(
   new_input->setDataType(input->dataType());
   new_input->setPhyRegOrStackSlot(phyreg);
 
-  if (last_use_vregs != nullptr && last_use_vregs->count(input)) {
-    new_input->setLastUse();
-  }
-
   return new_input;
 }
 
 void LinearScanAllocator::rewriteInstrOneIndirectOperand(
     MemoryIndirect* indirect,
-    const IntervalMapping& mapping,
-    const UnorderedSet<const Operand*>* last_use_vregs) {
+    const IntervalMapping& mapping) {
   auto base = indirect->getBaseRegOperand();
   JIT_CHECK(base != nullptr, "MemoryIndirect has null base operand");
   PhyLocation base_phy_reg = shouldReplaceOperand(*base)
       ? mapping.at(getVRegId(base))->allocatedLoc()
       : PhyLocation(base->getPhyRegister());
 
-  bool base_last_use = last_use_vregs != nullptr && base->isLinked() &&
-      last_use_vregs->count(base);
-
   auto index = indirect->getIndexRegOperand();
   PhyLocation index_phy_reg = PhyLocation::REG_INVALID;
-  bool index_last_use = false;
   if (index != nullptr) {
     index_phy_reg = shouldReplaceOperand(*index)
         ? mapping.at(getVRegId(index))->allocatedLoc()
         : PhyLocation(index->getPhyRegister());
-
-    index_last_use = last_use_vregs != nullptr && index->isLinked() &&
-        last_use_vregs->count(index);
   }
   indirect->setMemoryIndirect(
       base_phy_reg,
@@ -1431,14 +1421,6 @@ void LinearScanAllocator::rewriteInstrOneIndirectOperand(
       indirect->getMultiplier(),
       indirect->getOffset(),
       indirect->dataType());
-
-  if (base_last_use) {
-    indirect->getBaseRegOperand()->setLastUse();
-  }
-
-  if (index_last_use) {
-    indirect->getIndexRegOperand()->setLastUse();
-  }
 }
 
 void LinearScanAllocator::rewriteLIRUpdateMapping(

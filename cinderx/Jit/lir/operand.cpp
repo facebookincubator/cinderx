@@ -179,14 +179,6 @@ bool Operand::isVecD() const {
   return isReg() && getPhyRegister().isFpRegister();
 }
 
-bool Operand::isLastUse() const {
-  return last_use_;
-}
-
-void Operand::setLastUse() {
-  last_use_ = true;
-}
-
 uint64_t Operand::getConstant() const {
   if (const Operand* def = linkedDef()) {
     return def->getConstant();
