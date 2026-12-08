@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import traceback
 import types
 import unittest
 import weakref
@@ -4207,6 +4208,27 @@ class OtherTests(unittest.TestCase):
     def test_page_in_profiler_dependencies(self) -> None:
         qualnames = cinderx.jit.page_in_profiler_dependencies()
         self.assertTrue(len(qualnames) > 0)
+
+
+class CallIntrinsicTests(unittest.TestCase):
+    @cinder_support.failUnlessJITCompiled
+    @failUnlessHasOpcodes("CALL_INTRINSIC_1")
+    def unary_positive_unused(self, x: Any) -> int:
+        y = +x  # noqa: F841
+        return 1
+
+    def test_failing_intrinsic_raises(self) -> None:
+        # The intrinsic's NULL result must raise from this frame instead of
+        # flowing on as a value (here, into a decref of the dead `y`).
+        try:
+            self.unary_positive_unused(object())
+        except TypeError as e:
+            self.assertIn("bad operand type for unary +", str(e))
+            names = [frame.name for frame in traceback.extract_tb(e.__traceback__)]
+        else:
+            self.fail("Expected TypeError")
+        self.assertEqual(names[-1], "unary_positive_unused")
+        self.assertEqual(self.unary_positive_unused(1), 1)
 
 
 class GetIterForIterTests(unittest.TestCase):

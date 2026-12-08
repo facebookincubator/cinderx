@@ -217,7 +217,6 @@ Type outputType(
 
     case Opcode::kBuildInterpolation:
     case Opcode::kBuildTemplate:
-    case Opcode::kCallIntrinsic:
     case Opcode::kConvertValue:
     case Opcode::kDictSubscr:
     case Opcode::kLoadMappingArg:
@@ -264,6 +263,7 @@ Type outputType(
     // be further specialized based on the input types in the hopefully near
     // future.
     case Opcode::kCallCFunc:
+    case Opcode::kCallIntrinsic:
     case Opcode::kLoadCellItem:
     case Opcode::kLoadGlobalCached:
     case Opcode::kMatchClass:

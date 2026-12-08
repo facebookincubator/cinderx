@@ -2165,7 +2165,7 @@ void HIRBuilder::emitCallInstrinsic(
         oparg);
   }
   args.push_back(value);
-  tc.emit<CallIntrinsic>(num_operands, res, oparg, args);
+  tc.emitChecked<CallIntrinsic>(num_operands, res, oparg, args);
   tc.frame.stack.push(res);
 }
 

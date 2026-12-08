@@ -2964,6 +2964,12 @@ TEST_F(HIRBuildTest, ListToTuple) {
       Locals<1> v2
     }
     v3 = CallIntrinsic<INTRINSIC_LIST_TO_TUPLE> v2
+    v3 = CheckExc v3 {
+      FrameState {
+        CurInstrOffset 2
+        Locals<1> v2
+      }
+    }
     Snapshot {
       CurInstrOffset 4
       Locals<1> v2
@@ -2984,6 +2990,12 @@ TEST_F(HIRBuildTest, ListToTuple) {
       Locals<1> v0
     }
     v2 = CallIntrinsic<INTRINSIC_LIST_TO_TUPLE> v0
+    v2 = CheckExc v2 {
+      FrameState {
+        CurInstrOffset 2
+        Locals<1> v0
+      }
+    }
     Snapshot {
       CurInstrOffset 4
       Locals<1> v0
@@ -3004,6 +3016,12 @@ TEST_F(HIRBuildTest, ListToTuple) {
       Locals<1> v0
     }
     v2 = CallIntrinsic<6> v0
+    v2 = CheckExc v2 {
+      FrameState {
+        CurInstrOffset 2
+        Locals<1> v0
+      }
+    }
     Snapshot {
       CurInstrOffset 4
       Locals<1> v0
