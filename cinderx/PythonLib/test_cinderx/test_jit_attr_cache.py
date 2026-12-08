@@ -2,6 +2,7 @@
 
 # pyre-unsafe
 
+import asyncio
 import gc
 import importlib
 
@@ -33,6 +34,10 @@ from .common import failUnlessHasOpcodes
 from .test_compiler.test_strict.test_loader import base_sandbox, sandbox
 
 
+TPFLAGS_MANAGED_DICT: int = 1 << 4
+TPFLAGS_IMMUTABLETYPE: int = 1 << 8
+
+
 def nothing():
     return 0
 
@@ -51,6 +56,11 @@ class Caller:
 @cinder_support.failUnlessJITCompiled
 def get_meaning_of_life(obj):
     return obj.meaning_of_life()
+
+
+@cinder_support.failUnlessJITCompiled
+def call_done(obj):
+    return obj.done()
 
 
 @cinder_support.failUnlessJITCompiled
@@ -297,6 +307,22 @@ class LoadMethodCacheTests(unittest.TestCase):
 
     def test_call_wrapper_descriptor(self):
         self.assertEqual(self._index_long(), 6)
+
+    @passUnless(
+        asyncio.Future.__flags__ & TPFLAGS_MANAGED_DICT,
+        "Future instances don't store attributes in inline values",
+    )
+    def test_load_method_shadowed_by_instance_of_immutable_type(self):
+        # The C Future is an immutable type whose instances still take
+        # attributes, stored in inline values.
+        self.assertTrue(asyncio.Future.__flags__ & TPFLAGS_IMMUTABLETYPE)
+        loop = asyncio.new_event_loop()
+        self.addCleanup(loop.close)
+
+        self.assertFalse(call_done(asyncio.Future(loop=loop)))
+        fut = asyncio.Future(loop=loop)
+        fut.done = Caller("instance")
+        self.assertEqual(call_done(fut), "instance")
 
 
 class LoadMethodStaticMethodTests(unittest.TestCase):
