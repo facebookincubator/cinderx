@@ -595,9 +595,15 @@ int cinderx_code_watcher(PyCodeEvent event, PyCodeObject* co) {
   switch (event) {
     case PY_CODE_EVENT_CREATE:
       break;
-    case PY_CODE_EVENT_DESTROY:
-      jit::codeDestroyed(co);
+    case PY_CODE_EVENT_DESTROY: {
+      jit::FreeThreadedJITEntrypointGuard guard;
+      auto* state = cinderx::getModuleState();
+      if (state != nullptr && state->jit_context != nullptr) {
+        auto* ctx = static_cast<jit::Context*>(state->jit_context.get());
+        jit::codeDestroyed(*ctx, co);
+      }
       break;
+    }
     default:
       break;
   }
@@ -681,7 +687,9 @@ int cinderx_func_watcher(
     }
     case PyFunction_EVENT_MODIFY_CODE: {
       jit::FreeThreadedJITEntrypointGuard guard;
-      jit::funcModified(func);
+      if (auto* state = cinderx::getModuleState()) {
+        jit::funcModified(*state, func);
+      }
       // having deopted the func, we want to immediately consider recompiling.
       // func_set_code will assign this again later, but we do it early so
       // scheduleCompile() can consider the new code object now.
@@ -733,7 +741,14 @@ int cinderx_func_watcher(
         }
       }
 #endif
-      jit::funcDestroyed(func);
+      {
+        // Releasing these can destroy the context after the guard is released.
+        std::vector<Ref<jit::CompiledFunction>> released;
+        jit::FreeThreadedJITEntrypointGuard guard;
+        if (auto* state = cinderx::getModuleState()) {
+          released = jit::funcDestroyed(*state, func);
+        }
+      }
       break;
   }
 

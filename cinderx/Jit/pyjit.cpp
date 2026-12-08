@@ -2871,13 +2871,14 @@ PyObject* force_uncompile(PyObject* mod, PyObject* arg) {
   if (func == nullptr) {
     return nullptr;
   }
+  std::vector<Ref<CompiledFunction>> released;
+  Ref<CompiledFunction> keepalive;
   FreeThreadedJITEntrypointGuard guard;
 
   if (!isJitCompiled(func)) {
     Py_RETURN_FALSE;
   }
 
-  Ref<CompiledFunction> keepalive;
   if constexpr (kFreeThreadedBuild) {
     // Keep the compile alive before funcDestroyed() drops the function-owned
     // reference. In free-threaded builds that decref may be processed
@@ -2889,7 +2890,7 @@ PyObject* force_uncompile(PyObject* mod, PyObject* arg) {
 
   // "Destroy" the function from the perspective of the JIT, effectively erasing
   // all traces of it from the metadata.
-  funcDestroyed(func);
+  released = funcDestroyed(*cinderx::getModuleState(mod), func);
 
   if (CompilerContext<Compiler>* ctx = jitCtx(mod)) {
     uncompile(*ctx, func);
@@ -4485,6 +4486,7 @@ constexpr std::string_view getCpuArchName() {
 // from jit_code_outer_funcs. Called when a function is destroyed or its code
 // object is being replaced.
 void unregisterFunctionCodes(
+    ModuleState& state,
     CompilerContext<Compiler>& ctx,
     BorrowedRef<PyFunctionObject> func) {
   auto& jit_code_outer_funcs = ctx.codeOuterFunctions();
@@ -5822,37 +5824,28 @@ std::vector<CompilationUnit> preloadFuncAndDeps(
   return result;
 }
 
-void codeDestroyed(BorrowedRef<PyCodeObject> code) {
-  FreeThreadedJITEntrypointGuard guard;
+void codeDestroyed(Context& ctx, BorrowedRef<PyCodeObject> code) {
+  ctx.codeOuterFunctions().erase(code);
+  ctx.clearFunctionEntryCache(code);
 
-  // Context might already be destroyed.
-  if (CompilerContext<Compiler>* ctx = jitCtx()) {
-    ctx->codeOuterFunctions().erase(code);
-    ctx->clearFunctionEntryCache(code);
-
-    // This can destroy the context.  Do not use `ctx` after this.
-    ctx->eraseNestedCompileData(code);
-  }
+  // This can destroy the context.  Do not use `ctx` after this.
+  ctx.eraseNestedCompileData(code);
 }
 
-void funcDestroyed(BorrowedRef<PyFunctionObject> func) {
-  // Releasing these can destroy the context.  Declared before the guard so
-  // that happens after it is released.
-  std::vector<Ref<CompiledFunction>> released;
-  FreeThreadedJITEntrypointGuard guard;
-
+std::vector<Ref<CompiledFunction>> funcDestroyed(
+    ModuleState& state,
+    BorrowedRef<PyFunctionObject> func) {
   // Context might already be destroyed.
-  if (CompilerContext<Compiler>* ctx = jitCtx()) {
-    unregisterFunctionCodes(*ctx, func);
-    released = ctx->releaseFunction(func);
+  if (CompilerContext<Compiler>* ctx = jitCtx(state)) {
+    unregisterFunctionCodes(state, *ctx, func);
+    return ctx->releaseFunction(func);
   }
+  return {};
 }
 
-void funcModified(BorrowedRef<PyFunctionObject> func) {
-  FreeThreadedJITEntrypointGuard guard;
-
+void funcModified(ModuleState& state, BorrowedRef<PyFunctionObject> func) {
   // Context might already be destroyed.
-  if (CompilerContext<Compiler>* ctx = jitCtx()) {
+  if (CompilerContext<Compiler>* ctx = jitCtx(state)) {
     if (BorrowedRef<CompiledFunction> compiled = ctx->lookupFunc(func)) {
       compiled->patchRegisterEntryForDeopt();
     }
@@ -5863,7 +5856,7 @@ void funcModified(BorrowedRef<PyFunctionObject> func) {
     // func->func_code still refers to the old code. The caller will update
     // func->func_code and call scheduleCompile() to re-register with the new
     // code.
-    unregisterFunctionCodes(*ctx, func);
+    unregisterFunctionCodes(state, *ctx, func);
 
     // This can destroy the context.  Do not use `ctx` after this.
     deoptFuncImpl(*ctx, func);

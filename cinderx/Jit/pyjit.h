@@ -10,6 +10,8 @@
 #include "cinderx/Jit/pyjit_result.h"
 #include "cinderx/Jit/threaded_compile_queue.h"
 
+#include <vector>
+
 namespace cinderx {
 struct ModuleState;
 }
@@ -138,9 +140,13 @@ std::vector<CompilationUnit> preloadFuncAndDeps(
  * Inform the JIT that a code, function, or type object is being modified or
  * destroyed.
  */
-void codeDestroyed(BorrowedRef<PyCodeObject> code);
-void funcDestroyed(BorrowedRef<PyFunctionObject> func);
-void funcModified(BorrowedRef<PyFunctionObject> func);
+// Callers hold FreeThreadedJITEntrypointGuard during code/function cleanup.
+void codeDestroyed(Context& ctx, BorrowedRef<PyCodeObject> code);
+// Callers release returned references after their entry guard.
+[[nodiscard]] std::vector<Ref<CompiledFunction>> funcDestroyed(
+    ModuleState& state,
+    BorrowedRef<PyFunctionObject> func);
+void funcModified(ModuleState& state, BorrowedRef<PyFunctionObject> func);
 void typeDestroyed(BorrowedRef<PyTypeObject> type);
 void typeModified(BorrowedRef<PyTypeObject> type);
 void typeNameModified(BorrowedRef<PyTypeObject> type);

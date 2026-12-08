@@ -1,6 +1,7 @@
 // Copyright (c) Meta Platforms, Inc. and affiliates.
 #include <gtest/gtest.h>
 
+#include "cinderx/Jit/compilation_lock.h"
 #include "cinderx/Jit/compiler.h"
 #include "cinderx/Jit/config.h"
 #include "cinderx/Jit/deopt.h"
@@ -792,6 +793,37 @@ TEST_F(RecompileBackgroundTest, SpecializesInlinedBinaryOpFromProfile) {
 // Prefork compilations are immortal, so their runtime references are not
 // reclaimed.
 #ifndef ENABLE_PREFORK_MODEL
+TEST_F(RecompileBackgroundTest, ForceUncompileReleasesCompileAfterEntryGuard) {
+  Ref<PyFunctionObject> func = compileAndGet("def func(): return 1", "func");
+  ASSERT_NE(func, nullptr);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
+
+  static PyObject* watched;
+  static destructor original_dealloc;
+  static size_t lock_depth;
+  watched = getContext()->lookupFunc(func).getObj();
+  PyTypeObject* type = Py_TYPE(watched);
+  original_dealloc = type->tp_dealloc;
+  lock_depth = std::numeric_limits<size_t>::max();
+  SCOPE_EXIT({
+    type->tp_dealloc = original_dealloc;
+    watched = nullptr;
+    original_dealloc = nullptr;
+  });
+  type->tp_dealloc = [](PyObject* obj) {
+    if (obj == watched) {
+      lock_depth = freeThreadedJITEntrypointLockDepth;
+    }
+    original_dealloc(obj);
+  };
+
+  runCode(
+      "from cinderx.jit import force_uncompile\nassert force_uncompile(func)");
+
+  EXPECT_FALSE(isJitCompiled(func));
+  EXPECT_EQ(lock_depth, 0);
+}
+
 TEST_F(RecompileBackgroundTest, PublicationPreservesAnExecutingOriginalBody) {
   runCode(R"(
 import gc
