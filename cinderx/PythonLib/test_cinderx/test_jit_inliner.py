@@ -796,6 +796,34 @@ def nested_lazy_caller():
     return nested_lazy_middle()
 
 
+def nested_cell_leaf():
+    return 1
+
+
+def nested_cell_leaf_replacement():
+    return 2
+
+
+@failUnlessJITCompiled
+def nested_cell_inner(x):
+    if False:
+
+        def capture():
+            return x
+
+    return nested_cell_leaf()
+
+
+@failUnlessJITCompiled
+def nested_cell_middle(x):
+    return nested_cell_inner(x)
+
+
+@failUnlessJITCompiled
+def nested_cell_caller():
+    return nested_cell_middle(1)
+
+
 @passUnless(INLINER, "Testing the inliner")
 class InlinedFunctionTests(unittest.TestCase):
     def assert_method_rewritten(self, func, *, vector_calls: int = 0) -> None:
@@ -1357,6 +1385,21 @@ class InlinedFunctionTests(unittest.TestCase):
         finally:
             nested_lazy_leaf = original
         self.assertEqual(nested_lazy_caller(), 1)
+
+    @jit_suppress
+    def test_frame_with_cells_inside_lazy_region(self) -> None:
+        # The inner frame owns a cell, so it is kept, and the middle frame it
+        # links to must be kept too. Rebinding the leaf deopts through both.
+        self.assertEqual(nested_cell_caller(), 1)
+        self.assertGreater(cinderx.jit.get_num_inlined_functions(nested_cell_caller), 1)
+        global nested_cell_leaf
+        original = nested_cell_leaf
+        try:
+            nested_cell_leaf = nested_cell_leaf_replacement
+            self.assertEqual(nested_cell_caller(), 2)
+        finally:
+            nested_cell_leaf = original
+        self.assertEqual(nested_cell_caller(), 1)
 
     @jit_suppress
     def test_line_numbers_with_multiple_inlined_calls(self) -> None:

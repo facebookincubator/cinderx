@@ -867,17 +867,21 @@ std::vector<BasicBlock*> inlinedBlocks(BasicBlock* entry, BasicBlock* exit) {
   return blocks;
 }
 
+// A callee that owns cell or free variables (e.g. the `__class__` cell that
+// zero-arg super() forces into the code object) keeps them in its frame's
+// localsplus. The cell setup (MakeCell/InitFrameCellVars) is not itself a
+// deopting instruction, so such a frame is kept explicitly rather than relying
+// on the region scan in optimizeFrame() to catch it.
+bool ownsCells(BorrowedRef<PyCodeObject> code) {
+  return numCellvars(code) > 0 || numFreevars(code) > 0;
+}
+
 // Optimize the frame management. If the function is simple enough we can
 // just remove it. If the function can deopt then we will lazily create the
 // frame. If we have arbitrary code execution we need to setup the frame.
 bool optimizeFrame(EndInlinedFunction* end) {
   BeginInlinedFunction* begin = end->matchingBegin();
-  // A callee that owns cell or free variables (e.g. the `__class__` cell that
-  // zero-arg super() forces into the code object) keeps them in this frame's
-  // localsplus. The cell setup (MakeCell/InitFrameCellVars) is not itself a
-  // deopting instruction, so keep the frame explicitly rather than relying on
-  // the region scan below to catch it.
-  if (numCellvars(begin->code()) > 0 || numFreevars(begin->code()) > 0) {
+  if (ownsCells(begin->code())) {
     return false;
   }
   BasicBlock* begin_block = begin->block();
@@ -899,6 +903,11 @@ bool optimizeFrame(EndInlinedFunction* end) {
       Instr* instr = &*it;
       if (instr == end) {
         break;
+      }
+      // A nested frame that is kept links to this one, so keep this one too.
+      if (instr->isBeginInlinedFunction() &&
+          ownsCells(static_cast<BeginInlinedFunction*>(instr)->code())) {
+        return false;
       }
       // Snapshots reference the FrameState owned by BeginInlinedFunction and,
       // if not removed, will contain bad pointers.
