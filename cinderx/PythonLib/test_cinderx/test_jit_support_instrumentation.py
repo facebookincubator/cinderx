@@ -916,6 +916,7 @@ class JitCombinedTracingIntegrationTest(unittest.TestCase):
 
 @skip_unless_stack_deopt
 @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
+# pyrefly: ignore [bad-argument-type]
 @skip_test_if_oss("Needs the Static Python test harness")
 class JitPrimitiveReturnDeoptTest(StaticTestBase):
     """

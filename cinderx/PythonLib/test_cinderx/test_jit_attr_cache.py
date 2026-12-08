@@ -1531,6 +1531,7 @@ class ModuleReceiverReuseTests(unittest.TestCase):
 
 
 @skip_if_ft("T250369692: LoadModuleAttrCached not supported with free-threading")
+# pyrefly: ignore [bad-argument-type]
 @skip_if_prefork("the compiled function shows up as a leak due to immortalization")
 class ModuleAttrPinTests(unittest.TestCase):
     """The JIT resolves a module attribute at compile time and pins it with a

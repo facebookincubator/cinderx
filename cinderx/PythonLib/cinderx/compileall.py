@@ -701,6 +701,7 @@ def main() -> bool:
         if args.quiet < 2:
             print("\n[interrupted]")
         return False
+    # pyrefly: ignore [unreachable]
     return True
 
 

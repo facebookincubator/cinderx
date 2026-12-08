@@ -213,6 +213,7 @@ class LinePositionTests(CompilerTest):
         else:
             self.fail(f"Could not find opcode {opcode} in bytecode")
 
+        # pyrefly: ignore [unreachable]
         return None
 
     def opcode_variations(self, opcode: str | Sequence[str]) -> Sequence[str]:

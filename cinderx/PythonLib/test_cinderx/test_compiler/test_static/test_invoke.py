@@ -1166,6 +1166,7 @@ class InvokeTests(StaticTestBase):
     def test_invoke_primitive_ret_override_staticmethod_instance(self) -> None:
         return
 
+        # pyrefly: ignore [unreachable]
         codestr = """
             from __static__ import int64, box
 

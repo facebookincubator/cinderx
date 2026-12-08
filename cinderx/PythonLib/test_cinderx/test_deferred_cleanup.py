@@ -43,6 +43,7 @@ def _run_subprocess(code: str) -> subprocess.CompletedProcess[str]:
 
 
 @skip_unless_jit("Exercises JIT-compiled code lifetime")
+# pyrefly: ignore [bad-argument-type]
 @skip_if_prefork(
     "Prefork builds always immortalize compiled functions, so the mortal "
     "deferred-cleanup/deopt lifecycle these tests exercise does not apply"
@@ -258,6 +259,7 @@ class DeferredCleanupTest(unittest.TestCase):
         self.assertIn("OK", proc.stdout, proc)
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_unless_jit("Exercises JIT-compiled code lifetime")
 class RetiredRuntimeReferencesTest(unittest.TestCase):
     """
@@ -359,6 +361,7 @@ class RetiredRuntimeReferencesTest(unittest.TestCase):
 
 
 @skip_unless_jit("Exercises JIT-compiled code lifetime")
+# pyrefly: ignore [bad-argument-type]
 @skip_if_prefork(
     "Prefork builds immortalize compiled functions, so a nested compile can "
     "never be dropped in the first place"

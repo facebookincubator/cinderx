@@ -24,6 +24,7 @@ _JIT_TO_JIT_ENV: dict[str, str] = {
 }
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_if_prefork(
     "JIT-to-JIT calls are disabled under the prefork model: runtime call-site "
     "patching would un-share copy-on-write code pages across forked workers"

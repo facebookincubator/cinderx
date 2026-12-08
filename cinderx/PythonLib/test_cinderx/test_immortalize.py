@@ -19,6 +19,7 @@ _PY_DEBUG_BUILD = hasattr(sys, "gettotalrefcount")
 _PY312_BUILD = sys.version_info[:2] == (3, 12)
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_if_ft("T251571267: Free threading doesn't support heap immortalization")
 @passUnless(cinderx.is_initialized(), "Tests immortalization APIs in CinderX")
 class ImmortalizeTests(unittest.TestCase):
@@ -387,6 +388,7 @@ def class_attr():
 """
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_if_ft("T251571267: Free threading doesn't support heap immortalization")
 @passUnless(cinderx.jit.is_enabled(), "Tests JIT inline caches")
 class ImmortalizeTypeCacheTests(unittest.TestCase):

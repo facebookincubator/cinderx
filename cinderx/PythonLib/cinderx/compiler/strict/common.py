@@ -303,6 +303,7 @@ class ScopeStack(Generic[TVar, TScopeData]):
             SymbolScope[TVar, TScopeData],
         ] = scope_factory
 
+    # pyrefly: ignore [invalid-variance]
     def push(self, scope: SymbolScope[TVar, TScopeData]) -> None:
         self.scopes.append(scope)
 
@@ -421,6 +422,7 @@ class ScopeStack(Generic[TVar, TScopeData]):
             scope_factory=self.scope_factory,
         )
 
+    # pyrefly: ignore [invalid-variance]
     def with_scope(
         self, scope: SymbolScope[TVar, TScopeData]
     ) -> ScopeContextManager[TVar, TScopeData]:

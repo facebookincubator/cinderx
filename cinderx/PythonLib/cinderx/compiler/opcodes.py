@@ -560,14 +560,18 @@ if sys.version_info >= (3, 14):
         PRIMITIVE_COMPARE_OP=2,
         LOAD_ITERABLE_ARG=1,
         LOAD_MAPPING_ARG=lambda oparg, jmp=0: 3 if oparg == 3 else 2,
+        # pyrefly: ignore [bad-index]
         INVOKE_METHOD=lambda oparg, jmp=0: (oparg[1] + 2),
+        # pyrefly: ignore [bad-index]
         INVOKE_FUNCTION=lambda oparg, jmp=0: (oparg[1]),
+        # pyrefly: ignore [bad-index]
         INVOKE_NATIVE=lambda oparg, jmp=0: (len(oparg[1]) - 1),
         JUMP_IF_ZERO_OR_POP=lambda oparg, jmp=0: 0 if jmp else -1,
         JUMP_IF_NONZERO_OR_POP=lambda oparg, jmp=0: 0 if jmp else -1,
         FAST_LEN=1,
         CONVERT_PRIMITIVE=1,
         LOAD_CLASS=0,
+        # pyrefly: ignore [bad-index]
         BUILD_CHECKED_MAP=lambda oparg, jmp=0: 2 * oparg[1],
         SEQUENCE_GET=2,
         SEQUENCE_SET=3,
@@ -576,6 +580,7 @@ if sys.version_info >= (3, 14):
         PRIMITIVE_LOAD_CONST=0,
         RETURN_PRIMITIVE=1,
         TP_ALLOC=0,
+        # pyrefly: ignore [bad-index]
         BUILD_CHECKED_LIST=lambda oparg, jmp=0: oparg[1],
         LOAD_TYPE=1,
         LOAD_METHOD_STATIC=1,

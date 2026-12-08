@@ -39,14 +39,20 @@ BIN_OPS: Mapping[type[ast.operator], Callable[[object, object], object]] = {
     # pyrefly: ignore [bad-assignment]
     ast.Sub: operator.sub,
     ast.Mult: lambda lhs, rhs: safe_multiply(lhs, rhs, PyLimits),
+    # pyrefly: ignore [bad-assignment]
     ast.Div: operator.truediv,
+    # pyrefly: ignore [bad-assignment]
     ast.FloorDiv: operator.floordiv,
     ast.Mod: lambda lhs, rhs: safe_mod(lhs, rhs, PyLimits),
     ast.Pow: lambda lhs, rhs: safe_power(lhs, rhs, PyLimits),
     ast.LShift: lambda lhs, rhs: safe_lshift(lhs, rhs, PyLimits),
+    # pyrefly: ignore [bad-assignment]
     ast.RShift: operator.rshift,
+    # pyrefly: ignore [bad-assignment]
     ast.BitOr: operator.or_,
+    # pyrefly: ignore [bad-assignment]
     ast.BitXor: operator.xor,
+    # pyrefly: ignore [bad-assignment]
     ast.BitAnd: operator.and_,
 }
 

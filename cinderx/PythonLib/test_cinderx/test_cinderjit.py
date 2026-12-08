@@ -769,6 +769,7 @@ class TempNameTests(unittest.TestCase):
         self.assertEqual(v0, 5)
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_test_if_oss("xxclassloader")
 class JITCompileCrasherRegressionTests(StaticTestBase):
     @cinder_support.failUnlessJITCompiled
@@ -1572,6 +1573,7 @@ HAS_EAGER_IMPORT_NAME: bool = (
 )
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_unless_jit("Requires JIT import-cache inspection")
 class ImportTests(unittest.TestCase):
     _MISSING = object()
@@ -3995,6 +3997,7 @@ class ArgumentBindingErrorTest(StaticTestBase):
                 mod.f(1, **{self.Name("b"): 2})
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_test_if_oss("xxclassloader")
 class PrimitiveArgsKeywordOnlyDefaultTest(StaticTestBase):
     """
@@ -4098,6 +4101,7 @@ class SuperAccessTest(unittest.TestCase):
         self.assertEqual(ClassB().x_2arg, 42)
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_test_if_oss("xxclassloader")
 class RegressionTests(StaticTestBase):
     # Detects an issue in the backend where the Store instruction generated 32-
@@ -4123,6 +4127,7 @@ class RegressionTests(StaticTestBase):
                 self.assertTrue(is_jit_compiled_after_call(testfunc))
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_test_if_oss("xxclassloader")
 class CinderJitModuleTests(StaticTestBase):
     @unittest.skipIf(_testcapi is None, "requires _testcapi")
@@ -5993,6 +5998,7 @@ class GetCompiledFunctionTests(unittest.TestCase):
             cinderx.jit.get_compiled_function(42)
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_if_prefork(
     "Prefork builds immortalize compiled functions, so the function never deopts"
 )
@@ -6059,6 +6065,7 @@ class CodeChangeDeoptTests(unittest.TestCase):
         force_uncompile(foo)
 
 
+# pyrefly: ignore [bad-argument-type]
 @skip_test_if_oss("xxclassloader")
 class StackArgumentAfterDoubleTest(StaticTestBase):
     @skip_if_ft("T250369696: Static Python not yet supported with free-threading")

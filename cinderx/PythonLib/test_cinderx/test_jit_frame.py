@@ -584,6 +584,7 @@ class DeoptAtExhaustedForIterTests(unittest.TestCase):
                 out.append(x)
             else:
                 return out, "else"
+            # pyrefly: ignore [unreachable]
             return out, "no else"
 
         self.assert_compiled_result(loop, ([1, 2, 3], "else"))
