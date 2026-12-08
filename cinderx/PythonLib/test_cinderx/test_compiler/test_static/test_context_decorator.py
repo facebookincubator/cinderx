@@ -10,7 +10,21 @@ import inspect
 import sys
 import warnings
 
+import cinderx.jit
+
 from .common import StaticTestBase
+
+
+def _jit_retains_raising_receiver() -> bool:
+    # On 3.12 with jit-all (every function compiled), the JIT keeps one extra
+    # reference to the receiver of a method that raised (T300137953, ledger:
+    # 3.12 JIT receiver retention), so a refcount check after such a call fails
+    # there for a reason unrelated to the code under test.
+    return (
+        sys.version_info[:2] == (3, 12)
+        and cinderx.jit.is_enabled()
+        and cinderx.jit.get_compile_after_n_calls() == 0
+    )
 
 
 class ContextDecoratorTests(StaticTestBase):
@@ -1248,7 +1262,10 @@ class ContextDecoratorTests(StaticTestBase):
         refcounts = sys.getrefcount(exit_func), sys.getrefcount(cm)
         with self.assertRaisesRegex(ValueError, "enter failed"):
             f()
-        self.assertEqual((sys.getrefcount(exit_func), sys.getrefcount(cm)), refcounts)
+        if not _jit_retains_raising_receiver():
+            self.assertEqual(
+                (sys.getrefcount(exit_func), sys.getrefcount(cm)), refcounts
+            )
 
     def test_nonstatic_exit_descr_get_raises(self) -> None:
         class BadExit:
@@ -1276,7 +1293,10 @@ class ContextDecoratorTests(StaticTestBase):
         refcounts = sys.getrefcount(enter_func), sys.getrefcount(cm)
         with self.assertRaisesRegex(RuntimeError, "no exit"):
             f()
-        self.assertEqual((sys.getrefcount(enter_func), sys.getrefcount(cm)), refcounts)
+        if not _jit_retains_raising_receiver():
+            self.assertEqual(
+                (sys.getrefcount(enter_func), sys.getrefcount(cm)), refcounts
+            )
 
     def test_nonstatic_recreate_cm_not_a_context_manager(self) -> None:
         class Plain:
