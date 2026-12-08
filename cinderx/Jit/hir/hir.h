@@ -1100,6 +1100,9 @@ enum class CallFlags : uint32_t {
   KwArgs = 1 << 0,
   Static = 1 << 1,
   NoInline = 1 << 2,
+  // Don't handle eval breaker events when a call to a non-Python function
+  // returns.
+  SkipPeriodicCheck = 1 << 3,
 };
 
 constexpr uint32_t raw(CallFlags flags) {

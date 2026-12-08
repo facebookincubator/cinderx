@@ -2,10 +2,16 @@
 
 import unittest
 from collections.abc import Callable
+from typing import Protocol
 
-from cinderx.test_support import failUnlessJITCompiled
+from cinderx.test_support import failUnlessJITCompiled, passIf
 
 from .common import failUnlessHasOpcodes
+
+try:
+    from _testinternalcapi import SelfInterruptingContextManager
+except ImportError:
+    SelfInterruptingContextManager = None
 
 
 class Err1(Exception):
@@ -348,3 +354,48 @@ class ExceptionHandlingTests(unittest.TestCase):
     def test_nested_finally(self) -> None:
         self.assertEqual(self.nested_finally(100), 100)
         self.assertEqual(self.nested_finally(False), 10)
+
+
+class _SelfInterruptingCM(Protocol):
+    def __enter__(self) -> object: ...
+    def __exit__(self, *args: object) -> None: ...
+    def within(self) -> bool: ...
+
+
+def _self_interrupting_cm() -> _SelfInterruptingCM:
+    assert SelfInterruptingContextManager is not None
+    return SelfInterruptingContextManager()
+
+
+@passIf(
+    SelfInterruptingContextManager is None,
+    "Needs _testinternalcapi.SelfInterruptingContextManager",
+)
+class InterruptDuringWithEnterTests(unittest.TestCase):
+    # SelfInterruptingContextManager.__enter__() sets a pending
+    # KeyboardInterrupt. It has to be delivered inside the with block, so
+    # that __exit__() runs before the except handler.
+
+    @failUnlessJITCompiled
+    def interrupt_with_body(self, cm: _SelfInterruptingCM) -> bool:
+        try:
+            with cm:
+                cm.within()
+        except KeyboardInterrupt:
+            return cm.within()
+        raise AssertionError("No exception raised")
+
+    @failUnlessJITCompiled
+    def interrupt_empty_body(self, cm: _SelfInterruptingCM) -> bool:
+        try:
+            with cm:
+                pass
+        except KeyboardInterrupt:
+            return cm.within()
+        raise AssertionError("No exception raised")
+
+    def test_exit_called_after_interrupt(self) -> None:
+        self.assertFalse(self.interrupt_with_body(_self_interrupting_cm()))
+
+    def test_exit_called_after_interrupt_empty_body(self) -> None:
+        self.assertFalse(self.interrupt_empty_body(_self_interrupting_cm()))

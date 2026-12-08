@@ -1258,12 +1258,13 @@ PyObject* callFunctionEx(PyObject* func, PyObject* pargs, PyObject* kwargs) {
   return res;
 }
 
-PyObject* call(
-    PyThreadState* tstate,
-    PyObject* callable,
-    PyObject* const* args,
-    size_t nargsf,
-    PyObject* kwnames) {
+namespace {
+
+// Turn the arguments of a function or method call into a plain vectorcall.
+void normalizeCallArgs(
+    PyObject*& callable,
+    PyObject* const*& args,
+    size_t& nargsf) {
   JIT_DCHECK(
       (nargsf & PY_VECTORCALL_ARGUMENTS_OFFSET),
       "call() must always be called as a vectorcall");
@@ -1287,16 +1288,28 @@ PyObject* call(
       nargsf -= 1;
     }
   }
-  PyObject* res =
-      _PyObject_VectorcallTstate(tstate, callable, args, nargsf, kwnames);
-  // In 3.12 calls to non-Python functions will check for the eval breaker
-  // We handle that here rather than bloat every function call w/ an extra
-  // check.
-  if (handle_periodic_activities_on_call(tstate, res, callable)) {
-    Py_DECREF(res);
-    return nullptr;
-  }
-  return res;
+}
+
+} // namespace
+
+PyObject* call(
+    PyThreadState* tstate,
+    PyObject* callable,
+    PyObject* const* args,
+    size_t nargsf,
+    PyObject* kwnames) {
+  normalizeCallArgs(callable, args, nargsf);
+  return vectorcallTstate(tstate, callable, args, nargsf, kwnames);
+}
+
+PyObject* callSkipPeriodicCheck(
+    PyThreadState* tstate,
+    PyObject* callable,
+    PyObject* const* args,
+    size_t nargsf,
+    PyObject* kwnames) {
+  normalizeCallArgs(callable, args, nargsf);
+  return _PyObject_VectorcallTstate(tstate, callable, args, nargsf, kwnames);
 }
 
 PyObject* vectorcallTstate(

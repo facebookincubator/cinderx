@@ -172,6 +172,7 @@ class HIRBuilder {
   void emitUnaryOp(
       TranslationContext& tc,
       const jit::BytecodeInstruction& bc_instr);
+  bool followsLoadSpecial(const jit::BytecodeInstruction& bc_instr) const;
   void emitAnyCall(
       TranslationContext& tc,
       jit::BytecodeInstructionBlock::Iterator& bc_it);

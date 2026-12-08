@@ -195,6 +195,16 @@ PyObject* call(
     PyObject* kwnames);
 
 /*
+ * Like call(), but doesn't check or handle eval breaker events after the call.
+ */
+PyObject* callSkipPeriodicCheck(
+    PyThreadState* tstate,
+    PyObject* callable,
+    PyObject* const* args,
+    size_t nargsf,
+    PyObject* kwnames);
+
+/*
  * Performs a function call with a vectorcall. Will check and handle any
  * eval breaker events after the call.
  */

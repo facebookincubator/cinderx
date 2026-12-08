@@ -4913,6 +4913,15 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
               values,
               kwnames,
               /*args_offset=*/false);
+        } else if (hir_instr.flags() & CallFlags::SkipPeriodicCheck) {
+          appendVectorCall(
+              bbb,
+              hir_instr.output(),
+              reinterpret_cast<uint64_t>(PyObject_Vectorcall),
+              {callable},
+              values,
+              kwnames,
+              /*args_offset=*/true);
         } else {
           // Calls without a known direct vectorcall target need to check the
           // eval breaker. We do this in a helper instead of injecting it after
@@ -5083,7 +5092,9 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
             bbb,
             hir_instr.output(),
             // TASK(T140174965): This should be MemImm.
-            reinterpret_cast<uint64_t>(rt::call),
+            hir_instr.flags() & CallFlags::SkipPeriodicCheck
+                ? reinterpret_cast<uint64_t>(rt::callSkipPeriodicCheck)
+                : reinterpret_cast<uint64_t>(rt::call),
             {env_->asm_tstate, bbb.getDefInstr(hir_instr.func())},
             operands.subspan(1, num_values),
             kwnames,

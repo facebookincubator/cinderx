@@ -2048,6 +2048,19 @@ void HIRBuilder::emitPushNull(TranslationContext& tc) {
   stack.push(tmp);
 }
 
+// Starting in 3.15 CPython doesn't handle pending interrupts at the end of a
+// call that directly follows LOAD_SPECIAL (see `check_periodics_at_end()`).
+// This makes a KeyboardInterrupt raised during `__enter__` get delivered inside
+// the `with` block, where `__exit__` is guaranteed to run.
+bool HIRBuilder::followsLoadSpecial(const BytecodeInstruction& bc_instr) const {
+  if constexpr (PY_VERSION_HEX < 0x030F0000) {
+    return false;
+  }
+  BCIndex idx = bc_instr.opcodeIndex();
+  return idx.value() > 0 &&
+      _Py_OPCODE(codeUnit(code_)[(idx - 1).value()]) == LOAD_SPECIAL;
+}
+
 void HIRBuilder::emitAnyCall(
     TranslationContext& tc,
     jit::BytecodeInstructionBlock::Iterator& bc_it) {
@@ -2078,6 +2091,9 @@ void HIRBuilder::emitAnyCall(
       auto num_operands = static_cast<std::size_t>(bc_instr.oparg()) + 2;
       auto num_stack_inputs = num_operands;
       bool is_call_kw = opcode == CALL_KW;
+      if (opcode == CALL && followsLoadSpecial(bc_instr)) {
+        flags |= CallFlags::SkipPeriodicCheck;
+      }
       if (kwnames_ != nullptr || is_call_kw) {
         if (is_call_kw) {
           num_stack_inputs++;
