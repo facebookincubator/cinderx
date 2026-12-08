@@ -205,6 +205,31 @@ TEST_F(JITFlagProcessorTest, Callback) {
       });
 }
 
+TEST_F(JITFlagProcessorTest, CommandLineOptionOverridesEnvironment) {
+  constexpr const char* kFlag = "test-precedence";
+  constexpr const char* kEnvVar = "CINDERX_TEST_FLAG_PRECEDENCE";
+  FlagProcessor flag_processor;
+  int calls = 0;
+  std::string selected;
+  flag_processor.addOption(
+      kFlag,
+      kEnvVar,
+      [&calls, &selected](const std::string& value) {
+        ++calls;
+        selected = value;
+      },
+      "test flag precedence");
+
+  auto xoptions = Ref<>::steal(Py_BuildValue("{s:s}", kFlag, "from-cli"));
+  ASSERT_NE(xoptions, nullptr);
+  setEnvVar(kEnvVar, "from-env");
+  EXPECT_NO_THROW(flag_processor.setFlags(xoptions));
+  unsetEnvVar(kEnvVar);
+
+  EXPECT_EQ(selected, "from-cli");
+  EXPECT_EQ(calls, 1);
+}
+
 TEST_F(JITFlagProcessorTest, DebugLoggingCorrect) {
   // correct logging formatted when flags matched?
   auto flag_processor = FlagProcessor();
