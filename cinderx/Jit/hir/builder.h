@@ -153,6 +153,14 @@ class HIRBuilder {
   BasicBlock* buildHIRImpl(Function* irfunc, FrameState* frame_state);
 
   struct TranslationContext;
+  bool canUseSpecializedOpcode(
+      const TranslationContext& tc,
+      const jit::BytecodeInstruction& bc_instr) const;
+  void emitSpecializedOpcodeGuard(
+      TranslationContext& tc,
+      const jit::BytecodeInstruction& bc_instr,
+      Register* operand,
+      Type type);
   void translate(
       Function& irfunc,
       const jit::BytecodeInstructionBlock& bc_instrs,

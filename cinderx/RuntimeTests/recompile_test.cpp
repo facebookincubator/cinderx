@@ -39,8 +39,143 @@ class RecompileTest : public RuntimeTest {
     RuntimeTest::TearDown();
   }
 
+  std::optional<ProfileLocation> specializeOpcode(
+      BorrowedRef<PyFunctionObject> func,
+      int opcode,
+      int specialized_opcode) {
+    BorrowedRef<PyCodeObject> code{func->func_code};
+    for (const BytecodeInstruction& instr : BytecodeInstructionBlock{code}) {
+      if (instr.opcode() == opcode) {
+        _Py_CODEUNIT& unit = codeUnit(code)[instr.opcodeIndex().value()];
+        unit = _Py_MAKE_CODEUNIT(specialized_opcode, _Py_OPARG(unit));
+        return ProfileLocation{code, instr.baseOffset()};
+      }
+    }
+    return std::nullopt;
+  }
+
   Config saved_config_;
 };
+
+TEST_F(RecompileTest, InterpreterSpecializationsTrackInvalidatedSites) {
+  getMutableConfig().specialized_opcodes = true;
+  struct TestCase {
+    const char* source;
+    int opcode;
+    int specialized_opcode;
+    size_t guard_count;
+  };
+  for (const TestCase& test : {
+           TestCase{
+               "def func(a, b): return a + b", BINARY_OP, BINARY_OP_ADD_INT, 2},
+           TestCase{
+               "def func(a, b): return a < b", COMPARE_OP, COMPARE_OP_FLOAT, 2},
+           TestCase{"def func(a): return a.x", LOAD_ATTR, LOAD_ATTR_MODULE, 1},
+           TestCase{
+               "def func(a, b, c): a[b] = c",
+               STORE_SUBSCR,
+               STORE_SUBSCR_LIST_INT,
+               2},
+           TestCase{
+               "def func(a):\n    x, y = a\n    return x",
+               UNPACK_SEQUENCE,
+               UNPACK_SEQUENCE_LIST,
+               1},
+           TestCase{
+               "def func(a):\n    for x in a:\n        pass",
+               FOR_ITER,
+               FOR_ITER_RANGE,
+               1},
+#if PY_VERSION_HEX >= 0x030E0000
+           TestCase{
+               "def func(a):\n    if a: return 1\n    return 0",
+               TO_BOOL,
+               TO_BOOL_BOOL,
+               1},
+           TestCase{
+               "def func(a, b): return a in b",
+               CONTAINS_OP,
+               CONTAINS_OP_DICT,
+               1},
+           TestCase{
+               "def func(a, b): return a in b",
+               CONTAINS_OP,
+               CONTAINS_OP_SET,
+               1},
+           TestCase{
+               "def func(a, b): return a[b]",
+               BINARY_OP,
+               BINARY_OP_SUBSCR_LIST_INT,
+               2},
+#else
+           TestCase{
+               "def func(a, b): return a[b]",
+               BINARY_SUBSCR,
+               BINARY_SUBSCR_LIST_INT,
+               2},
+#endif
+       }) {
+    SCOPED_TRACE(test.source);
+    Ref<PyFunctionObject> func = compileAndGet(test.source, "func");
+    ASSERT_NE(func, nullptr);
+    auto location =
+        specializeOpcode(func, test.opcode, test.specialized_opcode);
+    ASSERT_TRUE(location.has_value());
+    auto hir = buildHIR(func);
+    ASSERT_NE(hir, nullptr);
+    size_t guards = 0;
+    for (const BasicBlock& block : hir->cfg.blocks) {
+      for (const Instr& instr : block) {
+        if (instr.isGuardType()) {
+          EXPECT_EQ(
+              instr.as<GuardType>().profileCause(),
+              static_cast<BCIndex>(location->bytecode_offset));
+          ++guards;
+        }
+      }
+    }
+    EXPECT_EQ(guards, test.guard_count);
+
+    Profile profile{{}, {}, {*location}};
+    auto preloader = Preloader::make(func);
+    ASSERT_NE(preloader, nullptr);
+    hir = jit::hir::buildHIR(*preloader, profile);
+    ASSERT_NE(hir, nullptr);
+    EXPECT_EQ(count_opcodes(*hir)[static_cast<size_t>(Opcode::kGuardType)], 0);
+  }
+}
+
+TEST_F(RecompileTest, InterpreterInvalidationLeavesOtherSitesSpecialized) {
+  getMutableConfig().specialized_opcodes = true;
+  Ref<PyFunctionObject> func =
+      compileAndGet("def func(a, b, c, d): return a + b, c + d", "func");
+  ASSERT_NE(func, nullptr);
+  auto location = specializeOpcode(func, BINARY_OP, BINARY_OP_ADD_INT);
+  ASSERT_TRUE(location.has_value());
+  BorrowedRef<PyCodeObject> code{func->func_code};
+  for (const BytecodeInstruction& instr : BytecodeInstructionBlock{code}) {
+    if (instr.opcode() == BINARY_OP) {
+      _Py_CODEUNIT& unit = codeUnit(code)[instr.opcodeIndex().value()];
+      unit = _Py_MAKE_CODEUNIT(BINARY_OP_ADD_INT, _Py_OPARG(unit));
+    }
+  }
+  Profile profile{{}, {}, {*location}};
+  auto preloader = Preloader::make(func);
+  ASSERT_NE(preloader, nullptr);
+  auto hir = jit::hir::buildHIR(*preloader, profile);
+  ASSERT_NE(hir, nullptr);
+  EXPECT_EQ(count_opcodes(*hir)[static_cast<size_t>(Opcode::kGuardType)], 2);
+  for (const BasicBlock& block : hir->cfg.blocks) {
+    for (const Instr& instr : block) {
+      if (instr.isGuardType()) {
+        ASSERT_TRUE(instr.as<GuardType>().profileCause().has_value());
+        EXPECT_NE(
+            instr.as<GuardType>().profileCause(),
+            static_cast<BCIndex>(location->bytecode_offset));
+      }
+    }
+  }
+}
 
 TEST_F(RecompileTest, DisabledAndReplacementCompilationsOmitCounter) {
   Ref<PyFunctionObject> func = compileAndGet("def func(a): return a", "func");
@@ -258,6 +393,117 @@ TEST_F(RecompileBackgroundTest, GuardFailureRecoveryUsesFixedFailureCount) {
     EXPECT_EQ(
         collector.guardFailureCount(location), kProfileGuardFailureThreshold);
   }
+}
+
+TEST_F(
+    RecompileBackgroundTest,
+    RecoversInterpreterSpecializationAndCarriesInvalidation) {
+  getMutableConfig().specialized_opcodes = true;
+  getMutableConfig().binary_op_caches = false;
+  getMutableConfig().recompile_threshold = std::numeric_limits<uint32_t>::max();
+  for (bool inlined : {false, true}) {
+    SCOPED_TRACE(inlined);
+    runCode(
+        inlined
+            ? "def add(a, b): return a + b\ndef func(a, b): return add(a, b)"
+            : "def func(a, b): return a + b");
+    Ref<PyFunctionObject> func{getGlobal("func")};
+    Ref<PyFunctionObject> add{getGlobal(inlined ? "add" : "func")};
+    auto location = specializeOpcode(add, BINARY_OP, BINARY_OP_ADD_INT);
+    ASSERT_TRUE(location.has_value());
+    ASSERT_EQ(compileFunction(func), Result::OK);
+    auto compiled =
+        Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+    ASSERT_NE(compiled, nullptr);
+    EXPECT_EQ(
+        compiled->inlinedFunctionsStats().num_inlined_functions,
+        inlined ? 1 : 0);
+    EXPECT_EQ(
+        compiled->hirOpcodeCounts()[static_cast<size_t>(Opcode::kLongBinaryOp)],
+        1);
+    EXPECT_TRUE(compiled->snapshotProfile().entries().empty());
+    auto strings = Ref<>::steal(Py_BuildValue("(ss)", "left", "right"));
+    for (uint32_t i = 0; i < kProfileGuardFailureThreshold; ++i) {
+      auto result = Ref<>::steal(PyObject_CallObject(func, strings));
+      ASSERT_NE(result, nullptr);
+      EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+      drain();
+      EXPECT_EQ(
+          compiled->data()->profile_collector->guardFailureCount(*location),
+          i + 1);
+      if (i + 1 < kProfileGuardFailureThreshold) {
+        EXPECT_EQ(getContext()->lookupFunc(func), compiled);
+      }
+    }
+    auto recovered =
+        Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+    ASSERT_NE(recovered, compiled);
+    EXPECT_EQ(
+        recovered->inlinedFunctionsStats().num_inlined_functions,
+        inlined ? 1 : 0);
+    EXPECT_EQ(
+        recovered->hirOpcodeCounts()[static_cast<size_t>(Opcode::kBinaryOp)],
+        1);
+    EXPECT_EQ(
+        recovered->data()->profile_collector->guardFailureCount(*location), 0);
+    EXPECT_TRUE(recovered->snapshotProfile().isDeopted(*location));
+    ASSERT_EQ(specializeOpcode(add, BINARY_OP, BINARY_OP_ADD_INT), location);
+    scheduleRecompile(func, recovered);
+    drain();
+    auto next = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+    ASSERT_NE(next, recovered);
+    EXPECT_TRUE(next->snapshotProfile().isDeopted(*location));
+    EXPECT_EQ(
+        next->hirOpcodeCounts()[static_cast<size_t>(Opcode::kBinaryOp)], 1);
+    auto ints = Ref<>::steal(Py_BuildValue("(ii)", 1, 2));
+    getContext()->clearDeoptStats();
+    for (int i = 0; i < 20; ++i) {
+      auto result = Ref<>::steal(PyObject_CallObject(func, strings));
+      ASSERT_NE(result, nullptr);
+      EXPECT_EQ(PyUnicode_CompareWithASCIIString(result, "leftright"), 0);
+      EXPECT_TRUE(
+          isIntEquals(Ref<>::steal(PyObject_CallObject(func, ints)), 3));
+    }
+    runCode(
+        "import cinderx.jit\nassert not "
+        "cinderx.jit.get_and_clear_runtime_stats()['deopt']");
+  }
+}
+
+TEST_F(
+    RecompileBackgroundTest,
+    RecoversFloatAccumulatorWithIntegerInitialValue) {
+  getMutableConfig().specialized_opcodes = true;
+  getMutableConfig().binary_op_caches = false;
+  getMutableConfig().recompile_threshold = std::numeric_limits<uint32_t>::max();
+  Ref<PyFunctionObject> func = compileAndGet(
+      "def func(values):\n    total = 0\n    for value in values:\n        "
+      "total += value\n    return total",
+      "func");
+  auto location = specializeOpcode(func, BINARY_OP, BINARY_OP_ADD_FLOAT);
+  ASSERT_TRUE(location.has_value());
+  ASSERT_EQ(compileFunction(func), Result::OK);
+  auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  auto values = Ref<>::steal(Py_BuildValue("[ddd]", 1.0, 2.0, 3.0));
+  for (uint32_t i = 0; i < kProfileGuardFailureThreshold; ++i) {
+    auto result = Ref<>::steal(PyObject_CallOneArg(func, values));
+    ASSERT_NE(result, nullptr);
+    EXPECT_DOUBLE_EQ(PyFloat_AsDouble(result), 6.0);
+    drain();
+  }
+  auto recovered =
+      Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  ASSERT_NE(recovered, initial);
+  EXPECT_TRUE(recovered->snapshotProfile().isDeopted(*location));
+  getContext()->clearDeoptStats();
+  for (int i = 0; i < 20; ++i) {
+    auto result = Ref<>::steal(PyObject_CallOneArg(func, values));
+    ASSERT_NE(result, nullptr);
+    EXPECT_DOUBLE_EQ(PyFloat_AsDouble(result), 6.0);
+  }
+  runCode(
+      "import cinderx.jit\nassert not "
+      "cinderx.jit.get_and_clear_runtime_stats()['deopt']");
 }
 
 TEST_F(RecompileBackgroundTest, SpecializesAndCarriesBinaryOpProfile) {

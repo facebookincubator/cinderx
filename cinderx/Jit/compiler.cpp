@@ -308,6 +308,12 @@ std::optional<CompiledFunctionData> Compiler::compile(
 
   hir::OpcodeCounts hir_opcode_counts = hir::count_opcodes(*irfunc);
 
+  if (profile != nullptr) {
+    for (const ProfileLocation& location : profile->deoptedLocations()) {
+      irfunc->env.addReference(location.code);
+    }
+  }
+
   auto ngen = ngen_factory_(irfunc.get());
   if (ngen == nullptr) {
     return std::nullopt;
@@ -397,6 +403,11 @@ std::optional<CompiledFunctionData> Compiler::compile(
   compiled_data.stable_storage = ngen->takeStableStorage();
 #endif
   compiled_data.profile_collector = ngen->takeProfileCollector();
+  if (profile != nullptr) {
+    for (const ProfileLocation& location : profile->deoptedLocations()) {
+      compiled_data.profile_collector->remove(location);
+    }
+  }
   if (getConfig().log.debug) {
     irfunc->setCompilationPhaseTimer(nullptr);
     compiled_data.irfunc = std::move(irfunc);

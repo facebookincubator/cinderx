@@ -414,6 +414,23 @@ struct HIRBuilder::TranslationContext {
   FrameState frame;
 };
 
+bool HIRBuilder::canUseSpecializedOpcode(
+    const TranslationContext& tc,
+    const jit::BytecodeInstruction& bc_instr) const {
+  return getConfig().specialized_opcodes &&
+      (profile_ == nullptr ||
+       !profile_->isDeopted({tc.frame.code, bc_instr.baseOffset()}));
+}
+
+void HIRBuilder::emitSpecializedOpcodeGuard(
+    TranslationContext& tc,
+    const jit::BytecodeInstruction& bc_instr,
+    Register* operand,
+    Type type) {
+  auto* guard = tc.emit<GuardType>(operand, type, operand, tc.frame);
+  guard->setProfileCause(bc_instr.baseOffset());
+}
+
 void HIRBuilder::emitRecompileCheck(CFG& cfg, TranslationContext& tc) {
   Register* counter = allocateTemp();
   tc.emit<LoadRecompileCounterAddr>(counter);
@@ -1494,7 +1511,7 @@ void HIRBuilder::translate(
           break;
         }
         case FOR_ITER: {
-          if (getConfig().specialized_opcodes &&
+          if (canUseSpecializedOpcode(tc, bc_instr) &&
               bc_instr.specializedOpcode() == FOR_ITER_RANGE) {
             emitForIterRange(irfunc.cfg, tc, bc_instr);
           } else {
@@ -1737,7 +1754,7 @@ void HIRBuilder::translate(
           // Pop both the produced value and the iterator itself.
           new_frame.stack.discard(2);
         }
-        if (getConfig().specialized_opcodes &&
+        if (canUseSpecializedOpcode(tc, prev_bc_instr) &&
             prev_bc_instr.specializedOpcode() == FOR_ITER_RANGE) {
           // emitForIterRange() ends the current block with an unconditional
           // Branch into the loop body and wires the exhausted edge to the
@@ -2241,7 +2258,7 @@ void HIRBuilder::emitBinaryOp(
   int oparg = bc_instr.oparg();
 
   if (!emitBinaryOpProfileGuards<BinaryOpProfile>(tc, bc_instr, left, right) &&
-      getConfig().specialized_opcodes) {
+      canUseSpecializedOpcode(tc, bc_instr)) {
     switch (bc_instr.specializedOpcode()) {
       // A guarded operand lets Simplify infer types across the whole
       // expression and lower it to unboxed Long/Double arithmetic, so a
@@ -2250,32 +2267,32 @@ void HIRBuilder::emitBinaryOp(
       case BINARY_OP_ADD_INT:
       case BINARY_OP_MULTIPLY_INT:
       case BINARY_OP_SUBTRACT_INT:
-        tc.emit<GuardType>(left, TLongExact, left, tc.frame);
-        tc.emit<GuardType>(right, TLongExact, right, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, left, TLongExact);
+        emitSpecializedOpcodeGuard(tc, bc_instr, right, TLongExact);
         break;
       case BINARY_OP_ADD_FLOAT:
       case BINARY_OP_MULTIPLY_FLOAT:
       case BINARY_OP_SUBTRACT_FLOAT:
-        tc.emit<GuardType>(left, TFloatExact, left, tc.frame);
-        tc.emit<GuardType>(right, TFloatExact, right, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, left, TFloatExact);
+        emitSpecializedOpcodeGuard(tc, bc_instr, right, TFloatExact);
         break;
       case BINARY_OP_ADD_UNICODE:
-        tc.emit<GuardType>(left, TUnicodeExact, left, tc.frame);
-        tc.emit<GuardType>(right, TUnicodeExact, right, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, left, TUnicodeExact);
+        emitSpecializedOpcodeGuard(tc, bc_instr, right, TUnicodeExact);
         break;
       case BINARY_OP_SUBSCR_DICT:
       case BINARY_SUBSCR_DICT:
-        tc.emit<GuardType>(left, TDictExact, left, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, left, TDictExact);
         break;
       case BINARY_OP_SUBSCR_LIST_INT:
       case BINARY_SUBSCR_LIST_INT:
-        tc.emit<GuardType>(left, TListExact, left, tc.frame);
-        tc.emit<GuardType>(right, TLongExact, right, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, left, TListExact);
+        emitSpecializedOpcodeGuard(tc, bc_instr, right, TLongExact);
         break;
       case BINARY_OP_SUBSCR_TUPLE_INT:
       case BINARY_SUBSCR_TUPLE_INT:
-        tc.emit<GuardType>(left, TTupleExact, left, tc.frame);
-        tc.emit<GuardType>(right, TLongExact, right, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, left, TTupleExact);
+        emitSpecializedOpcodeGuard(tc, bc_instr, right, TLongExact);
         break;
       default:
         break;
@@ -2859,10 +2876,10 @@ void HIRBuilder::emitContainsOp(
   // recompile to specialize from, so keep the interpreter specialization,
   // unless this is a recompile whose profile showed the site is polymorphic.
   if (!used_profile && recompile_threshold_ == 0 &&
-      getConfig().specialized_opcodes) {
+      canUseSpecializedOpcode(tc, bc_instr)) {
     switch (bc_instr.specializedOpcode()) {
       case CONTAINS_OP_DICT:
-        tc.emit<GuardType>(container, TDictExact, container, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, container, TDictExact);
         break;
       case CONTAINS_OP_SET: {
         // The interpreter accepts either a set or a frozenset here, and
@@ -2877,8 +2894,8 @@ void HIRBuilder::emitContainsOp(
         set_path.emit<RefineType>(container, TSetExact, container);
         set_path.emit<Branch>(tc.block);
 
-        frozenset_path.emit<GuardType>(
-            container, TFrozenSetExact, container, frozenset_path.frame);
+        emitSpecializedOpcodeGuard(
+            frozenset_path, bc_instr, container, TFrozenSetExact);
         frozenset_path.emit<Branch>(tc.block);
         tc.emitSnapshot();
         break;
@@ -2918,19 +2935,19 @@ void HIRBuilder::emitCompareOp(
   CompareOp op = static_cast<CompareOp>(compare_op);
 
   if (!emitBinaryOpProfileGuards<CompareProfile>(tc, bc_instr, left, right) &&
-      getConfig().specialized_opcodes) {
+      canUseSpecializedOpcode(tc, bc_instr)) {
     switch (bc_instr.specializedOpcode()) {
       case COMPARE_OP_FLOAT:
-        tc.emit<GuardType>(left, TFloatExact, left, tc.frame);
-        tc.emit<GuardType>(right, TFloatExact, right, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, left, TFloatExact);
+        emitSpecializedOpcodeGuard(tc, bc_instr, right, TFloatExact);
         break;
       case COMPARE_OP_INT:
-        tc.emit<GuardType>(left, TLongExact, left, tc.frame);
-        tc.emit<GuardType>(right, TLongExact, right, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, left, TLongExact);
+        emitSpecializedOpcodeGuard(tc, bc_instr, right, TLongExact);
         break;
       case COMPARE_OP_STR:
-        tc.emit<GuardType>(left, TUnicodeExact, left, tc.frame);
-        tc.emit<GuardType>(right, TUnicodeExact, right, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, left, TUnicodeExact);
+        emitSpecializedOpcodeGuard(tc, bc_instr, right, TUnicodeExact);
         break;
       default:
         break;
@@ -2991,11 +3008,11 @@ void HIRBuilder::emitToBool(
       tc.emit<ToBool>(result, operand, tc.frame);
       tc.frame.stack.push(result);
       return;
-    } else if (getConfig().specialized_opcodes) {
+    } else if (canUseSpecializedOpcode(tc, bc_instr)) {
       switch (bc_instr.specializedOpcode()) {
         case TO_BOOL_BOOL:
           // The operand is already a bool, so it is also the result.
-          tc.emit<GuardType>(operand, TBool, operand, tc.frame);
+          emitSpecializedOpcodeGuard(tc, bc_instr, operand, TBool);
           // POP_JUMP_IF_FALSE/TRUE consumes the result with a PrimitiveCompare
           // against Py_True, which declares TTop operands because `is` shares
           // the instruction. Without a typed use, GuardTypeRemoval deletes the
@@ -3004,16 +3021,16 @@ void HIRBuilder::emitToBool(
           tc.frame.stack.push(operand);
           return;
         case TO_BOOL_INT:
-          tc.emit<GuardType>(operand, TLongExact, operand, tc.frame);
+          emitSpecializedOpcodeGuard(tc, bc_instr, operand, TLongExact);
           break;
         case TO_BOOL_LIST:
-          tc.emit<GuardType>(operand, TListExact, operand, tc.frame);
+          emitSpecializedOpcodeGuard(tc, bc_instr, operand, TListExact);
           break;
         case TO_BOOL_NONE:
-          tc.emit<GuardType>(operand, TNoneType, operand, tc.frame);
+          emitSpecializedOpcodeGuard(tc, bc_instr, operand, TNoneType);
           break;
         case TO_BOOL_STR:
-          tc.emit<GuardType>(operand, TUnicodeExact, operand, tc.frame);
+          emitSpecializedOpcodeGuard(tc, bc_instr, operand, TUnicodeExact);
           break;
         default:
           break;
@@ -3123,11 +3140,11 @@ void HIRBuilder::emitLoadAttr(
   Register* receiver = tc.frame.stack.pop();
 
   if (!emitLoadAttrProfileGuards(tc, bc_instr, receiver) &&
-      getConfig().specialized_opcodes) {
+      canUseSpecializedOpcode(tc, bc_instr)) {
     switch (bc_instr.specializedOpcode()) {
       case LOAD_ATTR_MODULE: {
         Type type = Type::fromTypeExact(&PyModule_Type);
-        tc.emit<GuardType>(receiver, type, receiver, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, receiver, type);
         break;
       }
       default:
@@ -4501,13 +4518,13 @@ void HIRBuilder::emitStoreSubscr(
   Register* container = stack.pop();
   Register* value = stack.pop();
 
-  if (getConfig().specialized_opcodes) {
+  if (canUseSpecializedOpcode(tc, bc_instr)) {
     int specialized = bc_instr.specializedOpcode();
     if (specialized == STORE_SUBSCR_DICT) {
-      tc.emit<GuardType>(container, TDictExact, container, tc.frame);
+      emitSpecializedOpcodeGuard(tc, bc_instr, container, TDictExact);
     } else if (specialized == STORE_SUBSCR_LIST_INT) {
-      tc.emit<GuardType>(container, TListExact, container, tc.frame);
-      tc.emit<GuardType>(sub, TLongExact, sub, tc.frame);
+      emitSpecializedOpcodeGuard(tc, bc_instr, container, TListExact);
+      emitSpecializedOpcodeGuard(tc, bc_instr, sub, TLongExact);
     }
   }
 
@@ -4565,7 +4582,7 @@ void HIRBuilder::emitForIterRange(
   auto emit_guard = [&](TranslationContext& iter_tc) {
     // FOR_ITER_RANGE is a specialization hint, so guard that the iterator
     // really is a range iterator.
-    iter_tc.emit<GuardType>(iterator, range_type, iterator, iter_tc.frame);
+    emitSpecializedOpcodeGuard(iter_tc, bc_instr, iterator, range_type);
 
     // The range iterator is only ever accessed with LoadField and StoreField
     // instructions, which will never generate UseType instructions on their
@@ -4712,14 +4729,14 @@ void HIRBuilder::emitUnpackSequence(
   auto& stack = tc.frame.stack;
   Register* seq = stack.top();
 
-  if (getConfig().specialized_opcodes) {
+  if (canUseSpecializedOpcode(tc, bc_instr)) {
     switch (bc_instr.specializedOpcode()) {
       case UNPACK_SEQUENCE_LIST:
-        tc.emit<GuardType>(seq, TListExact, seq, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, seq, TListExact);
         break;
       case UNPACK_SEQUENCE_TUPLE:
       case UNPACK_SEQUENCE_TWO_TUPLE:
-        tc.emit<GuardType>(seq, TTupleExact, seq, tc.frame);
+        emitSpecializedOpcodeGuard(tc, bc_instr, seq, TTupleExact);
         break;
       default:
         break;
