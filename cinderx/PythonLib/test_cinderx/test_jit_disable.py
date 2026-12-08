@@ -626,6 +626,43 @@ class DisableEnableTests(unittest.TestCase):
                 env={"CINDERX_JIT_BACKGROUND_COMPILE": "0", **subprocess_env()},
             )
 
+    @skip_if_prefork("Prefork builds don't count interpreted bytecodes")
+    def test_interpreted_bytecodes_after_exception_unwind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            code = textwrap.dedent("""
+            import cinderx
+            import cinderx.jit
+
+            cinderx.install_frame_evaluator()
+            assert cinderx.is_frame_evaluator_installed()
+
+            # Without compile thresholds the interpreter runs raiser() inline in
+            # loop()'s eval loop, which is where the unwind happens.
+            def raiser():
+                raise ValueError
+
+            def loop():
+                for _ in range(10):
+                    try:
+                        raiser()
+                    except ValueError:
+                        pass
+
+            loop()
+            # The backward jumps run in loop() after raiser()'s frame unwinds.
+            assert cinderx.jit.count_interpreted_bytecodes(raiser) == 0
+            assert cinderx.jit.count_interpreted_bytecodes(loop) > 0
+            """)
+
+            test_file = Path(tmp_dir) / "mod.py"
+            test_file.write_text(code)
+
+            subprocess.run(
+                [sys.executable, str(test_file)],
+                check=True,
+                env={"CINDERX_JIT_BACKGROUND_COMPILE": "0", **subprocess_env()},
+            )
+
     def test_auto_predefined(self) -> None:
         """
         Test that cinderx.jit.auto() works for functions that were defined

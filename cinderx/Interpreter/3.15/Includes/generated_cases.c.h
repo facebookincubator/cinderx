@@ -14667,6 +14667,7 @@ JUMP_TO_LABEL(error);
             assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
             _PyInterpreterFrame *dying = frame;
             frame = tstate->current_frame = dying->previous;
+            CI_SET_ADAPTIVE_INTERPRETER_ENABLED_STATE
             _PyEval_FrameClearAndPop(tstate, dying);
             frame->return_offset = 0;
             if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {

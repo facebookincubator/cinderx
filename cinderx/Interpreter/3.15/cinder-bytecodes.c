@@ -1123,6 +1123,41 @@ pop_1_error:
       LLTRACE_RESUME_FRAME();
     }
 
+    spilled label(exit_unwind_notrace) {
+      assert(_PyErr_Occurred(tstate));
+      _Py_LeaveRecursiveCallPy(tstate);
+      assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+      // GH-99729: We need to unlink the frame *before* clearing it:
+      _PyInterpreterFrame *dying = frame;
+      frame = tstate->current_frame = dying->previous;
+
+      // CX: Stop referring to the dying frame's CodeExtra, which can be
+      // freed with its code object.
+      CI_SET_ADAPTIVE_INTERPRETER_ENABLED_STATE
+
+      _PyEval_FrameClearAndPop(tstate, dying);
+      frame->return_offset = 0;
+      if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
+        /* Restore previous frame and exit */
+        tstate->current_frame = frame->previous;
+#if !_Py_TAIL_CALL_INTERP
+        assert(frame == &entry.frame);
+#endif
+#ifdef _Py_TIER2
+        _PyStackRef executor = frame->localsplus[0];
+        assert(tstate->current_executor == NULL);
+        if (!PyStackRef_IsNull(executor)) {
+          tstate->current_executor = PyStackRef_AsPyObjectBorrow(executor);
+          PyStackRef_CLOSE(executor);
+        }
+#endif
+        return NULL;
+      }
+      next_instr = frame->instr_ptr;
+      RELOAD_STACK();
+      goto error;
+    }
+
     spilled label(start_frame) {
       CI_UPDATE_CALL_COUNT
 
