@@ -412,7 +412,7 @@ TEST_F(
     Ref<PyFunctionObject> add{getGlobal(inlined ? "add" : "func")};
     auto location = specializeOpcode(add, BINARY_OP, BINARY_OP_ADD_INT);
     ASSERT_TRUE(location.has_value());
-    ASSERT_EQ(compileFunction(func), Result::OK);
+    ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
     auto compiled =
         Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
     ASSERT_NE(compiled, nullptr);
@@ -483,7 +483,7 @@ TEST_F(
       "func");
   auto location = specializeOpcode(func, BINARY_OP, BINARY_OP_ADD_FLOAT);
   ASSERT_TRUE(location.has_value());
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   auto values = Ref<>::steal(Py_BuildValue("[ddd]", 1.0, 2.0, 3.0));
   for (uint32_t i = 0; i < kProfileGuardFailureThreshold; ++i) {
