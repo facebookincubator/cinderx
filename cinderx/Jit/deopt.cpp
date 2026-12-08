@@ -199,6 +199,26 @@ void reifyStack(
   }
 }
 
+// Jump target of the frame's causing instruction if it is `target_opcode`.
+std::optional<BCIndex> jumpTarget(
+    const DeoptFrameMetadata& frame,
+    int target_opcode) {
+  // The code may have been instrumented since it was compiled, which
+  // BytecodeInstruction can't decode, so walk the monitoring tables directly.
+  PyCodeObject* code = frame.code();
+  int idx = frame.causeInstrIdx().value();
+  int oparg = 0;
+  int opcode;
+  while ((opcode = unspecialize(uninstrument(code, idx))) == EXTENDED_ARG) {
+    oparg = (oparg << 8) | _Py_OPARG(codeUnit(code)[idx++]);
+  }
+  if (opcode != target_opcode) {
+    return std::nullopt;
+  }
+  oparg = (oparg << 8) | _Py_OPARG(codeUnit(code)[idx]);
+  return frame.nextInstrIdx() + oparg;
+}
+
 // For an instrumentation deopt the innermost frame's call has already returned,
 // leaving its results in the return registers.  A Send whose sub-iterator
 // returned rather than yielded has to continue at SEND's jump target, as the
@@ -212,6 +232,24 @@ std::optional<BCIndex> completedSendTarget(
     return std::nullopt;
   }
   return frame.sendJumpTarget();
+}
+
+// Likewise a FOR_ITER whose iterator ran out returns rt::iterDoneSentinel, the
+// one object without a type.  The interpreter then jumps past the END_FOR at
+// FOR_ITER's jump target.
+std::optional<BCIndex> exhaustedForIterTarget(
+    const DeoptFrameMetadata& frame,
+    const MemoryView& mem) {
+  std::optional<BCIndex> target = jumpTarget(frame, FOR_ITER);
+  if (!target.has_value()) {
+    return std::nullopt;
+  }
+  auto result = reinterpret_cast<PyObject*>(
+      mem.readRegister(codegen::arch::reg_general_return_loc));
+  if (result == nullptr || Py_TYPE(result) != nullptr) {
+    return std::nullopt;
+  }
+  return *target + 1;
 }
 
 // This function handles all computation of the index to resume at for a given
@@ -247,7 +285,10 @@ BCIndex getDeoptResumeIndex(
       return frame.causeInstrIdx();
     }
     if (!PyErr_Occurred()) {
-      return completedSendTarget(frame, mem).value_or(frame.nextInstrIdx());
+      if (auto target = completedSendTarget(frame, mem)) {
+        return *target;
+      }
+      return exhaustedForIterTarget(frame, mem).value_or(frame.nextInstrIdx());
     }
   }
 

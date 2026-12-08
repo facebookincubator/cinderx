@@ -417,7 +417,15 @@ PyObject* resumeInInterpreter(
         !PyErr_Occurred()) {
       PyObject* retval = reinterpret_cast<PyObject*>(
           regs[codegen::arch::reg_general_return_loc.loc]);
-      if (retval != nullptr) {
+      if (retval == &rt::iterDoneSentinel) {
+        // The FOR_ITER's iterator ran out, so it resumes past the loop body and
+        // its END_FOR and has no result to push.  Like the interpreter, 3.12
+        // also drops the iterator there.
+#if PY_VERSION_HEX < 0x030E0000
+        frame->stacktop--;
+        Ci_STACK_CLOSE(frame->localsplus[frame->stacktop]);
+#endif
+      } else if (retval != nullptr) {
 #if PY_VERSION_HEX >= 0x030E0000
         *(frame->stackpointer) = PyStackRef_FromPyObjectSteal(retval);
         frame->stackpointer++;

@@ -7,14 +7,26 @@ import gc
 import subprocess
 import sys
 import textwrap
+import threading
 import traceback
 import tracemalloc
 import unittest
+from collections.abc import Callable, Iterator
 
 import cinderx.jit
 import cinderx.test_support as cinder_support
-from cinderx.jit import force_compile, is_jit_compiled, jit_suppress
-from cinderx.test_support import ENCODING, subprocess_env
+from cinderx.jit import (
+    _has_lightweight_frames,
+    force_compile,
+    is_jit_compiled,
+    jit_suppress,
+)
+from cinderx.test_support import ENCODING, run_in_fresh_process, subprocess_env
+
+skip_unless_stack_deopt = cinder_support.passUnless(
+    sys.version_info >= (3, 14, 5) or _has_lightweight_frames(),
+    "JIT frame marker or lightweight frames needed for OSR",
+)
 
 
 def firstlineno(func):
@@ -516,3 +528,119 @@ class GetGenFrameDuringThrowTest(unittest.TestCase):
         with self.assertRaises(StopIteration) as cm:
             self.run_test(self.outer_handles_exc)
         self.assertEqual(cm.exception.value, 123)
+
+
+def start_profiling() -> None:
+    sys.setprofile(lambda frame, event, arg: None)
+
+
+def items_then_profile(items: list[int], profile_at: int) -> Iterator[int]:
+    for i, item in enumerate(items):
+        if i == profile_at:
+            start_profiling()
+        yield item
+    if profile_at == len(items):
+        start_profiling()
+
+
+class ProfilesWhenExhausted:
+    def __init__(self, items: list[int]) -> None:
+        self.items = iter(items)
+
+    def __iter__(self) -> "ProfilesWhenExhausted":
+        return self
+
+    def __next__(self) -> int:
+        try:
+            return next(self.items)
+        except StopIteration:
+            start_profiling()
+            raise
+
+
+class DeoptAtExhaustedForIterTests(unittest.TestCase):
+    """
+    Instrumentation attaching during the call that exhausts a compiled frame's
+    for-loop iterator deopts that frame, which must leave the loop as the
+    interpreter would.
+    """
+
+    def assert_compiled_result(
+        self, func: Callable[[], object], expected: object
+    ) -> None:
+        self.assertTrue(force_compile(func))
+        self.assertTrue(is_jit_compiled(func))
+        try:
+            self.assertEqual(func(), expected)
+        finally:
+            sys.setprofile(None)
+
+    @skip_unless_stack_deopt
+    @run_in_fresh_process
+    def test_generator_exhausted(self) -> None:
+        def loop() -> tuple[list[int], str]:
+            out = []
+            for x in items_then_profile([1, 2, 3], 3):
+                out.append(x)
+            else:
+                return out, "else"
+            return out, "no else"
+
+        self.assert_compiled_result(loop, ([1, 2, 3], "else"))
+
+    @skip_unless_stack_deopt
+    @run_in_fresh_process
+    def test_iterator_raises_stop_iteration(self) -> None:
+        def loop() -> list[int]:
+            out = []
+            for x in ProfilesWhenExhausted([4, 5]):
+                out.append(x)
+            return out
+
+        self.assert_compiled_result(loop, [4, 5])
+
+    @skip_unless_stack_deopt
+    @run_in_fresh_process
+    def test_comprehension(self) -> None:
+        def comp() -> list[int]:
+            return [x * 2 for x in items_then_profile([1, 2], 2)]
+
+        self.assert_compiled_result(comp, [2, 4])
+
+    @skip_unless_stack_deopt
+    @run_in_fresh_process
+    def test_iterator_not_exhausted(self) -> None:
+        def loop() -> list[int]:
+            out = []
+            for x in items_then_profile([1, 2, 3], 1):
+                out.append(x)
+            return out
+
+        self.assert_compiled_result(loop, [1, 2, 3])
+
+    @skip_unless_stack_deopt
+    @run_in_fresh_process
+    def test_jit_paused_from_another_thread(self) -> None:
+        exhausting = threading.Event()
+        paused = threading.Event()
+
+        def wait_then_finish() -> Iterator[int]:
+            yield 1
+            exhausting.set()
+            paused.wait()
+
+        def loop() -> list[int]:
+            out = []
+            for x in wait_then_finish():
+                out.append(x)
+            return out
+
+        self.assertTrue(force_compile(loop))
+        results = []
+        worker = threading.Thread(target=lambda: results.append(loop()))
+        worker.start()
+        self.assertTrue(exhausting.wait(timeout=10))
+        with cinderx.jit.pause(deopt_all=True):
+            paused.set()
+            worker.join(timeout=10)
+        self.assertEqual(results, [[1]])
