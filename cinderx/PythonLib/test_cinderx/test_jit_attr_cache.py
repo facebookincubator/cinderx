@@ -111,6 +111,39 @@ class LoadMethodCacheTests(unittest.TestCase):
 
         self.assertEqual(get_meaning_of_life(obj), 0)
 
+    def test_instance_attr_shadows_method_of_immutable_type(self):
+        # Since 3.16, io.BytesIO is an immutable type whose instances keep
+        # their attributes in inline values with shared keys. Shadowing a
+        # method on one instance adds the name to those keys, which must
+        # invalidate the cached method even though the type is immutable. Run
+        # in a fresh process so the name isn't already in BytesIO's shared keys.
+        source = """
+            import io
+            import cinderx.jit
+
+            def call_readable(obj):
+                return obj.readable()
+
+            assert cinderx.jit.force_compile(call_readable)
+            cached = io.BytesIO()
+            assert call_readable(cached) and call_readable(cached)
+            shadowed = io.BytesIO()
+            shadowed.readable = lambda: False
+            print(call_readable(shadowed), call_readable(cached))
+        """
+        result = subprocess.run(
+            [sys.executable, "-c", dedent(source)],
+            capture_output=True,
+            encoding=cinder_support.ENCODING,
+            env={
+                **cinder_support.subprocess_env(),
+                "CINDERX_JIT_COMPILE_N_CALLS": "2",
+                "CINDERX_JIT_BACKGROUND_COMPILE": "0",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "False True")
+
     def test_base_type_modified(self):
         class Base:
             def meaning_of_life(self):
