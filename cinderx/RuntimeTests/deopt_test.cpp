@@ -99,7 +99,7 @@ def func():
 )");
   SCOPE_EXIT({ runCode("if gc_was_enabled: gc.enable()"); });
   Ref<PyFunctionObject> func{getGlobal("func")};
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   compiled_ = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_NE(compiled_, nullptr);
   runCode("len = lambda value: 42");
@@ -139,7 +139,7 @@ def func():
   ASSERT_EQ(PyDict_SetItemString(func->func_globals, "retire", retire_func), 0);
   ASSERT_EQ(
       PyDict_SetItemString(func->func_globals, "collect", collect_func), 0);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   compiled_ = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_NE(compiled_, nullptr);
   Ref<> marker = Ref<>::steal(PyObject_CallNoArgs(getGlobal("Marker")));
@@ -1118,7 +1118,7 @@ class StackDeoptTest : public RuntimeTest {
  public:
   void compile(const char* name) {
     Ref<PyFunctionObject> func{getGlobal(name)};
-    ASSERT_EQ(compileFunction(func), Result::OK);
+    ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   }
 
   Ref<> call(const char* name) {

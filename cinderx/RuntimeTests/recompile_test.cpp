@@ -283,7 +283,7 @@ def func():
 worker = threading.Thread(target=func)
 )");
     Ref<PyFunctionObject> func{getGlobal("func")};
-    if (compileFunction(func) != Result::OK) {
+    if (compileFunction(*moduleState(), func) != Result::OK) {
       return nullptr;
     }
     auto weakref = trackRuntime(getContext()->lookupFunc(func));
@@ -301,7 +301,7 @@ worker = threading.Thread(target=func)
 TEST_F(RecompileBackgroundTest, ThresholdPublishesToTriggeringFunction) {
   Ref<PyFunctionObject> func = compileAndGet("def func(a): return a", "func");
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   auto arg = Ref<>::steal(PyList_New(0));
   ASSERT_EQ(Ref<>::steal(PyObject_CallOneArg(func, arg)), arg);
@@ -340,7 +340,7 @@ TEST_F(RecompileBackgroundTest, GuardFailureCountsSaturate) {
   getMutableConfig().recompile_threshold = max_count;
   Ref<PyFunctionObject> func = compileAndGet("def func(): return None", "func");
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   BorrowedRef<CompiledFunction> compiled = getContext()->lookupFunc(func);
   ASSERT_NE(compiled, nullptr);
   CodeRuntime* runtime = compiled->runtime();
@@ -374,7 +374,7 @@ TEST_F(RecompileBackgroundTest, GuardFailureRecoveryUsesFixedFailureCount) {
     Ref<PyFunctionObject> func =
         compileAndGet("def func(): return None", "func");
     ASSERT_NE(func, nullptr);
-    ASSERT_EQ(compileFunction(func), Result::OK);
+    ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
     BorrowedRef<CompiledFunction> compiled = getContext()->lookupFunc(func);
     ASSERT_NE(compiled, nullptr);
     CodeRuntime* runtime = compiled->runtime();
@@ -513,7 +513,7 @@ TEST_F(RecompileBackgroundTest, SpecializesAndCarriesBinaryOpProfile) {
   Ref<PyFunctionObject> func =
       compileAndGet("def func(a, b): return a + b", "func");
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_NE(initial, nullptr);
   EXPECT_EQ(
@@ -617,7 +617,7 @@ TEST_F(RecompileBackgroundTest, GuardFailureRecoveryRetriesAfterOccupiedSlot) {
   Ref<PyFunctionObject> func =
       compileAndGet("def func(a, b): return a + b", "func");
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto args = Ref<>::steal(Py_BuildValue("(ii)", 1, 2));
   for (int i = 0; i < 2; ++i) {
     EXPECT_TRUE(isIntEquals(Ref<>::steal(PyObject_CallObject(func, args)), 3));
@@ -658,7 +658,7 @@ TEST_F(RecompileBackgroundTest, GuardFailureRecoveryDisabledAtZeroThreshold) {
   Ref<PyFunctionObject> func =
       compileAndGet("def func(a, b): return a + b", "func");
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto args = Ref<>::steal(Py_BuildValue("(ii)", 1, 2));
   for (int i = 0; i < 2; ++i) {
     EXPECT_TRUE(isIntEquals(Ref<>::steal(PyObject_CallObject(func, args)), 3));
@@ -692,7 +692,7 @@ TEST_F(
   Ref<PyFunctionObject> func = compileAndGet(
       "def inner(a): return a\ndef func(a): return inner(a)", "func");
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_NE(initial, nullptr);
   auto initial_data = Ref<CompiledFunctionData>::create(initial->data());
@@ -737,7 +737,7 @@ TEST_F(RecompileBackgroundTest, SpecializesInlinedBinaryOpFromProfile) {
   Ref<PyFunctionObject> func = compileAndGet(
       "def add(a, b): return a + b\ndef func(a, b): return add(a, b)", "func");
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_EQ(initial->inlinedFunctionsStats().num_inlined_functions, 1);
   auto args = Ref<>::steal(Py_BuildValue("(dd)", 1.5, 2.5));
@@ -802,7 +802,7 @@ def func(a):
     return a
 )");
   auto func = Ref<PyFunctionObject>::create(getGlobal("func"));
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = getContext()->lookupFunc(func);
   auto* runtime = initial->runtime();
   auto weakref = trackRuntime(initial);
@@ -833,7 +833,7 @@ def func():
     return 1
 )");
   Ref<PyFunctionObject> func{getGlobal("func")};
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = getContext()->lookupFunc(func);
   BorrowedRef<PyTypeObject> type{getGlobal("Watched")};
   auto name_obj = Ref<>::steal(PyUnicode_InternFromString("x"));
@@ -866,7 +866,7 @@ TEST_F(RecompileBackgroundTest, ReplacementFrameDoesNotRetainOriginalRuntime) {
   Ref<PyFunctionObject> func = compileAndGet(
       "import gc\ndef func():\n    gc.collect()\n    return 1", "func");
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = getContext()->lookupFunc(func);
   auto weakref = trackRuntime(initial);
   ASSERT_NE(weakref, nullptr);
@@ -895,7 +895,7 @@ def func():
 )",
       "func");
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = getContext()->lookupFunc(func);
   auto initial_weakref = trackRuntime(initial);
   ASSERT_NE(initial_weakref, nullptr);
@@ -940,8 +940,8 @@ def outer():
 )");
   Ref<PyFunctionObject> inner{getGlobal("inner")};
   Ref<PyFunctionObject> outer{getGlobal("outer")};
-  ASSERT_EQ(compileFunction(inner), Result::OK);
-  ASSERT_EQ(compileFunction(outer), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), inner), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), outer), Result::OK);
   auto inner_marker = trackRuntime(getContext()->lookupFunc(inner));
   auto outer_marker = trackRuntime(getContext()->lookupFunc(outer));
   ASSERT_NE(inner_marker, nullptr);
@@ -1013,7 +1013,7 @@ TEST_F(RecompileBackgroundTest, SuspendedGeneratorKeepsRetiredRuntime) {
   Ref<PyFunctionObject> func =
       compileAndGet("def func():\n    yield 1\n    yield 2", "func");
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = getContext()->lookupFunc(func);
   auto weakref = trackRuntime(initial);
   ASSERT_NE(weakref, nullptr);
@@ -1044,7 +1044,7 @@ def func():
 worker = threading.Thread(target=func)
 )");
   Ref<PyFunctionObject> func{getGlobal("func")};
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = getContext()->lookupFunc(func);
   auto weakref = trackRuntime(initial);
   ASSERT_NE(weakref, nullptr);
@@ -1078,8 +1078,8 @@ second = make(2)
 )");
   auto first = Ref<PyFunctionObject>::create(getGlobal("first"));
   auto second = Ref<PyFunctionObject>::create(getGlobal("second"));
-  ASSERT_EQ(compileFunction(first), Result::OK);
-  ASSERT_EQ(compileFunction(second), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), first), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), second), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(first));
   for (int i = 0; i < 10; ++i) {
     scheduleRecompile(first, initial);
@@ -1128,7 +1128,7 @@ TEST_F(RecompileBackgroundTest, DiscardingStaleCandidatePreservesCurrentCode) {
       compileAndGet("def other(a): return None", "other");
   ASSERT_NE(func, nullptr);
   ASSERT_NE(other, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   CompilationKey key{func};
   auto data = Compiler().compile(func, CompileMode::kRecompile);
@@ -1151,7 +1151,7 @@ TEST_F(RecompileBackgroundTest, DiscardingStaleCandidatePreservesCurrentCode) {
 
 TEST_F(RecompileBackgroundTest, ConcurrentCallsShareOneReplacement) {
   Ref<PyFunctionObject> func = compileAndGet("def func(a): return a", "func");
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   runCode(R"(
 from concurrent.futures import ThreadPoolExecutor
@@ -1173,7 +1173,7 @@ with ThreadPoolExecutor(max_workers=4) as executor:
 TEST_F(RecompileBackgroundTest, RetiredEntryDoesNotRequestRecompile) {
   getMutableConfig().recompile_threshold = 1;
   Ref<PyFunctionObject> func = compileAndGet("def func(a): return a", "func");
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   const auto entry = initial->vectorcallEntry();
   auto data = Ref<CompiledFunctionData>::create(initial->data());
@@ -1211,8 +1211,8 @@ second = FunctionType(first.__code__, globals())
       Ref<PyFunctionObject>::create(PyDict_GetItemString(globals, "first"));
   auto second =
       Ref<PyFunctionObject>::create(PyDict_GetItemString(globals, "second"));
-  ASSERT_EQ(compileFunction(first), Result::OK);
-  ASSERT_EQ(compileFunction(second), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), first), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), second), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(first));
   CompilationKey key{first};
   scheduleRecompile(first, initial);
@@ -1235,7 +1235,7 @@ second = FunctionType(first.__code__, globals())
 
 TEST_F(RecompileBackgroundTest, CancellationReleasesQueuedReplacement) {
   Ref<PyFunctionObject> func = compileAndGet("def func(a): return a", "func");
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   CompilationKey key{func};
   auto& registry = getContext()->backgroundCompileRegistry();
@@ -1256,7 +1256,7 @@ TEST_F(RecompileBackgroundTest, ForkDiscardsInheritedReplacementReservation) {
   Ref<PyFunctionObject> func = compileAndGet("def func(a): return a", "func");
   Ref<PyFunctionObject> foreground =
       compileAndGet("def foreground(): return None", "foreground");
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   auto initial = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   CompilationKey key{func};
   CompilationKey foreground_key{foreground};

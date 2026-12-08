@@ -27,6 +27,52 @@ using namespace cinderx::jit;
 
 using JITModuleTest = RuntimeTest;
 
+TEST_F(JITModuleTest, ForceCompileWithoutModuleStateRaises) {
+  Ref<> native = Ref<>::steal(PyImport_ImportModule("_cinderx"));
+  ASSERT_NE(native, nullptr);
+  Ref<> force_compile =
+      Ref<>::steal(PyObject_GetAttrString(native, "force_compile"));
+  ASSERT_NE(force_compile, nullptr);
+  Ref<> receiver = Ref<>::steal(PyModule_New("no_state"));
+  ASSERT_NE(receiver, nullptr);
+  Ref<PyFunctionObject> func{compileAndGet("def func(): return 42", "func")};
+  ASSERT_NE(func, nullptr);
+
+  Ref<> result =
+      Ref<>::steal(PyCFunction_GetFunction(force_compile)(receiver, func));
+  EXPECT_EQ(result, nullptr);
+  ASSERT_TRUE(PyErr_ExceptionMatches(PyExc_RuntimeError));
+  Ref<> error = Ref<>::steal(PyErr_GetRaisedException());
+  ASSERT_NE(error, nullptr);
+  Ref<> message = Ref<>::steal(PyObject_Str(error));
+  ASSERT_NE(message, nullptr);
+  EXPECT_EQ(
+      PyUnicode_CompareWithASCIIString(message, "PYJIT_NOT_INITIALIZED"), 0);
+}
+
+TEST_F(JITModuleTest, ForcedVectorcallWithoutModuleStateFallsBack) {
+  runCode(R"(
+import cinderx.jit
+def func():
+    return 42
+assert cinderx.jit.lazy_compile(func)
+)");
+  Ref<PyFunctionObject> func{getGlobal("func")};
+  ASSERT_NE(func, nullptr);
+  Ref<> receiver = Ref<>::steal(PyModule_New("no_state"));
+  ASSERT_NE(receiver, nullptr);
+  ModuleState* state = moduleState();
+  BorrowedRef<> saved = state->cinderx_module;
+  state->cinderx_module = receiver;
+  Ref<> result = Ref<>::steal(PyObject_CallNoArgs(func));
+  state->cinderx_module = saved;
+
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
+  EXPECT_FALSE(isJitCompiled(func));
+  EXPECT_EQ(PyErr_Occurred(), nullptr);
+}
+
 TEST_F(JITModuleTest, CompilationQueryUsesReceiverContext) {
   Ref<> native = Ref<>::steal(PyImport_ImportModule("_cinderx"));
   ASSERT_NE(native, nullptr);

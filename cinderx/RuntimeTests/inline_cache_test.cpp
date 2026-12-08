@@ -153,7 +153,7 @@ TEST_F(InlineCacheTest, DeferredCleanupReclaimsGarbageCollectedCompilation) {
   {
     Ref<PyFunctionObject> func(
         compileStockAndGet("def func(): pass\n", "func"));
-    ASSERT_EQ(compileFunction(func), Result::OK);
+    ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
     auto compiled = getContext()->lookupFunc(func);
     ASSERT_NE(compiled, nullptr);
     compiled->runtime()->addReference(func.getObj());
@@ -175,7 +175,7 @@ def func():
     yield 42
 )");
   Ref<PyFunctionObject> func{getGlobal("func")};
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   Ref<CompiledFunction> compiled =
       Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_NE(compiled, nullptr);
@@ -314,7 +314,7 @@ def func(n):
   ASSERT_NE(probe_func, nullptr);
   Ref<PyFunctionObject> func{getGlobal("func")};
   ASSERT_EQ(PyDict_SetItemString(func->func_globals, "probe", probe_func), 0);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   compiled_ = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_NE(compiled_, nullptr);
   auto marker = Ref<>::steal(PyObject_CallNoArgs(getGlobal("Marker")));
@@ -350,7 +350,7 @@ def func(n):
   auto probe_func = Ref<>::steal(PyCFunction_New(&probe_def, capsule));
   Ref<PyFunctionObject> func{getGlobal("func")};
   ASSERT_EQ(PyDict_SetItemString(func->func_globals, "probe", probe_func), 0);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   compiled_ = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_NE(compiled_, nullptr);
   auto marker = Ref<>::steal(PyObject_CallNoArgs(getGlobal("Marker")));
@@ -390,7 +390,7 @@ def func():
   ASSERT_NE(probe_func, nullptr);
   Ref<PyFunctionObject> func{getGlobal("func")};
   ASSERT_EQ(PyDict_SetItemString(func->func_globals, "probe", probe_func), 0);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   compiled_ = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_NE(compiled_, nullptr);
   Ref<> marker = Ref<>::steal(PyObject_CallNoArgs(getGlobal("Marker")));
@@ -455,7 +455,7 @@ def func():
   Ref<> probe_func = Ref<>::steal(PyCFunction_New(&probe_def, capsule));
   Ref<PyFunctionObject> func{getGlobal("func")};
   ASSERT_EQ(PyDict_SetItemString(func->func_globals, "probe", probe_func), 0);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   compiled_ = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
   ASSERT_NE(compiled_, nullptr);
   Ref<> marker = Ref<>::steal(PyObject_CallNoArgs(getGlobal("Marker")));
@@ -3892,7 +3892,7 @@ def test(obj):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto locals = runToLocals(this, src);
   ASSERT_NE(locals.get(), nullptr);
@@ -3950,7 +3950,7 @@ def test(cls):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto locals = runToLocals(this, src);
   ASSERT_NE(locals.get(), nullptr);
@@ -4010,7 +4010,7 @@ def test(mod):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto locals = runToLocals(this, src);
   ASSERT_NE(locals.get(), nullptr);
@@ -4075,7 +4075,7 @@ def test(obj, v):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto locals = runToLocals(this, src);
   ASSERT_NE(locals.get(), nullptr);
@@ -4161,7 +4161,7 @@ def test(obj):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto locals = runToLocals(this, src);
   ASSERT_NE(locals.get(), nullptr);
@@ -4233,7 +4233,7 @@ def test(obj):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto locals = runToLocals(this, src);
   ASSERT_NE(locals.get(), nullptr);
@@ -4290,7 +4290,7 @@ def test(obj):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto locals = runToLocals(this, src);
   ASSERT_NE(locals.get(), nullptr);

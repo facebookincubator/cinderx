@@ -661,7 +661,7 @@ def test(a, b):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto lhs = Ref<>::steal(PyLong_FromLong(1));
   auto rhs = Ref<>::steal(PyLong_FromLong(2));
@@ -701,7 +701,7 @@ def test(a, b):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto lhs = Ref<>::steal(PyLong_FromLong(1));
   auto rhs = Ref<>::steal(PyLong_FromLong(2));
@@ -754,7 +754,7 @@ def test(a):
   ASSERT_TRUE(initial.has_value());
   EXPECT_EQ(
       initial->hir_opcode_counts[static_cast<size_t>(Opcode::kToBool)], 1);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto list = Ref<>::steal(PyList_New(0));
   PyObject* args[] = {list};
@@ -833,7 +833,7 @@ def test(a):
   ASSERT_TRUE(initial.has_value());
   EXPECT_EQ(
       initial->hir_opcode_counts[static_cast<size_t>(Opcode::kToBool)], 1);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto dict = Ref<>::steal(PyDict_New());
   PyObject* args[] = {dict};
@@ -1018,7 +1018,7 @@ def test(a, b):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto lhs = Ref<>::steal(PyLong_FromLong(1));
   auto rhs = Ref<>::steal(PyLong_FromLong(2));
@@ -1082,7 +1082,7 @@ def test(a, b):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto lhs = Ref<>::steal(PyLong_FromLong(1));
   auto rhs = Ref<>::steal(PyLong_FromLong(2));
@@ -1340,7 +1340,7 @@ def test(a, b):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto dict = Ref<>::steal(PyDict_New());
   ASSERT_NE(dict, nullptr);
@@ -1404,7 +1404,7 @@ def test(a, b):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto dict = Ref<>::steal(PyDict_New());
   ASSERT_NE(dict, nullptr);
@@ -1470,7 +1470,7 @@ def test(a, b):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto dict = Ref<>::steal(PyDict_New());
   ASSERT_NE(dict, nullptr);
@@ -1738,7 +1738,7 @@ def test(a, b):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto lhs = Ref<>::steal(PyLong_FromLong(1));
   auto rhs = Ref<>::steal(PyLong_FromLong(2));
@@ -1785,7 +1785,7 @@ def test(a, b):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto dict = Ref<>::steal(PyDict_New());
   ASSERT_NE(dict, nullptr);
@@ -1880,7 +1880,7 @@ std::vector<ProfileLocation> sortedLocations(const Profile& profile) {
 TEST_F(BinaryOpCacheCodegenTest, ProfileGuardFailureDropsGuardsOnSameLocal) {
   Ref<PyFunctionObject> func(compileAndGet(kSameLocalGuardsSrc, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   warmSameLocalGuards(func);
 
   Context* ctx = getContext();
@@ -1920,7 +1920,7 @@ TEST_F(
     ProfileGuardFailureOnRemovedEntryKeepsOtherGuards) {
   Ref<PyFunctionObject> func(compileAndGet(kSameLocalGuardsSrc, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
   warmSameLocalGuards(func);
 
   Context* ctx = getContext();
@@ -1962,7 +1962,7 @@ def test(a, b):
 )";
   Ref<PyFunctionObject> func(compileAndGet(src, "test"));
   ASSERT_NE(func, nullptr);
-  ASSERT_EQ(compileFunction(func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
 
   auto one = Ref<>::steal(PyLong_FromLong(1));
   auto two = Ref<>::steal(PyLong_FromLong(2));

@@ -14,7 +14,7 @@ class CheckBannedCallsTest : public RuntimeTest {
  public:
   Result compile(const char* src) {
     Ref<PyFunctionObject> func{compileAndGet(src, "test")};
-    return compileFunction(func);
+    return compileFunction(*moduleState(), func);
   }
 
   Ref<> callTest() {
@@ -157,7 +157,7 @@ def test():
   ASSERT_NE(inner, nullptr);
   BorrowedRef<PyFunctionObject> inner_func{
       reinterpret_cast<PyFunctionObject*>(inner.get())};
-  ASSERT_EQ(compileFunction(inner_func), Result::OK);
+  ASSERT_EQ(compileFunction(*moduleState(), inner_func), Result::OK);
   Ref<> result = Ref<>::steal(PyObject_CallNoArgs(inner.get()));
   ASSERT_NE(result, nullptr);
   EXPECT_EQ(PyLong_AsLong(result), 42);

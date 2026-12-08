@@ -5552,6 +5552,52 @@ def _drop_cinderx_module_refs() -> None:
 
 
 class ModuleOwnershipTests(unittest.TestCase):
+    @jit_suppress
+    @skip_unless_jit("Needs foreground compilation")
+    @passIf(sys.version_info < (3, 14), "Requires deferred annotations")
+    @run_in_fresh_process
+    def test_force_compile_keeps_module_alive_during_preload(self) -> None:
+        self._check_module_alive_during_preload(vectorcall=False)
+
+    @jit_suppress
+    @skip_unless_jit("Needs foreground compilation")
+    @passIf(sys.version_info < (3, 14), "Requires deferred annotations")
+    @run_in_fresh_process
+    def test_forced_vectorcall_keeps_module_alive_during_preload(self) -> None:
+        self._check_module_alive_during_preload(vectorcall=True)
+
+    @jit_suppress
+    def _check_module_alive_during_preload(self, *, vectorcall: bool) -> None:
+        cinderx.jit.background_compile(False)
+        cinderx.jit.enable_emit_type_annotation_guards()
+        native_ref = weakref.ref(sys.modules["_cinderx"])
+        annotation_calls = []
+
+        @jit_suppress
+        def annotation() -> type:
+            _drop_cinderx_module_refs()
+            gc.collect()
+            self.assertNotIn("_cinderx", sys.modules)
+            native = native_ref()
+            self.assertIsNotNone(native)
+            # Keep teardown at interpreter shutdown after checking the caller's
+            # reference across re-entrant preloading.
+            sys.modules["_cinderx"] = native
+            annotation_calls.append(True)
+            return int
+
+        # pyrefly: ignore [invalid-annotation]
+        def func(x: annotation()) -> int:
+            return x + 1
+
+        if vectorcall:
+            self.assertTrue(cinderx.jit.lazy_compile(func))
+            self.assertEqual(func(41), 42)
+        else:
+            self.assertTrue(cinderx.jit.force_compile(func))
+            self.assertEqual(func(41), 42)
+        self.assertEqual(annotation_calls, [True])
+
     def test_public_modules_share_native_extension(self) -> None:
         native = sys.modules["_cinderx"]
         self.assertIs(getattr(cinderx.freeze_type, "__self__", None), native)

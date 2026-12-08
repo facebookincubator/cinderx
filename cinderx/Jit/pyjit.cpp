@@ -175,7 +175,10 @@ PyObject* forcedJitVectorcall(
   ModuleOwner owner = retainModuleOwner();
   Result result;
   try {
-    result = owner != nullptr ? compileFunction(func) : Result::NOT_INITIALIZED;
+    ModuleState* state =
+        owner != nullptr ? cinderx::getModuleState(owner.get()) : nullptr;
+    result = state != nullptr ? compileFunction(*state, func)
+                              : Result::NOT_INITIALIZED;
   } catch (const std::exception& exn) {
     // Gently fall back to the interpreter when C++ exceptions happen.
     JIT_DLOG("{}", exn.what());
@@ -2765,17 +2768,23 @@ PyObject* force_compile(PyObject* mod, PyObject* arg) {
     return nullptr;
   }
 
+  ModuleState* state = cinderx::getModuleState(mod);
+  if (state == nullptr) {
+    PyErr_SetString(PyExc_RuntimeError, "PYJIT_NOT_INITIALIZED");
+    return nullptr;
+  }
+
   // A background compile may already have claimed this function.  Waiting for
   // the worker to reach it could take arbitrarily long, so take a queued task
   // over and compile it right here instead.
-  if (auto* ctx = jitCtx(mod)) {
+  if (auto* ctx = jitCtx(*state)) {
     reclaimQueuedBackgroundCompile(*ctx, func);
   }
 
   // Compile the function.
   Result result;
   try {
-    result = compileFunction(func);
+    result = compileFunction(*state, func);
   } catch (const std::exception& exn) {
     // Surface C++ exceptions to the caller immediately.
     setRuntimeError(exn);
@@ -5640,16 +5649,10 @@ bool scheduleJitCompile(
 // Preload a function and its dependencies, then compile them all.
 //
 // Failing to compile a dependent function is a soft failure, and is ignored.
-Result compileFunction(BorrowedRef<PyFunctionObject> func) {
+Result compileFunction(ModuleState& state, BorrowedRef<PyFunctionObject> func) {
   if (!hasDictNamespaces(func)) {
     return Result::CANNOT_SPECIALIZE;
   }
-  auto* module_state = cinderx::getModuleState();
-  if (module_state == nullptr) {
-    return Result::NOT_INITIALIZED;
-  }
-  ModuleOwner owner = retainModuleOwner(*module_state);
-  ModuleState& state = *module_state;
   // Preloading can execute arbitrary Python code, so run it without
   // holding the entry lock to avoid deadlocks.
   hir::IsolatedPreloaders ip;

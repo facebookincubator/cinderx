@@ -17,7 +17,7 @@ class FrameRuntimeTest : public RuntimeTest {
  public:
   Ref<CompiledFunction> compile(const char* name) {
     Ref<PyFunctionObject> func{getGlobal(name)};
-    EXPECT_EQ(compileFunction(func), Result::OK);
+    EXPECT_EQ(compileFunction(*moduleState(), func), Result::OK);
     return Ref<CompiledFunction>::create(context()->lookupFunc(func));
   }
 

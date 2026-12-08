@@ -109,7 +109,7 @@ bool scheduleJitCompile(ModuleState& state, BorrowedRef<PyFunctionObject> func);
  *
  * On success, positional only calls to func will use the JIT compiled version.
  */
-Result compileFunction(BorrowedRef<PyFunctionObject> func);
+Result compileFunction(ModuleState& state, BorrowedRef<PyFunctionObject> func);
 
 // Adopt the current compilation or request a background replacement for the
 // generation executing func. Completion publishes to the triggering function.
