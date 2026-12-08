@@ -25,6 +25,11 @@ _return_one_own_globals = failUnlessJITCompiled(
 )
 
 
+@types.coroutine
+def _suspend():
+    yield
+
+
 @functools.cache
 def _finished_coroutine():
     # Only one per process: walking the async stack gives the finished
@@ -66,6 +71,32 @@ class CoroutinesTest(unittest.TestCase):
         with self.assertRaises(RuntimeError) as exc:
             self._f2(c).send(None)
         self.assertEqual(str(exc.exception), "coroutine is being awaited already")
+
+    @staticmethod
+    @failUnlessJITCompiled
+    async def _async_for_first(aiter):
+        async for x in aiter:
+            return x
+
+    def test_async_for_awaits_jit_anext_coroutine(self):
+        class AIter:
+            def __aiter__(self):
+                return self
+
+            @failUnlessJITCompiled
+            async def __anext__(self):
+                await _suspend()
+                return 1
+
+        coro = self._async_for_first(AIter())
+        coro.send(None)
+        # Like the interpreter, `async for` awaits the coroutine __anext__
+        # returns, not an __await__() wrapper around it, so the await chain
+        # stays walkable (e.g. by asyncio.capture_call_graph()).
+        self.assertEqual(coro.cr_await.__qualname__, AIter.__anext__.__qualname__)
+        with self.assertRaises(StopIteration) as exc:
+            coro.send(None)
+        self.assertEqual(exc.exception.value, 1)
 
     def test_works_with_asyncio(self):
         asyncio.run(self._f2(asyncio.sleep(0.1)))

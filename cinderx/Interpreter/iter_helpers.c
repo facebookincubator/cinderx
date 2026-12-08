@@ -2,6 +2,7 @@
 
 #include "cinderx/Interpreter/iter_helpers.h"
 
+#include "cinderx/Jit/generators_core.h"
 #include "cinderx/UpstreamBorrow/borrowed.h"
 
 // clang-format off
@@ -77,7 +78,7 @@ PyObject* Ci_GetANext(PyThreadState* tstate, PyObject* aiter) {
       return NULL;
     }
 
-    awaitable = _PyCoro_GetAwaitableIter(next_iter);
+    awaitable = JitCoro_GetAwaitableIter(next_iter);
     if (awaitable == NULL) {
       _PyErr_FormatFromCause(
           PyExc_TypeError,
