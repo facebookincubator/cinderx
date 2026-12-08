@@ -8,7 +8,7 @@ import dis
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import cast
 
@@ -119,34 +119,45 @@ class JITListTest(CinderXTestCase):
         start = threading.Barrier(reader_count + 1)
         stop = threading.Event()
         current: list[list[object]] = [[Marker(i) for i in range(8)]]
+        progress: list[int] = [0] * reader_count
 
-        def reader() -> int:
+        def reader(index: int) -> int:
             start.wait()
             reads = 0
             while not stop.is_set():
                 values = current[0]
-                for index, expected in ((6, {6}), (-1, {3, 7})):
+                for index_, expected in ((6, {6}), (-1, {3, 7})):
                     try:
-                        item = read_at(values, index)
+                        item = read_at(values, index_)
                     except IndexError:
                         continue
                     self.assertIsInstance(item, Marker)
                     self.assertIn(cast(Marker, item).index, expected)
                 reads += 1
+                progress[index] = reads
             return reads
+
+        readers: list[Future[int]] = []
 
         def resizer() -> None:
             start.wait()
             # Run for a fixed time so readers get scheduled on GIL builds too.
             deadline = time.monotonic() + 1.0
-            while time.monotonic() < deadline:
+            while True:
                 values: list[object] = [Marker(i) for i in range(8)]
                 current[0] = values
                 resize(values)
+                if time.monotonic() < deadline:
+                    continue
+                if all(progress):
+                    break
+                # A reader finishing before stop is set means it failed.
+                if any(future.done() for future in readers):
+                    break
             stop.set()
 
         with ThreadPoolExecutor(max_workers=reader_count + 1) as executor:
-            readers = [executor.submit(reader) for _ in range(reader_count)]
+            readers = [executor.submit(reader, index) for index in range(reader_count)]
             executor.submit(resizer).result()
             for future in readers:
                 self.assertGreater(future.result(), 0)
