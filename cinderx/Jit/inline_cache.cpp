@@ -38,8 +38,12 @@ struct TypeWatcher {
   UnorderedMap<BorrowedRef<PyTypeObject>, UnorderedSet<T*>> caches;
 
   void watch(BorrowedRef<PyTypeObject> type, T* cache) {
-    if (PyType_HasFeature(type, Py_TPFLAGS_IMMUTABLETYPE)) {
-      // We don't watch immutable types - they can't be modified.
+    if (PyType_HasFeature(type, Py_TPFLAGS_IMMUTABLETYPE) &&
+        !PyType_HasFeature(type, Py_TPFLAGS_HEAPTYPE)) {
+      // Static immutable types can be neither modified nor freed. Immutable
+      // heap types still need watching: a mutable base can change what they
+      // resolve, and once freed a new type allocated at the same address
+      // would hit their stale entries.
       return;
     }
     JIT_CHECK(

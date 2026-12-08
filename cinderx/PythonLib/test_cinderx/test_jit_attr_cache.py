@@ -3056,3 +3056,67 @@ class MetaclassDescriptorTypeAttrCacheTests(unittest.TestCase):
         setattr(Descriptor, "__set__", lambda self, instance, value: None)
 
         self.assertFalse(get_attribute(Class))
+
+
+class ImmutableHeapTypeCacheTests(unittest.TestCase):
+    """Caches keyed on an immutable heap type must be invalidated when the type
+    changes through a mutable base, and when it is freed and a new type is
+    allocated at the same address."""
+
+    @staticmethod
+    def make_frozen_class(i):
+        class C:
+            @property
+            def value(self):
+                return i
+
+            def method(self):
+                return i
+
+        return cinderx.freeze_type(C)
+
+    def test_mutable_base_modified(self):
+        class Base:
+            value = 1
+
+            def method(self):
+                return 1
+
+        class Sub(Base):
+            pass
+
+        cinderx.freeze_type(Sub)
+
+        @cinder_support.failUnlessJITCompiled
+        def get_value(o):
+            return o.value
+
+        @cinder_support.failUnlessJITCompiled
+        def call_method(o):
+            return o.method()
+
+        obj = Sub()
+        for _ in range(3):
+            self.assertEqual(get_value(obj), 1)
+            self.assertEqual(call_method(obj), 1)
+
+        Base.value = 2
+        Base.method = lambda self: 2
+        self.assertEqual(get_value(obj), 2)
+        self.assertEqual(call_method(obj), 2)
+
+    def test_type_freed_and_recreated(self):
+        @cinder_support.failUnlessJITCompiled
+        def get_value(o):
+            return o.value
+
+        @cinder_support.failUnlessJITCompiled
+        def call_method(o):
+            return o.method()
+
+        for i in range(100):
+            obj = self.make_frozen_class(i)()
+            self.assertEqual(get_value(obj), i)
+            self.assertEqual(call_method(obj), i)
+            del obj
+            gc.collect()
