@@ -3187,18 +3187,26 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
       }
       case hir::Opcode::kPrimitiveConvert: {
         auto instr = &i.as<PrimitiveConvert>();
-        if (instr->type() <= TCBool) {
-          bbb.appendInstr(instr->output(), Opcode::kMove, instr->src());
-        } else if (instr->type() <= TCDouble) {
+        Type src_type = instr->src()->type();
+        auto out_bits = bitSize(hirTypeToDataType(instr->type()));
+        auto src_bits = bitSize(hirTypeToDataType(src_type));
+        if (instr->type() <= TCDouble) {
           bbb.appendInstr(
               instr->output(), Opcode::kInt64ToDouble, instr->src());
-        } else if (instr->type() <= TCUnsigned) {
+        } else if (out_bits < src_bits) {
+          bbb.appendInstr(instr->output(), Opcode::kTrunc, instr->src());
+        } else if (instr->type() <= TCBool || out_bits == src_bits) {
+          // Only the signedness changes.
+          bbb.appendInstr(instr->output(), Opcode::kMove, instr->src());
+        } else if (src_type <= TCUnsigned || src_type <= TCBool) {
+          // Widening extends according to the source's signedness; a bool is
+          // 0 or 1.
           bbb.appendInstr(instr->output(), Opcode::kZext, instr->src());
         } else {
-          JIT_CHECK(
-              instr->type() <= TCSigned,
-              "Unexpected PrimitiveConvert type {}",
-              instr->type());
+          JIT_THROW_IF(
+              !(src_type <= TCSigned),
+              "Unexpected PrimitiveConvert source type {}",
+              src_type);
           bbb.appendInstr(instr->output(), Opcode::kSext, instr->src());
         }
         break;
@@ -5355,10 +5363,13 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
       case hir::Opcode::kCheckSequenceBounds: {
         auto instr = &i.as<CheckSequenceBounds>();
         auto type = instr->getOperand(1)->type();
-        if (type <= (TCInt8 | TCInt16 | TCInt32) ||
-            type <= (TCUInt8 | TCUInt16 | TCUInt32)) {
+        bool is_signed = type <= (TCInt8 | TCInt16 | TCInt32);
+        if (is_signed || type <= (TCUInt8 | TCUInt16 | TCUInt32)) {
+          // Widen by the index's own signedness, as the interpreter does.
           Instruction* lir = bbb.appendInstr(
-              Opcode::kSext, OutVReg{DataType::k64bit}, instr->getOperand(1));
+              is_signed ? Opcode::kSext : Opcode::kZext,
+              OutVReg{DataType::k64bit},
+              instr->getOperand(1));
           bbb.appendCallInstruction(
               instr->output(),
               rt::checkSequenceBounds,

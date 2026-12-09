@@ -10,6 +10,7 @@ import string
 import sys
 import warnings
 import weakref
+from collections.abc import Iterable
 
 from cinderx.compiler.static import StaticCodeGenerator
 from cinderx.compiler.static.types import (
@@ -26,9 +27,9 @@ from cinderx.compiler.static.types import (
     TypedSyntaxError,
     TypeEnvironment,
 )
-from cinderx.jit import jit_suppress
+from cinderx.jit import force_compile, jit_suppress
 from cinderx.static import TYPED_INT16, TYPED_INT32
-from cinderx.test_support import passIf
+from cinderx.test_support import passIf, run_in_fork, skip_if_ft, skip_unless_jit
 
 from .common import bad_ret_type, PRIM_NAME_TO_TYPE, StaticTestBase, type_mismatch
 
@@ -3909,3 +3910,291 @@ class PrimitivesTests(StaticTestBase):
         """
         with self.in_module(codestr):
             pass
+
+
+class JITPrimitiveConversionTests(StaticTestBase):
+    @skip_unless_jit("Tests JIT-compiled primitive conversions")
+    def test_primitive_int_conversions(self) -> None:
+        # Converting between primitive integer types keeps the source's value
+        # when it fits and otherwise wraps it to the target's width; widening
+        # extends according to the source's signedness.  Narrowing used to
+        # abort the process while compiling, and widening an unsigned source
+        # to a signed target used to sign-extend it.
+        sizes = {"int8": 8, "int16": 16, "int32": 32, "int64": 64}
+        types = {**{t: (b, True) for t, b in sizes.items()}}
+        types.update({"u" + t: (b, False) for t, b in sizes.items()})
+
+        def wrap(value: int, target: str) -> int:
+            bits, signed = types[target]
+            value &= (1 << bits) - 1
+            if signed and value >> (bits - 1):
+                value -= 1 << bits
+            return value
+
+        def samples(source: str) -> list[int]:
+            bits, signed = types[source]
+            lo, hi = (
+                (-(1 << (bits - 1)), (1 << (bits - 1)) - 1)
+                if signed
+                else (0, (1 << bits) - 1)
+            )
+            candidates = {lo, lo + 1, -1, 0, 1, 0x7F, 0x80, 0xFF, 0x8000, hi - 1, hi}
+            return sorted(v for v in candidates if lo <= v <= hi)
+
+        pairs = [(s, t) for s in types for t in types if s != t]
+        codestr = "from __static__ import box, " + ", ".join(types) + "\n"
+        for source, target in pairs:
+            codestr += (
+                f"def {source}_to_{target}(x: int) -> int:\n"
+                f"    v: {source} = {source}(x)\n"
+                f"    return box({target}(v))\n"
+            )
+        with self.in_module(codestr) as mod:
+            wrong = []
+            for source, target in pairs:
+                f = getattr(mod, f"{source}_to_{target}")
+                self.assertTrue(force_compile(f), f.__name__)
+                for x in samples(source):
+                    got = f(x)
+                    if got != wrap(x, target):
+                        wrong.append((f.__name__, x, got))
+            self.assertEqual(wrong, [])
+
+    @skip_unless_jit("Tests JIT-compiled primitive conversions")
+    def test_narrow_primitives_with_every_register_live(self) -> None:
+        # With 16 int64 values live, some truncations read a spilled source
+        # from the stack.
+        codestr = """
+            from __static__ import box, int32, int64
+
+            def f(x: int64) -> tuple:
+                a0: int64 = x + 1
+                a1: int64 = x + 2
+                a2: int64 = x + 3
+                a3: int64 = x + 4
+                a4: int64 = x + 5
+                a5: int64 = x + 6
+                a6: int64 = x + 7
+                a7: int64 = x + 8
+                a8: int64 = x + 9
+                a9: int64 = x + 10
+                a10: int64 = x + 11
+                a11: int64 = x + 12
+                a12: int64 = x + 13
+                a13: int64 = x + 14
+                a14: int64 = x + 15
+                a15: int64 = x + 16
+                c0: int32 = int32(a0)
+                c1: int32 = int32(a1)
+                c2: int32 = int32(a2)
+                c3: int32 = int32(a3)
+                c4: int32 = int32(a4)
+                c5: int32 = int32(a5)
+                c6: int32 = int32(a6)
+                c7: int32 = int32(a7)
+                c8: int32 = int32(a8)
+                c9: int32 = int32(a9)
+                c10: int32 = int32(a10)
+                c11: int32 = int32(a11)
+                c12: int32 = int32(a12)
+                c13: int32 = int32(a13)
+                c14: int32 = int32(a14)
+                c15: int32 = int32(a15)
+                return (box(c0), box(c1), box(c2), box(c3), box(c4), box(c5), box(c6), box(c7), box(c8), box(c9), box(c10), box(c11), box(c12), box(c13), box(c14), box(c15), box(a0 - a1 - a2 - a3 - a4 - a5 - a6 - a7 - a8 - a9 - a10 - a11 - a12 - a13 - a14 - a15))
+        """
+        with self.in_module(codestr) as mod:
+            expected = mod.f(2**33)
+            self.assertEqual(expected[:16], tuple(range(1, 17)))
+            self.assertTrue(force_compile(mod.f))
+            self.assertEqual(mod.f(2**33), expected)
+
+    @skip_unless_jit("Tests JIT-compiled primitive conversions")
+    def test_widen_cbool_primitive(self) -> None:
+        targets = ["int16", "int32", "int64", "uint16", "uint32", "uint64"]
+        codestr = "from __static__ import box, cbool, " + ", ".join(targets) + "\n"
+        for target in targets:
+            codestr += (
+                f"def to_{target}(x: bool) -> int:\n"
+                f"    b: cbool = cbool(x)\n"
+                f"    return box({target}(b))\n"
+            )
+        with self.in_module(codestr) as mod:
+            for target in targets:
+                f = getattr(mod, f"to_{target}")
+                self.assertTrue(force_compile(f), f.__name__)
+                self.assertEqual((f(True), f(False)), (1, 0), f.__name__)
+
+    @skip_unless_jit("Tests JIT-compiled primitive conversions")
+    def test_widen_unsigned_primitive_to_signed(self) -> None:
+        codestr = """
+            from __static__ import box, int16, int64, uint8, uint32
+
+            def uint8_to_int16(x: int) -> int:
+                v: uint8 = uint8(x)
+                return box(int16(v))
+
+            def add_uint32_to_int64(x: int) -> int:
+                t: int64 = -5
+                t = t + uint32(x)
+                return box(t)
+        """
+        with self.in_module(codestr) as mod:
+            self.assertTrue(force_compile(mod.uint8_to_int16))
+            self.assertTrue(force_compile(mod.add_uint32_to_int64))
+            self.assertEqual(mod.uint8_to_int16(255), 255)
+            self.assertEqual(mod.add_uint32_to_int64(4000000000), 3999999995)
+
+    @skip_unless_jit("Tests JIT-compiled primitive conversions")
+    def test_widen_unsigned_primitive_before_int64_shift(self) -> None:
+        # The compiler widens an unsigned operand to int64 before shifting it.
+        codestr = """
+            from __static__ import box, uint8, uint16, uint32
+
+            def shift_uint32(x: int) -> int:
+                v: uint32 = uint32(x)
+                return box(v >> 40)
+
+            def shift_uint16(x: int) -> int:
+                v: uint16 = uint16(x)
+                return box(v >> 20)
+
+            def shift_uint8(x: int) -> int:
+                v: uint8 = uint8(x)
+                return box(v >> 9)
+        """
+        with self.in_module(codestr) as mod:
+            for f, x in (
+                (mod.shift_uint32, 2**31),
+                (mod.shift_uint16, 2**15),
+                (mod.shift_uint8, 2**7),
+            ):
+                self.assertTrue(force_compile(f), f.__name__)
+                self.assertEqual(f(x), 0, f.__name__)
+
+    @skip_unless_jit("Tests JIT-compiled primitive conversions")
+    def test_narrow_array_index(self) -> None:
+        # A narrow index is widened by its own signedness before it indexes the
+        # array: an unsigned index's top bit is not a sign, and a signed index's
+        # is. A load reads, and a store writes, exactly the element the
+        # interpreter does, and an index past the end raises IndexError
+        # without touching the array. The index comes in as a parameter, and as
+        # a local converted from an int.
+        kinds = ("uint8", "uint16", "uint32", "int8", "int16", "int32")
+        codestr = "from __static__ import Array, int64, " + ", ".join(kinds) + "\n"
+        for kind in kinds:
+            codestr += (
+                f"def get_param_{kind}(a: Array[int64], i: {kind}) -> int64:\n"
+                "    return a[i]\n"
+                f"def set_param_{kind}(a: Array[int64], i: {kind}) -> None:\n"
+                "    a[i] = -1\n"
+                f"def get_local_{kind}(a: Array[int64], x: int) -> int64:\n"
+                f"    i: {kind} = {kind}(x)\n"
+                "    return a[i]\n"
+                f"def set_local_{kind}(a: Array[int64], x: int) -> None:\n"
+                f"    i: {kind} = {kind}(x)\n"
+                "    a[i] = -1\n"
+            )
+        codestr += "def make(n: int) -> Array[int64]:\n    return Array[int64](n)\n"
+        size = 50000
+        # Per kind, indexes in range of a 50,000-element array (top bit set
+        # where an array that long can be built; a negative one counts from the
+        # end), and (index, length) pairs past the end.
+        cases = {
+            "uint8": ([200], [(200, 100)]),
+            "uint16": ([40000], [(40000, 100)]),
+            "uint32": ([7], [(2**32 - 1, size), (2**31 + 5, 100)]),
+            "int8": ([-1, 100], [(127, 100)]),
+            "int16": ([-2, 30000], [(32767, 100)]),
+            "int32": ([-3, 49999], [(2**31 - 1, size)]),
+        }
+        with self.in_module(codestr) as mod:
+            # Building the Array in JIT-compiled code trips a separate
+            # loadFunctionIndirect use-after-free.
+            jit_suppress(mod.make)
+
+            def array(n: int) -> Iterable[int]:
+                a = mod.make(n)
+                for i in range(n):
+                    a[i] = i
+                return a
+
+            for kind, (in_range, past_end) in cases.items():
+                for shape in ("param", "local"):
+                    get = getattr(mod, f"get_{shape}_{kind}")
+                    set_ = getattr(mod, f"set_{shape}_{kind}")
+                    self.assertTrue(force_compile(get), get.__name__)
+                    self.assertTrue(force_compile(set_), set_.__name__)
+                    for index in in_range:
+                        a = array(size)
+                        msg = f"{get.__name__}({index})"
+                        self.assertEqual(get(a, index), index % size, msg)
+                        set_(a, index)
+                        expected = list(range(size))
+                        expected[index] = -1
+                        self.assertEqual(list(a), expected, msg)
+                    for index, n in past_end:
+                        a = array(n)
+                        msg = f"{get.__name__}({index}) on {n}"
+                        with self.assertRaises(IndexError, msg=msg):
+                            get(a, index)
+                        with self.assertRaises(IndexError, msg=msg):
+                            set_(a, index)
+                        self.assertEqual(list(a), list(range(n)), msg)
+
+    # Forked because the unfixed JIT aborts the process while compiling this
+    # function.
+    @run_in_fork
+    @skip_if_ft("T250369696: Static Python not yet supported with free-threading")
+    def test_narrowing_convert_of_live_value(self) -> None:
+        # x is still live after int8(x), so the truncation copies between two
+        # different registers of different widths.
+        codestr = """
+            from __static__ import int8, int64
+
+            def f(x: int64) -> int64:
+                a: int8 = int8(x)
+                return int64(a) + x
+        """
+        with self.in_module(codestr) as mod:
+            force_compile(mod.f)
+            self.assertEqual(mod.f(300), 344)
+
+    @skip_unless_jit("Tests JIT-compiled primitive conversions")
+    def test_narrowed_primitive_compares_by_its_own_bits(self) -> None:
+        # A narrowed value compared or tested directly, without being widened
+        # again first, uses only its own bits: none of the source's higher bits
+        # survive.
+        kinds = {"uint8": 8, "uint16": 16, "uint32": 32}
+        kinds.update({"int8": 8, "int16": 16, "int32": 32})
+        codestr = "from __static__ import box, int64, " + ", ".join(kinds) + "\n"
+        for kind in kinds:
+            codestr += (
+                f"def eq_literal_{kind}(x: int64) -> bool:\n"
+                f"    v: {kind} = {kind}(x)\n"
+                "    return box(v == 44)\n"
+                f"def eq_param_{kind}(x: int64, y: {kind}) -> bool:\n"
+                f"    v: {kind} = {kind}(x)\n"
+                "    return box(v == y)\n"
+                f"def truthy_{kind}(x: int64) -> bool:\n"
+                f"    v: {kind} = {kind}(x)\n"
+                "    if v:\n"
+                "        return True\n"
+                "    return False\n"
+            )
+        with self.in_module(codestr) as mod:
+            wrong = []
+            for kind, bits in kinds.items():
+                high = 1 << bits
+                cases = [
+                    (f"eq_literal_{kind}", (high + 44,), True),
+                    (f"eq_param_{kind}", (high + 44, 44), True),
+                    (f"truthy_{kind}", (high,), False),
+                    (f"truthy_{kind}", (high + 1,), True),
+                ]
+                for name, args, expected in cases:
+                    f = getattr(mod, name)
+                    self.assertTrue(force_compile(f), name)
+                    got = f(*args)
+                    if got is not expected:
+                        wrong.append((name, args, got))
+            self.assertEqual(wrong, [])

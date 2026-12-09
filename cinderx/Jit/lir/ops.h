@@ -81,6 +81,7 @@ namespace cinderx::jit::lir {
   X(Sub)                                                        \
   X(Test)                                                       \
   X(Test32)                                                     \
+  X(Trunc)                                                      \
   X(Unreachable)                                                \
   X(VariadicPush)                                               \
   X(Xor)                                                        \

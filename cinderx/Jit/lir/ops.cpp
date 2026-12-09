@@ -232,6 +232,7 @@ bool writesFlags(Opcode opcode) {
     case Opcode::kStore:
     case Opcode::kStorePair:
     case Opcode::kUnreachable:
+    case Opcode::kTrunc:
     case Opcode::kVariadicPush:
     case Opcode::kZext:
 #if defined(CINDER_AARCH64)
@@ -294,6 +295,7 @@ bool isEssential(Opcode opcode) {
     case Opcode::kSub:
     case Opcode::kTest32:
     case Opcode::kTest:
+    case Opcode::kTrunc:
     case Opcode::kXor:
     case Opcode::kZext:
 #if defined(CINDER_AARCH64)

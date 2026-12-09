@@ -496,6 +496,86 @@ TEST_F(BackendTest, ExplicitLIRSubKeepsRhsRegisterLiveAcrossOutputDefine) {
 #endif
 }
 
+// A Trunc keeps the low bits of its input, folds a constant input, and is a
+// plain copy when it keeps the width.
+TEST_F(BackendTest, TruncKeepsLowBits) {
+  constexpr uint64_t kValue = 0x1234567890ABCDEF;
+
+  auto test = [&](DataType narrow_type, bool constant = false) -> uint64_t {
+    auto lirfunc = std::make_unique<Function>();
+    auto bb = lirfunc->allocateBasicBlock();
+
+    auto value =
+        bb->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, Imm{kValue});
+    auto narrow = constant
+        ? bb->allocateInstr(
+              Opcode::kTrunc, nullptr, OutVReg{narrow_type}, Imm{kValue})
+        : bb->allocateInstr(
+              Opcode::kTrunc, nullptr, OutVReg{narrow_type}, VReg{value});
+    auto widened = bb->allocateInstr(
+        Opcode::kZext, nullptr, OutVReg{DataType::k64bit}, VReg{narrow});
+    bb->allocateInstr(
+        Opcode::kMove,
+        nullptr,
+        OutPhyReg{arch::reg_general_return_loc, DataType::k64bit},
+        VReg{widened});
+    bb->allocateInstr(Opcode::kReturn, nullptr);
+
+    auto epilogue = lirfunc->allocateBasicBlock();
+    bb->addSuccessor(epilogue);
+
+    auto func = (uint64_t (*)())SimpleCompile(lirfunc.get());
+    return func();
+  };
+
+  EXPECT_EQ(test(DataType::k8bit), 0xEF);
+  EXPECT_EQ(test(DataType::k16bit), 0xCDEF);
+  EXPECT_EQ(test(DataType::k32bit), 0x90ABCDEF);
+  EXPECT_EQ(test(DataType::k64bit), kValue);
+  EXPECT_EQ(test(DataType::k16bit, /*constant=*/true), 0xCDEF);
+}
+
+// A truncated value compares by its own bits, without being widened again
+// first: the source's higher bits must not survive in its register.
+TEST_F(BackendTest, TruncatedValueComparesByItsOwnBits) {
+  auto test = [&](DataType narrow_type, uint64_t arg, uint64_t low) -> bool {
+    auto lirfunc = std::make_unique<Function>();
+    auto bb = lirfunc->allocateBasicBlock();
+
+    auto value =
+        bb->allocateInstr(Opcode::kLoadArg, nullptr, OutVReg{}, Imm{0});
+    auto narrow = bb->allocateInstr(
+        Opcode::kTrunc, nullptr, OutVReg{narrow_type}, VReg{value});
+    auto expected = bb->allocateInstr(
+        Opcode::kMove, nullptr, OutVReg{narrow_type}, Imm{low, narrow_type});
+    auto equal = bb->allocateInstr(
+        Opcode::kCompare,
+        nullptr,
+        Condition::kEqual,
+        OutVReg{DataType::k8bit},
+        VReg{narrow},
+        VReg{expected});
+    auto widened = bb->allocateInstr(
+        Opcode::kZext, nullptr, OutVReg{DataType::k64bit}, VReg{equal});
+    bb->allocateInstr(
+        Opcode::kMove,
+        nullptr,
+        OutPhyReg{arch::reg_general_return_loc, DataType::k64bit},
+        VReg{widened});
+    bb->allocateInstr(Opcode::kReturn, nullptr);
+
+    auto epilogue = lirfunc->allocateBasicBlock();
+    bb->addSuccessor(epilogue);
+
+    auto func = (uint64_t (*)(uint64_t))SimpleCompile(lirfunc.get());
+    return func(arg) != 0;
+  };
+
+  EXPECT_TRUE(test(DataType::k8bit, 300, 44));
+  EXPECT_TRUE(test(DataType::k16bit, 0x12345, 0x2345));
+  EXPECT_TRUE(test(DataType::k32bit, 0x100000007, 7));
+}
+
 // floating-point arithmetic test
 TEST_F(BackendTest, FPArithmetic) {
   double a = 3.12;

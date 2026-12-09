@@ -746,6 +746,33 @@ RewriteResult rewriteBitExtensionInstrs(instr_iter_t instr_iter) {
   JIT_ABORT("Unhandled input data type in '{}'", *instr);
 }
 
+// Replaces the Trunc instructions that aren't really narrowing anything with
+// plain Moves, and folds truncated constants.
+RewriteResult rewriteTruncInstrs(instr_iter_t instr_iter) {
+  auto instr = instr_iter->get();
+  if (!instr->isTrunc()) {
+    return kUnchanged;
+  }
+
+  auto in = instr->getInput(0);
+  auto out = instr->output();
+  if (in->isImm()) {
+    auto bits = out->sizeInBits();
+    uint64_t mask = bits >= 64 ? ~uint64_t{0} : (uint64_t{1} << bits) - 1;
+    in->setConstant(in->getConstant() & mask, out->dataType());
+    instr->setOpcode(Opcode::kMove);
+    return kChanged;
+  }
+
+  JIT_THROW_IF(
+      in->sizeInBits() < out->sizeInBits(), "Trunc can't widen: '{}'", *instr);
+  if (in->sizeInBits() == out->sizeInBits()) {
+    instr->setOpcode(in->isStack() ? Opcode::kLoad : Opcode::kMove);
+    return kChanged;
+  }
+  return kUnchanged;
+}
+
 // Add (conditional) branch instructions to the end of each basic blocks when
 // necessary.
 //
@@ -1368,6 +1395,7 @@ RewriteResult rewriteMemoryInputsToReg(instr_iter_t instr_iter) {
     case Opcode::kStoreGenYieldPoint:
     case Opcode::kStorePair:
     case Opcode::kUnreachable:
+    case Opcode::kTrunc:
     case Opcode::kVariadicPush:
     case Opcode::kZext:
       return kUnchanged;
@@ -1850,6 +1878,7 @@ void PostRegAllocRewrite::registerRewrites() {
     return rewriteCallInstrs(instr);
   }});
   registerOneRewriteFunction(rewriteBitExtensionInstrs);
+  registerOneRewriteFunction(rewriteTruncInstrs);
   registerOneRewriteFunction(rewriteBranchInstrs);
   registerOneRewriteFunction(rewriteLoadInstrs);
   registerOneRewriteFunction(rewriteCondBranch);

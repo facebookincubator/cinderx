@@ -2300,6 +2300,52 @@ void translateZext(Environ* env, const Instruction* instr) {
       });
 }
 
+// Keeps the source's low bits.  Sub-32-bit values are kept zero-extended in
+// their W register (see getGpWiden()), so 8- and 16-bit results are masked.
+// A stack source is read at the destination's width: its low bytes come first.
+void translateTrunc(Environ* env, const Instruction* instr) {
+  a64::Builder* as = env->as;
+  const lir::Operand* output = instr->output();
+  const lir::Operand* input = instr->getInput(0);
+  auto dst = a64::w(output->getPhyRegister().loc);
+  int bits = output->sizeInBits();
+
+  if (input->isReg()) {
+    auto src = a64::w(input->getPhyRegister().loc);
+    switch (bits) {
+      case 8:
+        as->uxtb(dst, src);
+        return;
+      case 16:
+        as->uxth(dst, src);
+        return;
+      case 32:
+        as->mov(dst, src);
+        return;
+      default:
+        JIT_ABORT("Unsupported output size for Trunc: {}", bits);
+    }
+  }
+
+  JIT_CHECK(input->isStack(), "Unsupported Trunc input {}", *instr);
+  auto loc = input->getStackSlot().loc;
+  // As in translateMovExtOp, the address goes in the destination.
+  auto base = a64::x(output->getPhyRegister().loc);
+  switch (bits) {
+    case 8:
+      as->ldrb(dst, getStackSlotPtr(env, loc, base, arch::AccessSize::k8));
+      return;
+    case 16:
+      as->ldrh(dst, getStackSlotPtr(env, loc, base, arch::AccessSize::k16));
+      return;
+    case 32:
+      as->ldr(dst, getStackSlotPtr(env, loc, base, arch::AccessSize::k32));
+      return;
+    default:
+      JIT_ABORT("Unsupported output size for Trunc: {}", bits);
+  }
+}
+
 void translateSext(Environ* env, const Instruction* instr) {
   // The shared helper's 32-bit path only zero-extends, so sign-extending from
   // 32 bits needs sxtw/ldrsw here.
@@ -2880,6 +2926,21 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
       }
       return;
     }
+    case Opcode::kTrunc: {
+      // The low bits of the source, read at the destination's width.
+      auto* output = instr->output();
+      auto* input = instr->getInput(0);
+      if (input->isReg()) {
+        env->as->mov(
+            getReg(output),
+            AutoTranslator::getGp(output->dataType(), input->getPhyRegister()));
+      } else {
+        arch::Mem mem = getMem(input, env->frame_base);
+        mem.setSize(static_cast<uint32_t>(output->sizeInBytes()));
+        env->as->mov(getReg(output), mem);
+      }
+      return;
+    }
     case Opcode::kSext: {
       auto* output = instr->output();
       auto* input = instr->getInput(0);
@@ -3422,6 +3483,9 @@ void AutoTranslator::translateInstr(Environ* env, const Instruction* instr)
     }
     case Opcode::kZext:
       translateZext(env, instr);
+      return;
+    case Opcode::kTrunc:
+      translateTrunc(env, instr);
       return;
     case Opcode::kSext:
       translateSext(env, instr);

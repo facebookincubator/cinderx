@@ -39,3 +39,7 @@ test_cinderx.test_jit_unwind.TestJitUnwind.test_backtrace_after_uncompile_and_gc
 # Force-compiles four functions from a fresh module every repetition, so each
 # repetition immortalizes another set of functions that can never be freed.
 test_cinderx.test_compiler.test_static.test_binop.BinopTests.test_int_division_by_zero_or_minus_one
+
+# Force-compiles fresh Static Python functions in every repetition, which
+# prefork immortalizes.
+test_cinderx.test_compiler.test_static.test_primitives.JITPrimitiveConversionTests.*
