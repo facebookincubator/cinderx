@@ -276,6 +276,15 @@ BCIndex getDeoptResumeIndex(
   // future and will never be a JIT guard failure.
   bool is_innermost = &frame == &meta.innermostFrame();
 
+#if PY_VERSION_HEX >= 0x030E0000
+  if (is_innermost && meta.reason == DeoptReason::kPeriodicTaskFailure &&
+      PyErr_Occurred()) {
+    // Periodic tasks run before the snapshot's bytecode. The interpreter's
+    // exception lookup uses the code unit before its resume pointer.
+    return frame.causeInstrIdx() + 1;
+  }
+#endif
+
   // For instrumentation deopts: kPeriodicTaskFailure means the bytecode
   // hasn't completed (RunPeriodicTasks) — re-execute.  Otherwise a successful
   // C call advances past the bytecode, and a failed one is handled like any
