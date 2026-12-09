@@ -35,7 +35,6 @@ Instruction::Instruction(
     const hir::Instr* origin)
     : id_(basic_block->function()->allocateId()),
       opcode_(opcode),
-      output_(this),
       basic_block_(basic_block),
       origin_(origin) {}
 
@@ -47,9 +46,13 @@ Instruction::Instruction(
       opcode_(instr->opcode_),
       cond_(instr->cond_),
       mem_order_(instr->mem_order_),
-      output_(this, &instr->output_),
+      output_(&instr->output_),
       basic_block_(bb),
-      origin_(origin) {}
+      origin_(origin) {
+  if (output_.isVreg()) {
+    output_.setVirtualRegister(id_);
+  }
+}
 
 uint32_t Instruction::id() const {
   return id_;
@@ -57,6 +60,9 @@ uint32_t Instruction::id() const {
 
 void Instruction::setId(uint32_t id) {
   id_ = id;
+  if (output_.isVreg()) {
+    output_.setVirtualRegister(id);
+  }
 }
 
 Operand* Instruction::output() {
@@ -132,9 +138,6 @@ void Instruction::erasePhiInput(size_t index) {
     return;
   }
   JIT_CHECK(index < numPhiInputs(), "Phi input index out of range");
-  if (inputs_[index] != nullptr) {
-    inputs_[index]->releaseFromInstr();
-  }
   inputs_.erase(inputs_.begin() + index);
 }
 
@@ -149,8 +152,6 @@ void Instruction::compactPhiInputs(const std::vector<bool>& keep) {
         inputs_[output] = std::move(inputs_[input]);
       }
       ++output;
-    } else if (inputs_[input] != nullptr) {
-      inputs_[input]->releaseFromInstr();
     }
   }
   inputs_.resize(output);
@@ -174,7 +175,7 @@ const Operand* Instruction::getInput(size_t i) const {
 }
 
 Operand* Instruction::allocateImmediateInput(uint64_t n, DataType data_type) {
-  auto operand = std::make_unique<Operand>(this, data_type, Operand::kImm, n);
+  auto operand = std::make_unique<Operand>(data_type, Operand::kImm, n);
   auto opnd = operand.get();
   inputs_.push_back(std::move(operand));
 
@@ -182,7 +183,7 @@ Operand* Instruction::allocateImmediateInput(uint64_t n, DataType data_type) {
 }
 
 Operand* Instruction::allocateFPImmediateInput(double n) {
-  auto operand = std::make_unique<Operand>(this, Operand::kImm, n);
+  auto operand = std::make_unique<Operand>(Operand::kImm, n);
   auto opnd = operand.get();
   inputs_.push_back(std::move(operand));
 
@@ -190,7 +191,7 @@ Operand* Instruction::allocateFPImmediateInput(double n) {
 }
 
 Operand* Instruction::allocateLinkedInput(Instruction* def_instr) {
-  auto operand = std::make_unique<Operand>(this, def_instr, Operand::kLinked);
+  auto operand = std::make_unique<Operand>(def_instr, Operand::kLinked);
   Operand* opnd = operand.get();
   inputs_.push_back(std::move(operand));
   return opnd;
@@ -295,7 +296,6 @@ void Instruction::setInput(size_t i, std::unique_ptr<Operand> input) {
   JIT_CHECK(input != nullptr, "Input operand is null");
   JIT_CHECK(!isPhi() || !input->isLabel(), "Phi inputs must be values");
   inputs_.at(i) = std::move(input);
-  inputs_[i]->assignToInstr(this);
 }
 
 std::unique_ptr<Operand> Instruction::removeInput(size_t index) {
@@ -305,14 +305,11 @@ std::unique_ptr<Operand> Instruction::removeInput(size_t index) {
 }
 
 std::unique_ptr<Operand> Instruction::releaseInput(size_t index) {
-  auto& operand = inputs_.at(index);
-  operand->releaseFromInstr();
   return std::move(inputs_.at(index));
 }
 
 Operand* Instruction::appendInput(std::unique_ptr<Operand> operand) {
   Operand* operand_ptr = operand.get();
-  // Use setInput() to call assignToInstr().
   inputs_.emplace_back();
   setInput(getNumInputs() - 1, std::move(operand));
   return operand_ptr;

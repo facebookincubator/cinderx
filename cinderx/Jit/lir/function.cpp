@@ -109,7 +109,7 @@ std::unique_ptr<Operand> copyInput(
     UnorderedMap<Operand*, uint32_t>& instr_refs,
     Operand* input,
     Instruction* instr_copy) {
-  auto input_copy = std::make_unique<Operand>(instr_copy);
+  auto input_copy = std::make_unique<Operand>();
   if (input->isLinked()) {
     instr_refs.emplace(input_copy.get(), input->getLinkedInstr()->id());
   } else {

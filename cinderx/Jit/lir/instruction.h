@@ -103,7 +103,7 @@ class Instruction {
 
   template <typename... Args>
   Operand* allocateMemoryIndirectInput(Args&&... args) {
-    auto operand = std::make_unique<Operand>(this);
+    auto operand = std::make_unique<Operand>();
     auto operand_ptr = operand.get();
     operand->setMemoryIndirect(std::forward<Args>(args)...);
     inputs_.push_back(std::move(operand));
@@ -196,7 +196,7 @@ class Instruction {
 
   template <typename FType, typename... AType>
   Operand* allocateOperand(FType&& set_func, AType&&... arg) {
-    auto operand = std::make_unique<Operand>(this);
+    auto operand = std::make_unique<Operand>();
     auto operand_ptr = operand.get();
     (operand_ptr->*set_func)(std::forward<AType>(arg)...);
     inputs_.push_back(std::move(operand));
@@ -272,7 +272,7 @@ class Instruction {
     } else if constexpr (std::is_same_v<ArgType, OutLbl>) {
       output()->setBasicBlock(arg.value);
     } else if constexpr (std::is_same_v<ArgType, OutVReg>) {
-      output()->setVirtualRegister();
+      output()->setVirtualRegister(id());
       output()->setDataType(arg.data_type);
     } else if constexpr (std::is_same_v<ArgType, OutInd>) {
       output()->setMemoryIndirect(

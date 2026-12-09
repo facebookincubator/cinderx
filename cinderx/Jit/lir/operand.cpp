@@ -9,7 +9,7 @@
 
 namespace cinderx::jit::lir {
 
-MemoryIndirect::MemoryIndirect(Instruction* parent) : parent_(parent) {}
+MemoryIndirect::MemoryIndirect() = default;
 
 MemoryIndirect::~MemoryIndirect() = default;
 
@@ -84,8 +84,7 @@ void MemoryIndirect::setBaseIndex(
     std::unique_ptr<Operand>& base_index_opnd,
     Instruction* base_index) {
   if (base_index != nullptr) {
-    base_index_opnd =
-        std::make_unique<Operand>(parent_, base_index, Operand::kLinked);
+    base_index_opnd = std::make_unique<Operand>(base_index, Operand::kLinked);
   } else {
     base_index_opnd.reset();
   }
@@ -94,7 +93,7 @@ void MemoryIndirect::setBaseIndex(
     std::unique_ptr<Operand>& base_index_opnd,
     PhyLocation base_index) {
   if (base_index != PhyLocation::REG_INVALID) {
-    base_index_opnd = std::make_unique<Operand>(parent_);
+    base_index_opnd = std::make_unique<Operand>();
     base_index_opnd->setPhyRegister(base_index);
   } else {
     base_index_opnd.reset();
@@ -111,39 +110,24 @@ void MemoryIndirect::setBaseIndex(
   }
 }
 
-Operand::Operand(Instruction* parent) : parent_instr_{parent} {}
-
 // Only copies simple fields (type and data type) from operand.
 // The value_ field is not copied.
-Operand::Operand(Instruction* parent, Operand* operand)
-    : parent_instr_{parent},
-      type_{operand->type_},
-      data_type_{operand->dataType()} {}
+Operand::Operand(Operand* operand)
+    : type_{operand->type_}, data_type_{operand->dataType()} {}
 
-Operand::Operand(
-    Instruction* parent,
-    DataType data_type,
-    Operand::Type type,
-    uint64_t data)
-    : parent_instr_{parent}, type_{type}, data_type_{data_type} {
+Operand::Operand(DataType data_type, Operand::Type type, uint64_t data)
+    : type_{type}, data_type_{data_type} {
   value_ = data;
 }
 
-Operand::Operand(Instruction* parent, Operand::Type type, double data)
-    : parent_instr_{parent}, type_{type}, data_type_{kDouble} {
+Operand::Operand(Operand::Type type, double data)
+    : type_{type}, data_type_{kDouble} {
   value_ = std::bit_cast<uint64_t>(data);
 }
 
 Operand::Operand(Instruction* def_instr, LinkedTag) {
   if (def_instr != nullptr) {
-    value_ = def_instr->output();
-  }
-}
-
-Operand::Operand(Instruction* parent, Instruction* def_instr, LinkedTag)
-    : parent_instr_{parent} {
-  if (def_instr != nullptr) {
-    value_ = def_instr->output();
+    value_ = def_instr;
   }
 }
 
@@ -153,22 +137,6 @@ size_t Operand::sizeInBits() const {
 
 size_t Operand::sizeInBytes() const {
   return sizeInBits() / 8;
-}
-
-Instruction* Operand::instr() {
-  return parent_instr_;
-}
-
-const Instruction* Operand::instr() const {
-  return parent_instr_;
-}
-
-void Operand::assignToInstr(Instruction* instr) {
-  parent_instr_ = instr;
-}
-
-void Operand::releaseFromInstr() {
-  parent_instr_ = nullptr;
 }
 
 bool Operand::isFp() const {
@@ -398,44 +366,52 @@ void Operand::setNone() {
   type_ = kNone;
 }
 
-void Operand::setVirtualRegister() {
+uint32_t Operand::getVirtualRegister() const {
+  if (const Operand* def = linkedDef()) {
+    return def->getVirtualRegister();
+  }
+  return static_cast<uint32_t>(std::get<uint64_t>(value_));
+}
+
+void Operand::setVirtualRegister(uint32_t id) {
   type_ = kVreg;
+  value_ = static_cast<uint64_t>(id);
 }
 
 bool Operand::isLinked() const {
-  return std::holds_alternative<Operand*>(value_);
+  return std::holds_alternative<Instruction*>(value_);
 }
 
 Operand* Operand::getLinkedOperand() {
-  return std::get<Operand*>(value_);
+  return std::get<Instruction*>(value_)->output();
 }
 
 const Operand* Operand::getLinkedOperand() const {
-  return std::get<Operand*>(value_);
+  return std::get<Instruction*>(value_)->output();
 }
 
 Instruction* Operand::getLinkedInstr() {
-  return std::get<Operand*>(value_)->instr();
+  return std::get<Instruction*>(value_);
 }
 
 const Instruction* Operand::getLinkedInstr() const {
-  return std::get<Operand*>(value_)->instr();
+  return std::get<Instruction*>(value_);
 }
 
 void Operand::setLinkedInstr(Instruction* def) {
-  value_ = def->output();
+  value_ = def;
 }
 
 Operand* Operand::linkedDef() {
-  if (Operand** def = std::get_if<Operand*>(&value_)) {
-    return *def;
+  if (Instruction** def = std::get_if<Instruction*>(&value_)) {
+    return (*def)->output();
   }
   return nullptr;
 }
 
 const Operand* Operand::linkedDef() const {
-  if (Operand* const* def = std::get_if<Operand*>(&value_)) {
-    return *def;
+  if (Instruction* const* def = std::get_if<Instruction*>(&value_)) {
+    return (*def)->output();
   }
   return nullptr;
 }
@@ -453,7 +429,7 @@ uint64_t Operand::rawValue() const {
     return reinterpret_cast<uint64_t>(mem_ptr->get());
   } else if (const PhyLocation* phy_ptr = std::get_if<PhyLocation>(&value_)) {
     return static_cast<uint64_t>(phy_ptr->loc);
-  } else if (Operand* const* def = std::get_if<Operand*>(&value_)) {
+  } else if (Instruction* const* def = std::get_if<Instruction*>(&value_)) {
     return reinterpret_cast<uint64_t>(*def);
   }
 

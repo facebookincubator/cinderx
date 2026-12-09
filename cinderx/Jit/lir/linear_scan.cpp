@@ -768,7 +768,7 @@ void LinearScanAllocator::reserveRegisters(
       PhyLocation phy_reg = phy_regs.getFirst();
       phy_regs.removeFirst();
 
-      auto& inserted_operand = result.emplace(phy_reg, nullptr).first->second;
+      auto& inserted_operand = result.try_emplace(phy_reg).first->second;
       inserted_operand.setPhyRegister(phy_reg);
       inserted_operand.setDataType(
           phy_reg.isFpRegister() ? DataType::kDouble : DataType::k64bit);

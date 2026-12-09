@@ -109,7 +109,7 @@ void Printer::print(std::ostream& out, const Operand& operand) {
 
   switch (operand.type()) {
     case Operand::kVreg:
-      out << "%" << operand.instr()->id();
+      out << "%" << operand.getVirtualRegister();
       break;
     case Operand::kReg:
       out << PhyLocation(operand.getPhyRegister());

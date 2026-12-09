@@ -101,7 +101,7 @@ void BasicBlockBuilder::createInstrOutput(
       "Multiple outputs with the same name ({})- HIR is not in SSA form.",
       *dst);
   auto output = instr->output();
-  output->setVirtualRegister();
+  output->setVirtualRegister(instr->id());
   output->setDataType(hirTypeToDataType(dst->type()));
 }
 

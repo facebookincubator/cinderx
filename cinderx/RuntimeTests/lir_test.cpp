@@ -15,6 +15,7 @@
 #include "cinderx/Jit/lir/interpframe.h"
 #include "cinderx/Jit/lir/linear_scan.h"
 #include "cinderx/Jit/lir/postalloc.h"
+#include "cinderx/Jit/lir/printer.h"
 #include "cinderx/Jit/lir/spill_alloc.h"
 #include "cinderx/Jit/lir/verify.h"
 #include "cinderx/RuntimeTests/fixtures.h"
@@ -165,6 +166,25 @@ TEST(LIRQueryTest, MatchesDefiningInstructionAddresses) {
                    .matches(*move));
 }
 
+TEST(LIROperandTest, LinkedDefinitionSurvivesRenamingAndAllocation) {
+  Function function;
+  BasicBlock* block = function.allocateBasicBlock();
+  Instruction* def =
+      block->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, Imm{1});
+  Instruction* use =
+      block->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, VReg{def});
+
+  def->setId(42);
+  EXPECT_EQ(fmt::format("{}", *def->output()), "%42:Object");
+  EXPECT_EQ(fmt::format("{}", *use->getInput(0)), "%42:Object");
+
+  const PhyLocation reg{0};
+  def->output()->setPhyRegister(reg);
+  EXPECT_EQ(use->getInput(0)->getLinkedInstr(), def);
+  EXPECT_EQ(use->getInput(0)->getDefine(), def->output());
+  EXPECT_EQ(use->getInput(0)->getPhyRegister(), reg);
+}
+
 // Conditions drive both the encoding and the printed spelling now, so a
 // transcription slip in the table would quietly mis-encode a comparison rather
 // than fail to build.
@@ -227,7 +247,7 @@ void expectIncomingEdge(
 
 lir::Operand*
 addImmediatePhiInput(Instruction* phi, IncomingEdge edge, uint64_t value) {
-  auto operand = std::make_unique<lir::Operand>(phi);
+  auto operand = std::make_unique<lir::Operand>();
   lir::Operand* operand_ptr = operand.get();
   operand->setConstant(value);
   phi->addPhiInput(edge, std::move(operand));
@@ -373,7 +393,6 @@ TEST(LIRBlockTest, AddPhiInputUsesIncomingSlot) {
   EXPECT_EQ(phi->numPhiInputs(), 2);
   EXPECT_EQ(phi->phiInput(0), nullptr);
   EXPECT_EQ(phi->phiInput(1), moved_value_ptr);
-  EXPECT_EQ(moved_value_ptr->instr(), phi);
   EXPECT_EQ(phi->phiPredecessor(0), first);
   EXPECT_EQ(phi->phiPredecessor(1), second);
 
@@ -395,7 +414,7 @@ TEST(LIRBlockTest, PhiInputsMustBeValues) {
 
   EXPECT_DEATH(
       {
-        auto label = std::make_unique<lir::Operand>(phi);
+        auto label = std::make_unique<lir::Operand>();
         label->setBasicBlock(predecessor);
         phi->setInput(0, std::move(label));
       },
@@ -470,9 +489,11 @@ TEST(LIRFunctionTest, CopyFromPreservesPhiValuesAcrossEdgeReordering) {
 
   Instruction* phi_copy = findPhiWithInputCount(&destination, 3);
   ASSERT_NE(phi_copy, nullptr);
+  EXPECT_EQ(phi_copy->output()->getVirtualRegister(), phi_copy->id());
   std::vector<uint64_t> copied_values;
   for (size_t index = 0; index < phi_copy->numPhiInputs(); ++index) {
     Instruction* value = phi_copy->phiInput(index)->getLinkedInstr();
+    EXPECT_EQ(value->output()->getVirtualRegister(), value->id());
     EXPECT_EQ(value->basicBlock(), phi_copy->phiPredecessor(index));
     copied_values.push_back(value->getInput(0)->getConstant());
   }
@@ -858,8 +879,6 @@ TEST(LIRBlockTest, BatchRemovePredecessorsCompactsPhiValues) {
       lir::Operand* second_value = second_phi->phiInput(index);
       ASSERT_NE(first_value, nullptr);
       ASSERT_NE(second_value, nullptr);
-      EXPECT_EQ(first_value->instr(), first_phi);
-      EXPECT_EQ(second_value->instr(), second_phi);
       first_values.push_back(first_value->getConstant());
       second_values.push_back(second_value->getConstant());
     }
@@ -1981,12 +2000,10 @@ def func():
           instr->getInput(0)->isLinked()) {
         // ARM path increments the loaded seq in a register; count separately
         // and validate below that the input is defined by a seq load.
-        const Operand* def = instr->getInput(0)->getDefine();
-        if (def != nullptr && def->instr() != nullptr &&
-            def->instr()->opcode() == Opcode::kLoad &&
-            def->instr()->getNumInputs() == 1 &&
-            def->instr()->getInput(0)->isInd() &&
-            def->instr()->getInput(0)->getMemoryIndirect()->getOffset() ==
+        const Instruction* def = instr->getInput(0)->getLinkedInstr();
+        if (def != nullptr && def->opcode() == Opcode::kLoad &&
+            def->getNumInputs() == 1 && def->getInput(0)->isInd() &&
+            def->getInput(0)->getMemoryIndirect()->getOffset() ==
                 kProfiledSeqOff) {
           incs_of_seq_reg++;
         }

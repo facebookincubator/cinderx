@@ -586,7 +586,6 @@ TEST_F(LinearScanAllocatorTest, FullRunHandlesCriticalEdgePhiSlots) {
     const Operand* value = phi->phiInput(slot);
     EXPECT_FALSE(value->isLinked());
     EXPECT_TRUE(value->isReg() || value->isStack());
-    EXPECT_EQ(value->instr(), phi);
   }
 }
 
@@ -635,7 +634,6 @@ TEST_F(LinearScanAllocatorTest, FullRunHandlesDuplicateEdgePhiSlots) {
     const Operand* value = phi->phiInput(slot);
     EXPECT_FALSE(value->isLinked());
     EXPECT_TRUE(value->isReg() || value->isStack());
-    EXPECT_EQ(value->instr(), phi);
   }
 }
 
@@ -669,7 +667,6 @@ TEST_F(LinearScanAllocatorTest, FullRunHandlesLoopPhiSlots) {
     const Operand* value = phi->phiInput(slot);
     EXPECT_FALSE(value->isLinked());
     EXPECT_TRUE(value->isReg() || value->isStack());
-    EXPECT_EQ(value->instr(), phi);
   }
 }
 

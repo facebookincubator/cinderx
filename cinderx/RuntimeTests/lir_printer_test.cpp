@@ -62,7 +62,7 @@ TEST(LIRPrinterTest, SparsePhiInputs) {
 
 template <typename... Args>
 std::string formatMemoryIndirect(Args&&... args) {
-  MemoryIndirect im(nullptr);
+  MemoryIndirect im;
   im.setMemoryIndirect(std::forward<Args>(args)...);
   return fmt::format("{}", im);
 }

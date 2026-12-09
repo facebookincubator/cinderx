@@ -101,7 +101,7 @@ class BasicBlockBuilder {
   template <class... Args>
   Instruction* appendInstr(OutVReg dest, Opcode opcode, Args&&... args) {
     auto instr = appendInstr(opcode, std::forward<Args>(args)...);
-    instr->output()->setVirtualRegister();
+    instr->output()->setVirtualRegister(instr->id());
     instr->output()->setDataType(dest.data_type);
     return instr;
   }

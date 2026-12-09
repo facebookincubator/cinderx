@@ -21,7 +21,7 @@ class MemoryIndirect;
 // Memory reference: [base_reg + index_reg * (2^index_multiplier) + offset]
 class MemoryIndirect {
  public:
-  explicit MemoryIndirect(Instruction* parent);
+  MemoryIndirect();
   ~MemoryIndirect();
 
   void setMemoryIndirect(
@@ -77,7 +77,6 @@ class MemoryIndirect {
       std::unique_ptr<Operand>& base_index_opnd,
       std::variant<Instruction*, PhyLocation> base_index);
 
-  Instruction* parent_{nullptr};
   std::unique_ptr<Operand> base_reg_;
   std::unique_ptr<Operand> index_reg_;
   int32_t offset_{0};
@@ -99,19 +98,17 @@ class Operand {
   static constexpr LinkedTag kLinked{};
 
   Operand() = default;
-  explicit Operand(Instruction* parent);
 
   ~Operand() = default;
 
   // Copies type and data_type from another operand. Value is not copied.
-  Operand(Instruction* parent, Operand* operand);
+  explicit Operand(Operand* operand);
 
-  Operand(Instruction* parent, DataType data_type, Type type, uint64_t data);
-  Operand(Instruction* parent, Type type, double data);
+  Operand(DataType data_type, Type type, uint64_t data);
+  Operand(Type type, double data);
 
   // Construct a linked operand referencing def's output.
   Operand(Instruction* def, LinkedTag);
-  Operand(Instruction* parent, Instruction* def, LinkedTag);
 
 #define OPERAND_TYPE_DEFINES(V, ...) \
   using OperandType::k##V;           \
@@ -128,14 +125,6 @@ class Operand {
 
   size_t sizeInBits() const;
   size_t sizeInBytes() const;
-
-  // Get the instruction using this operand.
-  Instruction* instr();
-  const Instruction* instr() const;
-
-  // Set and unset the instruction using this operand.
-  void assignToInstr(Instruction* instr);
-  void releaseFromInstr();
 
   bool isFp() const;
   bool isVecD() const;
@@ -163,7 +152,7 @@ class Operand {
   template <typename... Args>
   void setMemoryIndirect(Args&&... args) {
     type_ = kInd;
-    auto ind = std::make_unique<MemoryIndirect>(instr());
+    auto ind = std::make_unique<MemoryIndirect>();
     ind->setMemoryIndirect(std::forward<Args>(args)...);
     value_ = std::move(ind);
   }
@@ -189,7 +178,8 @@ class Operand {
 
   Type type() const;
   void setNone();
-  void setVirtualRegister();
+  uint32_t getVirtualRegister() const;
+  void setVirtualRegister(uint32_t id);
 
   bool isLinked() const;
 
@@ -205,7 +195,6 @@ class Operand {
   Operand* linkedDef();
   const Operand* linkedDef() const;
 
-  Instruction* parent_instr_{nullptr};
   Type type_{kNone};
   DataType data_type_{kObject};
 
@@ -216,7 +205,7 @@ class Operand {
       asmjit::Label,
       std::unique_ptr<MemoryIndirect>,
       PhyLocation,
-      Operand*>
+      Instruction*>
       value_;
 };
 

@@ -111,9 +111,7 @@ class AutoTranslator {
         return asmjit::x86::xmm(op->getPhyRegister().loc - VECD_REG_BASE);
       default:
         JIT_ABORT(
-            "incorrect register type {} for vector operand in {}",
-            data_type,
-            *op->instr());
+            "incorrect register type {} for vector operand {}", data_type, *op);
     }
 #elif defined(CINDER_AARCH64)
     auto data_type = op->dataType();

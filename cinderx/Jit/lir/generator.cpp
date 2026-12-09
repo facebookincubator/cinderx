@@ -363,7 +363,7 @@ BasicBlock* LIRGenerator::generateEntryBlock() {
 
   auto bindVReg = [&](PhyLocation phy_reg) {
     auto instr = frame_setup_block_->allocateInstr(Opcode::kBind, nullptr);
-    instr->output()->setVirtualRegister();
+    instr->output()->setVirtualRegister(instr->id());
     instr->allocatePhyRegisterInput(phy_reg);
     return instr;
   };
@@ -6838,7 +6838,7 @@ void LIRGenerator::emitLoadFrame(BasicBlockBuilder& bbb) {
           -(Py_ssize_t)frameHeaderSize(func_->code) +
           offsetof(FrameHeader, deopt_idx));
       auto* instr = bbb.appendInstr(Opcode::kLea);
-      instr->output()->setVirtualRegister();
+      instr->output()->setVirtualRegister(instr->id());
       instr->allocateStackInput(PhyLocation(deopt_idx_offset));
       deopt_idx_addr_ = instr;
     }
