@@ -1521,12 +1521,14 @@ std::vector<BorrowedRef<PyCodeObject>> findNestedCodes(
     BorrowedRef<> module,
     BorrowedRef<> root_consts,
     bool traverse_ineligible = false);
+#ifndef ENABLE_CODE_OBJECT_GC
 bool trackNestedCode(
     Context* ctx,
     ModuleState& state,
     BorrowedRef<PyFunctionObject> outer_func,
     BorrowedRef<> module,
     BorrowedRef<PyCodeObject> code);
+#endif
 
 // Is the JIT still expecting to compile this function?
 //
@@ -1623,7 +1625,9 @@ std::vector<hir::PreloadUnit> discoverCompilationUnits(
       BorrowedRef<> module{ftAtomicLoadPtrAcquire(func->func_module)};
       for (BorrowedRef<PyCodeObject> nested :
            findNestedCodes(mod_state, module, code->co_consts, true)) {
+#ifndef ENABLE_CODE_OBJECT_GC
         trackNestedCode(jitCtx(mod_state), mod_state, func, module, nested);
+#endif
         add(CompilationKey{nested, func->func_builtins, func->func_globals},
             func);
       }
@@ -2972,11 +2976,14 @@ int rescheduleJitList(ModuleState& state) {
     return -1;
   }
 
+#ifndef ENABLE_CODE_OBJECT_GC
   // Cached nested-function eligibility was computed against the old JIT list,
   // so it has to be recomputed before anything consults it again.
   if (auto* ctx = static_cast<Context*>(state.jit_context.get())) {
     ctx->refreshNestedCompileData(state);
   }
+
+#endif
 
   scheduleExistingFunctions([&state](BorrowedRef<PyFunctionObject> func) {
     auto jit_list = state.jit_list.get();
@@ -4236,6 +4243,7 @@ int initJitMethods(PyObject* mod) {
   return PyObject_SetAttrString(mod, callback.ml_name, fn);
 }
 
+#ifndef ENABLE_CODE_OBJECT_GC
 // Point a nested code object at the function whose code contains it, so the
 // JIT can preload and compile the code without an instance of the nested
 // function existing yet.  Returns false if the code was already tracked.
@@ -4287,6 +4295,8 @@ void trackEligibleCodeObjects(
     trackNestedCode(jitCtx(state), state, func, mod, code);
   }
 }
+
+#endif
 
 // Register Python-level fork callbacks, if available.
 int register_fork_callback(BorrowedRef<> cinderx_module) {
@@ -4404,6 +4414,7 @@ constexpr std::string_view getCpuArchName() {
 #endif
 }
 
+#ifndef ENABLE_CODE_OBJECT_GC
 // Unregister a function and the nested code objects registered as found in it
 // from jit_code_outer_funcs. Called when a function is destroyed or its code
 // object is being replaced.
@@ -4433,6 +4444,8 @@ void unregisterFunctionCodes(
     unregister(top_code);
   }
 }
+
+#endif
 
 PyObject* gc_callback(PyObject* /*self*/, PyObject* args) {
   const char* phase = nullptr;
@@ -4909,7 +4922,9 @@ void scheduleBackgroundCompile(
       }
       expected_ref = Ref<CompiledFunction>::create(expected);
     } else {
+#ifndef ENABLE_CODE_OBJECT_GC
       trackEligibleCodeObjects(state, func, code);
+#endif
       auto admitted =
           admitCompile(jit_ctx, func, CompilationOrigin::kBackground);
       // An in-flight or finished compile still has to attach func, which
@@ -5230,7 +5245,7 @@ int initialize(BorrowedRef<> cinderx_module) {
     return -1;
   }
 
-  jit::initJitFunctionSlots();
+  jit::initJitGcSlots();
 
   return 0;
 }
@@ -5432,10 +5447,12 @@ void finalize(ModuleState& mod_state) {
 
   deleteJitList(mod_state);
 
+#ifndef ENABLE_CODE_OBJECT_GC
   // Clear some global maps that reference Python data.
   auto& jit_code_outer_funcs = ctx->codeOuterFunctions();
   jit_code_outer_funcs.clear();
   ctx->outerFuncNestedCodes().clear();
+#endif
   mod_state.jit_context.reset();
   mod_state.code_allocator.reset();
 
@@ -5452,6 +5469,7 @@ bool shouldScheduleCompile(BorrowedRef<PyFunctionObject> func) {
       getConfig().compile_after_n_bytecodes.has_value();
 }
 
+#ifndef ENABLE_CODE_OBJECT_GC
 // true/false if we've decisively scheduled or not scheduled the compilation.
 // std::nullopt if we need to do a full lookup to schedule the function.
 inline std::optional<bool> scheduleNestedFunction(
@@ -5504,6 +5522,8 @@ inline std::optional<bool> scheduleNestedFunction(
   return true;
 }
 
+#endif
+
 bool scheduleJitCompile(
     ModuleState& state,
     BorrowedRef<PyFunctionObject> func) {
@@ -5516,8 +5536,9 @@ bool scheduleJitCompile(
     return false;
   }
 
-  // The preloader registers a code object's NestedCompileData on the code
-  // object itself, so this works no matter how the function was created.
+#ifndef ENABLE_CODE_OBJECT_GC
+  // A code object's cached eligibility and compile can be reused regardless
+  // of how this function was created.
   if (NestedCompileData* data = nestedCompileData(func->func_code)) {
     if (std::optional<bool> result =
             scheduleNestedFunction(state.code_allocator.get(), func, data)) {
@@ -5525,18 +5546,24 @@ bool scheduleJitCompile(
     }
   }
 
+#endif
+
   auto eligible = getCompilationEligibility(state, func);
   if (eligible == JitEligibility::Ineligible) {
     return false;
   }
+#ifndef ENABLE_CODE_OBJECT_GC
   trackEligibleCodeObjects(state, func, func->func_code);
+#endif
 
   // If we're not eligible due to the JIT list check if we have config (e.g.
   // auto jit, jit all, or jit all static methods) that makes compilation happen
   // automatically.
+#ifndef ENABLE_CODE_OBJECT_GC
   if (eligible == JitEligibility::Eligible && !shouldScheduleCompile(func)) {
     return false;
   }
+#endif
 
   // Could be creating an inner function with an already-compiled code object.
   if (isJitCompiled(func)) {
@@ -5557,6 +5584,12 @@ bool scheduleJitCompile(
       return true;
     }
   }
+
+#ifdef ENABLE_CODE_OBJECT_GC
+  if (eligible == JitEligibility::Eligible && !shouldScheduleCompile(func)) {
+    return false;
+  }
+#endif
 
   if (!isJitUsable()) {
     return false;
@@ -5593,6 +5626,7 @@ Result compileFunction(ModuleState& state, BorrowedRef<PyFunctionObject> func) {
       return Result::UNKNOWN_ERROR;
     }
 
+#ifndef ENABLE_CODE_OBJECT_GC
     // We generally track function objects when they are created. But we may
     // need to re-track here. A function can have nested functions and those
     // nested functions can out-live the function that created them. When the
@@ -5601,6 +5635,7 @@ Result compileFunction(ModuleState& state, BorrowedRef<PyFunctionObject> func) {
     // functions.
     auto code = Ref<PyCodeObject>::create(func->func_code);
     trackEligibleCodeObjects(state, func, code);
+#endif
   }
 
   auto targets = preloadFuncAndDeps(state, func);
@@ -5747,11 +5782,23 @@ std::vector<CompilationUnit> preloadFuncAndDeps(
 }
 
 void codeDestroyed(Context& ctx, BorrowedRef<PyCodeObject> code) {
+#ifdef ENABLE_CODE_OBJECT_GC
+  std::vector<Ref<CompiledFunction>> released;
+  {
+    FreeThreadedJITEntrypointGuard guard;
+
+    released = ctx.releaseCode(code);
+  }
+  for (auto& compiled : released) {
+    compiled->clear(CompiledFunction::ClearReason::kCodeDestroyed);
+  }
+#else
   ctx.codeOuterFunctions().erase(code);
   ctx.clearFunctionEntryCache(code);
 
   // This can destroy the context.  Do not use `ctx` after this.
   ctx.eraseNestedCompileData(code);
+#endif
 }
 
 std::vector<Ref<CompiledFunction>> funcDestroyed(
@@ -5759,7 +5806,9 @@ std::vector<Ref<CompiledFunction>> funcDestroyed(
     BorrowedRef<PyFunctionObject> func) {
   // Context might already be destroyed.
   if (CompilerContext<Compiler>* ctx = jitCtx(state)) {
+#ifndef ENABLE_CODE_OBJECT_GC
     unregisterFunctionCodes(state, *ctx, func);
+#endif
     return ctx->releaseFunction(func);
   }
   return {};
@@ -5778,10 +5827,16 @@ void funcModified(ModuleState& state, BorrowedRef<PyFunctionObject> func) {
     // func->func_code still refers to the old code. The caller will update
     // func->func_code and call scheduleCompile() to re-register with the new
     // code.
+#ifndef ENABLE_CODE_OBJECT_GC
     unregisterFunctionCodes(state, *ctx, func);
+#endif
 
+#ifdef ENABLE_CODE_OBJECT_GC
+    auto released = ctx->releaseFunction(func);
+#else
     // This can destroy the context.  Do not use `ctx` after this.
     deoptFuncImpl(*ctx, func);
+#endif
   }
 }
 

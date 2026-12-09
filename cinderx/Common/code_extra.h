@@ -28,11 +28,13 @@ typedef struct CodeExtra {
     struct CodeExtra* next;
   };
 
+#ifndef ENABLE_CODE_OBJECT_GC
   // Borrowed pointer to the cinderx::jit::NestedCompileData for this code
   // object, or NULL if the JIT hasn't registered one.  The JIT context owns
   // the data; keeping a pointer here is what lets any function creation path
   // find it.  See cinderx/Jit/nested_compile.h.
   void* jit_nested_compile_data;
+#endif
 
   // Nonzero once a background JIT compile of this code object has failed, so
   // that the JIT stops scheduling the same failing compile for it.
@@ -64,6 +66,7 @@ static inline uint32_t Ci_code_extra_get_interpreted_bytecodes(
   return Ci_atomic_load_uint32_relaxed(&extra->counters.interpreted_bytecodes);
 }
 
+#ifndef ENABLE_CODE_OBJECT_GC
 // Acquire/release ordering publishes the initialized NestedCompileData to
 // readers, which under free-threading can be on a thread that doesn't hold any
 // of the JIT's locks.
@@ -83,6 +86,7 @@ static inline void Ci_code_extra_clear_nested_compile_data(
     void* data) {
   _Py_atomic_compare_exchange_ptr(&extra->jit_nested_compile_data, &data, NULL);
 }
+#endif
 
 static inline int Ci_code_extra_get_compile_failed(const CodeExtra* extra) {
   return _Py_atomic_load_int_acquire(&extra->jit_compile_failed);
@@ -113,6 +117,7 @@ static inline uint32_t Ci_code_extra_get_interpreted_bytecodes(
   return extra->counters.interpreted_bytecodes;
 }
 
+#ifndef ENABLE_CODE_OBJECT_GC
 static inline void* Ci_code_extra_get_nested_compile_data(
     const CodeExtra* extra) {
   return extra->jit_nested_compile_data;
@@ -131,6 +136,7 @@ static inline void Ci_code_extra_clear_nested_compile_data(
     extra->jit_nested_compile_data = NULL;
   }
 }
+#endif
 
 static inline int Ci_code_extra_get_compile_failed(const CodeExtra* extra) {
   return extra->jit_compile_failed;

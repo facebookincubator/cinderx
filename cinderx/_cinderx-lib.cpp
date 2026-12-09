@@ -349,6 +349,14 @@ PyObject* cinder_is_prefork_build(PyObject* /* mod */, PyObject*) {
   return PyBool_FromLong(kPreforkModel);
 }
 
+PyObject* cinder_is_code_object_gc_build(PyObject*, PyObject*) {
+  if constexpr (kCodeObjectGC) {
+    Py_RETURN_TRUE;
+  } else {
+    Py_RETURN_FALSE;
+  }
+}
+
 PyDoc_STRVAR(
     cinder_is_sanitizer_build_doc,
     "is_sanitizer_build($module, /)\n"
@@ -599,8 +607,10 @@ int cinderx_code_watcher(PyCodeEvent event, PyCodeObject* co) {
       jit::FreeThreadedJITEntrypointGuard guard;
       auto* state = cinderx::getModuleState();
       if (state != nullptr && state->jit_context != nullptr) {
+        Ref<> exception = Ref<>::steal(PyErr_GetRaisedException());
         auto* ctx = static_cast<jit::Context*>(state->jit_context.get());
         jit::codeDestroyed(*ctx, co);
+        PyErr_SetRaisedException(exception.release());
       }
       break;
     }
@@ -935,7 +945,7 @@ void module_free(void* raw_mod) {
   // data backed by the module state. The free-list will use the module refcount
   // to keep the module alive while such uses are outstanding.
   jit::shutdown_jit_genobject_type();
-  jit::shutdownJitFunctionSlots();
+  jit::shutdownJitGcSlots();
 
   // Running the module state's destructor will access the global singleton, so
   // reset the singleton afterwards.
@@ -1118,6 +1128,10 @@ PyMethodDef _cinderx_methods[] = {
      cinder_is_prefork_build,
      METH_NOARGS,
      cinder_is_prefork_build_doc},
+    {"is_code_object_gc_build",
+     cinder_is_code_object_gc_build,
+     METH_NOARGS,
+     "Return whether JIT compilation lifetime is owned by code objects."},
     {"is_sanitizer_build",
      cinder_is_sanitizer_build,
      METH_NOARGS,

@@ -6095,11 +6095,9 @@ class GetCompiledFunctionTests(unittest.TestCase):
 class CodeChangeDeoptTests(unittest.TestCase):
     """Changing a compiled function's code deopts it.
 
-    A JIT-compiled function owns a reference to its CompiledFunction, taken when
-    it registered and handed back when it deopts.  Changing `__code__` deopts
-    through the one path where the compiled entry point - the marker for which
-    compile that reference is against - is about to stop matching, so these
-    tests pin down that the reference is neither stranded nor dropped twice.
+    Code changes discard the function registration. Legacy builds release its
+    owning reference; code-owned builds retain the compile while the old code
+    lives.
     """
 
     @staticmethod
@@ -6127,12 +6125,13 @@ class CodeChangeDeoptTests(unittest.TestCase):
         foo.__code__ = multiply.__code__
         self.assertFalse(is_jit_compiled(foo))
         self.assertEqual(foo(3, 4), 12)
-        self.assertEqual(sys.getrefcount(compiled), held - 1)
+        expected = held if cinderx.is_code_object_gc_build() else held - 1
+        self.assertEqual(sys.getrefcount(compiled), expected)
 
         # And there is nothing left over to hand back a second time.
         del foo
         gc.collect()
-        self.assertEqual(sys.getrefcount(compiled), held - 1)
+        self.assertEqual(sys.getrefcount(compiled), expected)
 
     def test_recompiling_after_a_code_change_takes_a_new_compile(self) -> None:
         def multiply(a: int, b: int) -> int:
@@ -6149,8 +6148,8 @@ class CodeChangeDeoptTests(unittest.TestCase):
         recompiled = cinderx.jit.get_compiled_function(foo)
         self.assertIsNotNone(recompiled)
         self.assertIsNot(recompiled, compiled)
-        # The old compile was given up at the deopt, not carried over to here.
-        self.assertEqual(sys.getrefcount(compiled), held - 1)
+        expected = held if cinderx.is_code_object_gc_build() else held - 1
+        self.assertEqual(sys.getrefcount(compiled), expected)
 
         force_uncompile(foo)
 

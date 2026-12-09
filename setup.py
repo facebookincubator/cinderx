@@ -461,6 +461,7 @@ class BuildExt(build_ext):
 
         set_option("ENABLE_ADAPTIVE_STATIC_PYTHON", meta_312)
         set_option("ENABLE_CCACHE", False)
+        set_option("ENABLE_CODE_OBJECT_GC", py_version == "3.16")
         set_option("ENABLE_DISASSEMBLER", True)
         set_option("ENABLE_EVAL_HOOK", meta_312)
         set_option("ENABLE_FREE_THREADING", free_threading)

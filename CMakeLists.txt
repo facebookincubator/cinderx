@@ -60,6 +60,7 @@ macro(set_flag VAR)
 endmacro()
 
 set_flag(ENABLE_ADAPTIVE_STATIC_PYTHON)
+set_flag(ENABLE_CODE_OBJECT_GC)
 set_flag(ENABLE_DISASSEMBLER)
 set_flag(ENABLE_EVAL_HOOK)
 if (ENABLE_FREE_THREADING)

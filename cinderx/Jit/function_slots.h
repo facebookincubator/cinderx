@@ -6,16 +6,11 @@
 
 namespace cinderx::jit {
 
-/*
- * Replace PyFunction_Type's GC slots with versions that also account for the
- * logical reference a JIT-compiled function holds on its CompiledFunction.
- *
- * PyFunction_Type is process-global and shared across sub-interpreters, so
- * this follows the same save-and-restore pattern as init_jit_genobject_type().
- */
-void initJitFunctionSlots();
+// Report logical compilation ownership from the function or code GC slots.
+// The patched types are process-global, so hooks are restored on unload.
+void initJitGcSlots();
 
-// Put PyFunction_Type's original GC slots back.
-void shutdownJitFunctionSlots();
+// Restore the original GC slots.
+void shutdownJitGcSlots();
 
 } // namespace cinderx::jit

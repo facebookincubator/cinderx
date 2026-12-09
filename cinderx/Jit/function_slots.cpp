@@ -9,6 +9,43 @@ namespace cinderx::jit {
 
 namespace {
 
+#ifdef ENABLE_CODE_OBJECT_GC
+#if PY_VERSION_HEX < 0x03100000
+#error "Code-object JIT ownership requires Python 3.16 or newer"
+#endif
+
+const traverseproc original_code_traverse = PyCode_Type.tp_traverse;
+const inquiry original_code_clear = PyCode_Type.tp_clear;
+
+int jitCodeTraverse(PyObject* self, visitproc visit, void* arg) {
+  if (Context* ctx = getContext()) {
+    int res = ctx->traverseCode(BorrowedRef<PyCodeObject>{self}, visit, arg);
+    if (res != 0) {
+      return res;
+    }
+  }
+  return original_code_traverse(self, visit, arg);
+}
+
+int jitCodeClear(PyObject* self) {
+  Ref<> exception = Ref<>::steal(PyErr_GetRaisedException());
+  {
+    std::vector<Ref<CompiledFunction>> released;
+    {
+      FreeThreadedJITEntrypointGuard guard;
+      if (Context* ctx = getContext()) {
+        released = ctx->releaseCode(BorrowedRef<PyCodeObject>{self});
+      }
+    }
+    for (auto& compiled : released) {
+      compiled->clear();
+    }
+  }
+  PyErr_SetRaisedException(exception.release());
+  return original_code_clear == nullptr ? 0 : original_code_clear(self);
+}
+
+#else
 const traverseproc original_func_traverse = PyFunction_Type.tp_traverse;
 const inquiry original_func_clear = PyFunction_Type.tp_clear;
 
@@ -65,10 +102,23 @@ int jitFuncClear(PyObject* self) {
   }
   return original_func_clear(self);
 }
+#endif
 
 } // namespace
 
-void initJitFunctionSlots() {
+void initJitGcSlots() {
+#ifdef ENABLE_CODE_OBJECT_GC
+  JIT_CHECK(
+      (PyCode_Type.tp_flags & Py_TPFLAGS_HAVE_GC) != 0 &&
+          original_code_traverse != nullptr,
+      "PyCode_Type is missing GC support");
+  JIT_CHECK(
+      PyCode_Type.tp_traverse == original_code_traverse &&
+          PyCode_Type.tp_clear == original_code_clear,
+      "PyCode_Type GC slots already overridden");
+  PyCode_Type.tp_traverse = jitCodeTraverse;
+  PyCode_Type.tp_clear = jitCodeClear;
+#else
   JIT_CHECK(
       original_func_traverse != nullptr && original_func_clear != nullptr,
       "PyFunction_Type is missing its GC slots");
@@ -78,11 +128,17 @@ void initJitFunctionSlots() {
       "PyFunction_Type GC slots already overridden");
   PyFunction_Type.tp_traverse = jitFuncTraverse;
   PyFunction_Type.tp_clear = jitFuncClear;
+#endif
 }
 
-void shutdownJitFunctionSlots() {
+void shutdownJitGcSlots() {
+#ifdef ENABLE_CODE_OBJECT_GC
+  PyCode_Type.tp_traverse = original_code_traverse;
+  PyCode_Type.tp_clear = original_code_clear;
+#else
   PyFunction_Type.tp_traverse = original_func_traverse;
   PyFunction_Type.tp_clear = original_func_clear;
+#endif
 }
 
 } // namespace cinderx::jit

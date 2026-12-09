@@ -73,6 +73,7 @@ try:
         has_parallel_gc as has_parallel_gc,
         immortalize_heap as immortalize_heap,
         install_frame_evaluator as install_frame_evaluator,
+        is_code_object_gc_build as is_code_object_gc_build,
         is_frame_evaluator_installed as is_frame_evaluator_installed,
         is_immortal as is_immortal,
         is_prefork_build as is_prefork_build,
@@ -488,6 +489,9 @@ except ImportError as e:
         raise RuntimeError(
             "Can't answer whether an object is mortal or immortal from Python code"
         )
+
+    def is_code_object_gc_build() -> bool:
+        return False
 
     def is_prefork_build() -> bool:
         return False

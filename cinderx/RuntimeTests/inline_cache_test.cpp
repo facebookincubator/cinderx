@@ -122,7 +122,7 @@ TEST_F(InlineCacheTest, ClearDuringFinalizationReleasesCodeRuntimeReferences) {
   Ref<CompiledFunction> compiled =
       CompiledFunction::create(std::move(data), *getContext(), false);
   ASSERT_NE(compiled, nullptr);
-  compiled->clear(true /* context_finalizing */);
+  compiled->clear(CompiledFunction::ClearReason::kContextFinalizing);
   ASSERT_EQ(Py_REFCNT(func.get()), initial_refcount);
 
   ASSERT_EQ(Py_TYPE(compiled.get())->tp_clear(compiled.getObj()), 0);

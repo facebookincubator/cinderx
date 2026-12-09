@@ -481,7 +481,7 @@ assert not cinderx.jit.is_jit_compiled(to_compile)
 }
 
 // Defines `outer`, with a nested `inner`, in a module named "mymod" and
-// compiles it, which records inner's code as found in outer.
+// compiles it. The legacy JIT records inner's code as found in outer.
 constexpr const char* kOuterWithNestedCode = R"(
 import gc
 import types
@@ -499,14 +499,13 @@ inner_code = next(
 outer_ref = weakref.ref(outer)
 )";
 
-// Compiling a function made from the nested code looks up the function the
-// code was found in.
 constexpr const char* kCompileFromNestedCode = R"(
 f = types.FunctionType(inner_code, g)
 cinderx.jit.force_compile(f)
 assert f() == 42
 )";
 
+#ifndef ENABLE_CODE_OBJECT_GC
 bool isFoundIn(
     Context* ctx,
     BorrowedRef<PyCodeObject> code,
@@ -515,14 +514,15 @@ bool isFoundIn(
   auto it = outer_funcs.find(code);
   return it != outer_funcs.end() && it->second.getObj() == outer.get();
 }
+#endif
 
-// When a function dies, the nested code registered as found in it must be
-// unregistered even if the nested code the JIT would find in it now is
-// different, e.g. after its __module__ changes to one the JIT never compiles.
+// When a function dies, the legacy JIT must unregister the nested code even
+// if its __module__ has changed to one the JIT never compiles.
 // (gc.collect() is only for free-threaded builds, which defer the
 // function's reference count.)
 TEST_F(JITContextTest, CodeOuterFuncDroppedAfterModuleChange) {
   runCode(kOuterWithNestedCode);
+#ifndef ENABLE_CODE_OBJECT_GC
   Ref<> inner_code = getGlobal("inner_code");
   BorrowedRef<PyCodeObject> code{inner_code.get()};
   Ref<> outer = getGlobal("outer");
@@ -530,6 +530,7 @@ TEST_F(JITContextTest, CodeOuterFuncDroppedAfterModuleChange) {
   // Only compared once outer is freed.
   BorrowedRef<PyFunctionObject> dead_outer{outer.get()};
   outer.reset();
+#endif
 
   runCode(R"(
 outer.__module__ = "cinderx"
@@ -537,8 +538,10 @@ del outer
 gc.collect()
 assert outer_ref() is None
 )");
+#ifndef ENABLE_CODE_OBJECT_GC
   EXPECT_FALSE(getContext()->codeOuterFunctions().contains(code));
   EXPECT_FALSE(getContext()->outerFuncNestedCodes().contains(dead_outer));
+#endif
   runCode(kCompileFromNestedCode);
 }
 
@@ -553,6 +556,7 @@ cinderx.jit.append_jit_list("mymod:outer")
 cinderx.jit.append_jit_list("mymod:outer.<locals>.inner")
 )");
   runCode(kOuterWithNestedCode);
+#ifndef ENABLE_CODE_OBJECT_GC
   Ref<> inner_code = getGlobal("inner_code");
   BorrowedRef<PyCodeObject> code{inner_code.get()};
   Ref<> outer = getGlobal("outer");
@@ -560,6 +564,7 @@ cinderx.jit.append_jit_list("mymod:outer.<locals>.inner")
   // Only compared once outer is freed.
   BorrowedRef<PyFunctionObject> dead_outer{outer.get()};
   outer.reset();
+#endif
 
   runCode(R"(
 # A tuple has no tp_clear, so the collector has to clear outer itself.
@@ -568,8 +573,10 @@ del outer
 gc.collect()
 assert outer_ref() is None
 )");
+#ifndef ENABLE_CODE_OBJECT_GC
   EXPECT_FALSE(getContext()->codeOuterFunctions().contains(code));
   EXPECT_FALSE(getContext()->outerFuncNestedCodes().contains(dead_outer));
+#endif
   runCode(kCompileFromNestedCode);
 }
 
@@ -859,5 +866,301 @@ assert first(1) == 2
 assert second(2) == 3
 )");
 }
+
+#ifdef ENABLE_CODE_OBJECT_GC
+using CodeLifetimeRuntimeTest = RuntimeTest;
+
+TEST_F(CodeLifetimeRuntimeTest, NestedDiscoveryOnlyRunsInCompileAll) {
+  runCode(R"(
+import cinderx.jit
+
+cinderx.jit.append_jit_list(f"{__name__}:func")
+cinderx.jit.append_jit_list(f"{__name__}:func.<locals>.inner")
+)");
+  Ref<PyFunctionObject> outer = compileAndGet(
+      "def func():\n    def inner(x): return x + 1\n    return inner", "func");
+  BorrowedRef<PyCodeObject> outer_code{outer->func_code};
+  Ref<PyCodeObject> inner_code;
+  for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(outer_code->co_consts); ++i) {
+    PyObject* constant = PyTuple_GET_ITEM(outer_code->co_consts, i);
+    if (PyCode_Check(constant)) {
+      inner_code = Ref<PyCodeObject>::create(constant);
+      break;
+    }
+  }
+  ASSERT_NE(inner_code, nullptr);
+  EXPECT_EQ(
+      getContext()->lookupCode(
+          inner_code, outer->func_builtins, outer->func_globals),
+      nullptr);
+  ASSERT_EQ(compileFunction(*moduleState(), outer), Result::OK);
+  EXPECT_EQ(
+      getContext()->lookupCode(
+          inner_code, outer->func_builtins, outer->func_globals),
+      nullptr);
+
+  runCode("cinderx.jit.precompile_all()");
+  EXPECT_NE(
+      getContext()->lookupCode(
+          inner_code, outer->func_builtins, outer->func_globals),
+      nullptr);
+  Ref<PyFunctionObject> inner = Ref<PyFunctionObject>::steal(
+      PyFunction_New(inner_code, outer->func_globals));
+  ASSERT_NE(inner, nullptr);
+  EXPECT_TRUE(isJitCompiled(inner));
+  EXPECT_TRUE(
+      isIntEquals(Ref<>::steal(PyObject_CallOneArg(inner, Py_True)), 2));
+}
+
+TEST_F(CodeLifetimeRuntimeTest, AttachingCompileTracksUntrackedCode) {
+  Ref<PyFunctionObject> func =
+      compileAndGet("def func(x): return x + 1", "func");
+  ASSERT_NE(func, nullptr);
+  PyObject_GC_UnTrack(func->func_code);
+  ASSERT_FALSE(PyObject_GC_IsTracked(func->func_code));
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
+  EXPECT_TRUE(PyObject_GC_IsTracked(func->func_code));
+  runCode(R"(
+import cinderx.jit
+import gc
+import weakref
+
+code_ref = weakref.ref(func.__code__)
+compiled = cinderx.jit.get_compiled_function(func)
+assert compiled is not None
+compiled_id = id(compiled)
+compiled_type = type(compiled)
+del compiled, func
+)");
+  func.reset();
+  hir::preloaderManager().extract().clear();
+  for (int i = 0; i < 3; ++i) {
+    ASSERT_GE(PyGC_Collect(), 0);
+  }
+  runCode(R"(
+assert code_ref() is None
+for obj in gc.get_objects():
+    if type(obj) is compiled_type:
+        assert id(obj) != compiled_id
+del obj
+)");
+}
+
+TEST_F(CodeLifetimeRuntimeTest, CodeTraversalReportsOwnershipExactlyOnce) {
+  Ref<PyFunctionObject> func =
+      compileAndGet("def func(x): return x + 1", "func");
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
+  BorrowedRef<CompiledFunction> compiled = getContext()->lookupFunc(func);
+  ASSERT_NE(compiled, nullptr);
+  struct VisitState {
+    PyObject* expected;
+    size_t count;
+  } state{reinterpret_cast<PyObject*>(compiled.get()), 0};
+  auto visitor = [](PyObject* obj, void* arg) {
+    auto* state = static_cast<VisitState*>(arg);
+    state->count += obj == state->expected;
+    return 0;
+  };
+  ASSERT_EQ(PyCode_Type.tp_traverse(func->func_code, visitor, &state), 0);
+  EXPECT_EQ(state.count, 1);
+  state.count = 0;
+  ASSERT_EQ(PyFunction_Type.tp_traverse(func, visitor, &state), 0);
+  EXPECT_EQ(state.count, 0);
+  auto stop = [](PyObject*, void*) { return 17; };
+  EXPECT_EQ(PyCode_Type.tp_traverse(func->func_code, stop, nullptr), 17);
+}
+
+TEST_F(CodeLifetimeRuntimeTest, EitherClearOrderResetsSharedFunctions) {
+  for (bool code_first : {false, true}) {
+    Ref<PyFunctionObject> first =
+        compileAndGet("def func(x): return x + 1", "func");
+    ASSERT_EQ(compileFunction(*moduleState(), first), Result::OK);
+    Ref<PyFunctionObject> second = Ref<PyFunctionObject>::steal(
+        PyFunction_New(first->func_code, first->func_globals));
+    ASSERT_EQ(compileFunction(*moduleState(), second), Result::OK);
+    Ref<CompiledFunction> compiled =
+        Ref<CompiledFunction>::create(getContext()->lookupFunc(first));
+    ASSERT_EQ(getContext()->lookupFunc(second), compiled);
+    Ref<PyCodeObject> code = Ref<PyCodeObject>::create(first->func_code);
+    PyObject* constants = code->co_consts;
+    if (code_first) {
+      ASSERT_EQ(PyCode_Type.tp_clear(code), 0);
+      ASSERT_EQ(Py_TYPE(compiled)->tp_clear(compiled), 0);
+    } else {
+      ASSERT_EQ(Py_TYPE(compiled)->tp_clear(compiled), 0);
+      ASSERT_EQ(PyCode_Type.tp_clear(code), 0);
+    }
+    EXPECT_FALSE(isJitCompiled(first));
+    EXPECT_FALSE(isJitCompiled(second));
+    EXPECT_EQ(compiled->numFunctions(), 0);
+    EXPECT_EQ(code->co_consts, constants);
+    EXPECT_EQ(getContext()->lookupFunc(first), nullptr);
+    EXPECT_EQ(getContext()->lookupFunc(second), nullptr);
+    EXPECT_EQ(PyCode_Type.tp_clear(code), 0);
+    EXPECT_TRUE(
+        isIntEquals(Ref<>::steal(PyObject_CallOneArg(first, Py_True)), 2));
+    ASSERT_EQ(compileFunction(*moduleState(), second), Result::OK);
+    EXPECT_NE(getContext()->lookupFunc(second), compiled);
+  }
+}
+
+TEST_F(CodeLifetimeRuntimeTest, ClearPurgesOnlyItsDeoptedFunctions) {
+  constexpr size_t kCodes = 32;
+  constexpr size_t kFunctions = 3;
+  std::array<std::array<Ref<PyFunctionObject>, kFunctions>, kCodes> funcs;
+  std::array<Ref<PyCodeObject>, kCodes> codes;
+  std::array<Ref<CompiledFunction>, kCodes> compiled;
+  for (size_t i = 0; i < kCodes; ++i) {
+    std::string source = "def func(): return " + std::to_string(i);
+    funcs[i][0] = compileAndGet(source.c_str(), "func");
+    ASSERT_NE(funcs[i][0], nullptr);
+    ASSERT_EQ(compileFunction(*moduleState(), funcs[i][0]), Result::OK);
+    codes[i] = Ref<PyCodeObject>::create(funcs[i][0]->func_code);
+    compiled[i] =
+        Ref<CompiledFunction>::create(getContext()->lookupFunc(funcs[i][0]));
+    ASSERT_NE(compiled[i], nullptr);
+    for (size_t j = 1; j < kFunctions; ++j) {
+      funcs[i][j] = Ref<PyFunctionObject>::steal(
+          PyFunction_New(codes[i], funcs[i][0]->func_globals));
+      ASSERT_NE(funcs[i][j], nullptr);
+      ASSERT_EQ(compileFunction(*moduleState(), funcs[i][j]), Result::OK);
+      ASSERT_EQ(getContext()->lookupFunc(funcs[i][j]), compiled[i]);
+    }
+    ASSERT_EQ(compiled[i]->numFunctions(), kFunctions);
+  }
+
+  runCode("import cinderx.jit\ncinderx.jit.disable(deopt_all=True)");
+  for (size_t i = 0; i < kCodes; ++i) {
+    for (const auto& func : funcs[i]) {
+      ASSERT_FALSE(isJitCompiled(func));
+      ASSERT_EQ(getContext()->deoptedCompile(func), compiled[i]);
+    }
+  }
+
+  for (size_t i = 0; i + 1 < kCodes; ++i) {
+    if (i % 2 == 0) {
+      ASSERT_EQ(PyCode_Type.tp_clear(codes[i]), 0);
+      ASSERT_EQ(Py_TYPE(compiled[i])->tp_clear(compiled[i]), 0);
+    } else {
+      ASSERT_EQ(Py_TYPE(compiled[i])->tp_clear(compiled[i]), 0);
+      ASSERT_EQ(PyCode_Type.tp_clear(codes[i]), 0);
+    }
+    EXPECT_EQ(compiled[i]->numFunctions(), 0);
+    for (const auto& func : funcs[i]) {
+      EXPECT_EQ(getContext()->deoptedCompile(func), nullptr);
+      EXPECT_FALSE(isJitCompiled(func));
+      EXPECT_TRUE(isIntEquals(Ref<>::steal(PyObject_CallNoArgs(func)), i));
+    }
+    for (const auto& func : funcs[i + 1]) {
+      EXPECT_EQ(getContext()->deoptedCompile(func), compiled[i + 1]);
+    }
+  }
+
+  runCode("cinderx.jit.enable()");
+  for (const auto& func : funcs.back()) {
+    EXPECT_EQ(getContext()->deoptedCompile(func), nullptr);
+    EXPECT_TRUE(isJitCompiled(func));
+    EXPECT_TRUE(
+        isIntEquals(Ref<>::steal(PyObject_CallNoArgs(func)), kCodes - 1));
+  }
+}
+
+TEST_F(CodeLifetimeRuntimeTest, ClearedFunctionFieldsStillUnregister) {
+  Ref<PyFunctionObject> func =
+      compileAndGet("def func(x): return x + 1", "func");
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
+  Ref<CompiledFunction> compiled =
+      Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  Ref<PyCodeObject> code = Ref<PyCodeObject>::create(func->func_code);
+  runCode("del func");
+  ASSERT_EQ(PyFunction_Type.tp_clear(func), 0);
+  ASSERT_EQ(func->func_globals, nullptr);
+  ASSERT_EQ(func->func_builtins, nullptr);
+  EXPECT_EQ(getContext()->lookupFunc(func), compiled);
+  func.reset();
+#ifdef Py_GIL_DISABLED
+  ASSERT_GE(PyGC_Collect(), 0);
+#endif
+  EXPECT_EQ(compiled->numFunctions(), 0);
+  EXPECT_EQ(PyCode_Type.tp_clear(code), 0);
+}
+
+TEST_F(CodeLifetimeRuntimeTest, CodeClearPreservesRaisedException) {
+  Ref<PyFunctionObject> func =
+      compileAndGet("def func(x): return x + 1", "func");
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
+  Ref<> exception = Ref<>::steal(PyObject_CallNoArgs(PyExc_ValueError));
+  ASSERT_NE(exception, nullptr);
+  PyErr_SetObject(PyExc_ValueError, exception);
+  int result = PyCode_Type.tp_clear(func->func_code);
+  Ref<> preserved = Ref<>::steal(PyErr_GetRaisedException());
+  EXPECT_EQ(result, 0);
+  EXPECT_EQ(preserved, exception);
+  EXPECT_FALSE(isJitCompiled(func));
+}
+
+namespace {
+class CodeResurrectionWatcher {
+ public:
+  explicit CodeResurrectionWatcher(PyCodeObject* code) : target_(code) {
+    active_ = this;
+    id_ = PyCode_AddWatcher(watch);
+  }
+
+  ~CodeResurrectionWatcher() {
+    if (id_ >= 0) {
+      PyCode_ClearWatcher(id_);
+    }
+    active_ = nullptr;
+  }
+
+  int id() const {
+    return id_;
+  }
+
+  BorrowedRef<PyCodeObject> resurrected() const {
+    return resurrected_;
+  }
+
+ private:
+  static int watch(PyCodeEvent event, PyCodeObject* code) {
+    if (event == PY_CODE_EVENT_DESTROY && active_ != nullptr &&
+        active_->target_ == code && active_->resurrected_ == nullptr) {
+      active_->resurrected_ = Ref<PyCodeObject>::create(code);
+    }
+    return 0;
+  }
+
+  static inline CodeResurrectionWatcher* active_{nullptr};
+  PyCodeObject* target_;
+  Ref<PyCodeObject> resurrected_;
+  int id_;
+};
+} // namespace
+
+TEST_F(CodeLifetimeRuntimeTest, DestroyedCodeCanResurrectAndCompileAgain) {
+  Ref<PyFunctionObject> func =
+      compileAndGet("def func(x): return x + 1", "func");
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
+  Ref<PyCodeObject> code = Ref<PyCodeObject>::create(func->func_code);
+  Ref<> globals = Ref<>::create(func->func_globals);
+  CodeResurrectionWatcher watcher(code);
+  ASSERT_GE(watcher.id(), 0);
+  runCode("del func");
+  func.reset();
+  hir::preloaderManager().extract().clear();
+  code.reset();
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_GE(PyGC_Collect(), 0);
+  }
+  ASSERT_NE(watcher.resurrected(), nullptr);
+  Ref<PyFunctionObject> replacement = Ref<PyFunctionObject>::steal(
+      PyFunction_New(watcher.resurrected().getObj(), globals));
+  ASSERT_NE(replacement, nullptr);
+  ASSERT_EQ(compileFunction(*moduleState(), replacement), Result::OK);
+  EXPECT_TRUE(
+      isIntEquals(Ref<>::steal(PyObject_CallOneArg(replacement, Py_True)), 2));
+}
+#endif
 
 } // namespace cinderx

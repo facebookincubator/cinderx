@@ -216,22 +216,38 @@ Context::~Context() {
   // Do this first, while everything the release path re-enters - lookups,
   // forgetCompiledFunction(), the nested-compile maps - is still intact.
   releaseFunctionCompileRefs();
-
+#ifdef ENABLE_CODE_OBJECT_GC
+  auto owned_codes = std::move(code_compilations_);
+  code_compilations_.clear();
+  compiled_entries_.clear();
+  compiled_codes_.clear();
+  retired_compiled_codes_.clear();
+#else
   // Code objects outlive the Context, so their back-pointers into
   // nested_compile_data_ have to be dropped before it's destroyed.
   for (auto& [code, data] : nested_compile_data_) {
     unpublishNestedCompileData(data.get());
   }
 
+#endif
+
   // Clear all of the CompiledFunctions before destroying context-owned stable
   // storage.
   JIT_DCHECK(PyThreadState_GetUnchecked() != nullptr, "GIL should be held");
+#ifdef ENABLE_CODE_OBJECT_GC
+  for (auto& [_, compiles] : owned_codes) {
+    for (auto& compiled : compiles) {
+      compiled->clear(CompiledFunction::ClearReason::kContextFinalizing);
+    }
+  }
+#else
   forEachCompiledFunction([](BorrowedRef<CompiledFunction> compiled) {
-    compiled->clear(true /* context_finalizing */);
+    compiled->clear(CompiledFunction::ClearReason::kContextFinalizing);
   });
+#endif
 
   for (auto& compiled : orphaned_compiled_codes_) {
-    compiled->clear(true /* context_finalizing */);
+    compiled->clear(CompiledFunction::ClearReason::kContextFinalizing);
   }
 
   // The deferred map's keys hold owning references to module dicts (the code's
@@ -349,6 +365,7 @@ void Context::clearFunctionEntryCache(BorrowedRef<PyCodeObject> code) {
   function_entry_caches_.erase(code);
 }
 
+#ifndef ENABLE_CODE_OBJECT_GC
 NestedCompileData* Context::getOrCreateNestedCompileData(
     BorrowedRef<> module_name,
     BorrowedRef<PyCodeObject> code,
@@ -406,6 +423,8 @@ void Context::refreshNestedCompileData(ModuleState& state) {
         getCompilationEligibility(state, data->moduleName(), data->code()));
   }
 }
+
+#endif // !ENABLE_CODE_OBJECT_GC
 
 // See comments in findFunctionEntryCache.
 void Context::fixupFunctionEntryCachePostMultiThreadedCompile() {
@@ -924,6 +943,9 @@ void Context::adoptRecompile(
       func->vectorcall != expected->vectorcallEntry()) {
     return;
   }
+#ifdef ENABLE_CODE_OBJECT_GC
+  retainCodeCompile(func->func_code, compiled);
+#endif
   retired_compiled_codes_.try_emplace(expected->vectorcallEntry(), expected);
   Ref<CompiledFunction> old = expected->stealFunction(func);
   // Cache the replacement before publishing its entrypoint so function GC
@@ -931,6 +953,11 @@ void Context::adoptRecompile(
   compiled_codes_.insert_or_assign(CompilationKey{func}, compiled);
   registerCodeOwner(compiled->data());
   finalizeFunc(func, compiled);
+  if constexpr (kCodeObjectGC) {
+    if (old != nullptr && old->numFunctions() == 0) {
+      old->clear();
+    }
+  }
 }
 
 void Context::finalizeFunc(
@@ -943,12 +970,14 @@ void Context::finalizeFunc(
   // to be compiled.
   compiled->addFunction(func);
 
+#ifndef ENABLE_CODE_OBJECT_GC
   // Cached regardless of whether `func` still carries its code object's name;
   // see Context::codeCompiled.
   if (NestedCompileData* data = nestedCompileData(func->func_code)) {
     addNestedCompile(
         nestedCompileAnchor(func->func_code, func), *data, compiled);
   }
+#endif
 }
 
 Ref<PyFunctionObject> Context::codeCompiled(
@@ -992,6 +1021,7 @@ void Context::forgetCode(BorrowedRef<PyFunctionObject> func) {
   // nested-compile cache's reference can otherwise be the last one.
   Ref<CompiledFunction> compiled = Ref<CompiledFunction>::create(it->second);
 
+#ifndef ENABLE_CODE_OBJECT_GC
   // Drop the nested-compile cache's reference too, otherwise it would keep the
   // compile alive after we've been asked to forget it.
   auto nested_it = nested_compile_data_.find(
@@ -1002,8 +1032,23 @@ void Context::forgetCode(BorrowedRef<PyFunctionObject> func) {
     clearNestedCompile(*nested_it->second);
   }
 
+#endif
+
   compiled_codes_.erase(CompilationKey{func});
   compiled->clear();
+#ifdef ENABLE_CODE_OBJECT_GC
+  auto owned =
+      code_compilations_.find(BorrowedRef<PyCodeObject>{func->func_code});
+  if (owned != code_compilations_.end()) {
+    auto item = owned->second.find(compiled);
+    if (item != owned->second.end()) {
+      owned->second.erase(item);
+    }
+    if (owned->second.empty()) {
+      code_compilations_.erase(owned);
+    }
+  }
+#endif
 }
 
 void Context::forgetCompiledFunction(CompiledFunction& function) {
@@ -1011,12 +1056,16 @@ void Context::forgetCompiledFunction(CompiledFunction& function) {
   // tp_clear() can reach here from GC without going through a guarded
   // top-level JIT entrypoint, so this path has to take a lock.
   JIT_DCHECK(PyThreadState_GetUnchecked() != nullptr, "GIL should be held");
+#ifdef ENABLE_CODE_OBJECT_GC
+  compiled_entries_.erase(function.vectorcallEntry());
+#endif
   auto retired = retired_compiled_codes_.find(function.vectorcallEntry());
   if (retired != retired_compiled_codes_.end() &&
       retired->second == &function) {
     retired_compiled_codes_.erase(retired);
   }
   if (function.runtime() != nullptr) {
+#ifndef ENABLE_CODE_OBJECT_GC
     auto nested_it = nested_compile_data_.find(function.runtime()->code());
     if (nested_it != nested_compile_data_.end()) {
       if (nested_it->second->compiledFunction() == &function) {
@@ -1024,6 +1073,8 @@ void Context::forgetCompiledFunction(CompiledFunction& function) {
       }
       nested_it->second->clearCompiledFunction(&function);
     }
+#endif
+
     auto it = compiled_codes_.find(
         CompilationKey{
             function.runtime()->code(),
@@ -1032,11 +1083,29 @@ void Context::forgetCompiledFunction(CompiledFunction& function) {
     if (it != compiled_codes_.end() && it->second == &function) {
       compiled_codes_.erase(it);
     }
+#ifdef ENABLE_CODE_OBJECT_GC
+    auto owned = code_compilations_.find(function.runtime()->code());
+    if (owned != code_compilations_.end()) {
+      auto item = owned->second.find(BorrowedRef<CompiledFunction>{&function});
+      if (item != owned->second.end()) {
+        owned->second.erase(item);
+      }
+      if (owned->second.empty()) {
+        code_compilations_.erase(owned);
+      }
+    }
+#endif
   }
 }
 
 BorrowedRef<CompiledFunction> Context::lookupFunc(
     BorrowedRef<PyFunctionObject> func) {
+#ifdef ENABLE_CODE_OBJECT_GC
+  auto entry = compiled_entries_.find(func->vectorcall);
+  if (entry != compiled_entries_.end()) {
+    return entry->second;
+  }
+#endif
   BorrowedRef<CompiledFunction> current =
       lookupCode(func->func_code, func->func_builtins, func->func_globals);
   if (current != nullptr && current->vectorcallEntry() == func->vectorcall) {
@@ -1127,11 +1196,24 @@ void Context::clearForMultithreadedCompileTest() {
   }
   retired_compiled_codes_.clear();
   compiled_codes_.clear();
+#ifdef ENABLE_CODE_OBJECT_GC
+  for (auto& [_, compiles] : code_compilations_) {
+    for (auto& compiled : compiles) {
+      orphaned_compiled_codes_.push_back(
+          Ref<CompiledFunction>::create(compiled));
+    }
+  }
+  compiled_entries_.clear();
+  code_compilations_.clear();
+#else
   nested_compile_anchors_.clear();
+#endif
+#ifndef ENABLE_CODE_OBJECT_GC
   for (auto& [_, data] : nested_compile_data_) {
     data->setOuterFunc(nullptr);
     data->setCompiledFunction(nullptr);
   }
+#endif
 }
 
 std::vector<Ref<CompiledFunction>> Context::releaseFunction(
@@ -1149,9 +1231,20 @@ std::vector<Ref<CompiledFunction>> Context::releaseFunction(
   }
   std::vector<Ref<CompiledFunction>> compiled_funcs;
   if (Ref<CompiledFunction> compiled = stealFuncRegistration(func)) {
+    if constexpr (kCodeObjectGC) {
+      auto* runtime = compiled->runtime();
+      if (compiled->numFunctions() == 0 && runtime != nullptr &&
+          lookupCode(
+              runtime->code(), runtime->builtins(), runtime->globals()) !=
+              compiled) {
+        compiled->clear();
+      }
+    }
     compiled_funcs.emplace_back(std::move(compiled));
   }
+#ifndef ENABLE_CODE_OBJECT_GC
   stealNestedCompiles(func, compiled_funcs);
+#endif
   // This doesn't modify compiled_codes_, so if this is a nested function it can
   // easily be reopted later.
   return compiled_funcs;
@@ -1176,24 +1269,32 @@ Ref<CompiledFunction> Context::stealFuncRegistration(
 
 void Context::releaseFunctionCompileRefs() {
   JIT_DCHECK(PyThreadState_GetUnchecked() != nullptr, "GIL should be held");
-  UnorderedMap<vectorcallfunc, BorrowedRef<CompiledFunction>> by_entry;
-  forEachCompiledFunction([&](BorrowedRef<CompiledFunction> compiled) {
-    if (compiled->numFunctions() > 0) {
-      by_entry.emplace(compiled->vectorcallEntry(), compiled);
+  if constexpr (kCodeObjectGC) {
+    forEachCompiledFunction([](BorrowedRef<CompiledFunction> compiled) {
+      compiled->releaseFunctionRefs();
+    });
+    deopted_funcs_.clear();
+  } else {
+    UnorderedMap<vectorcallfunc, BorrowedRef<CompiledFunction>> by_entry;
+    forEachCompiledFunction([&](BorrowedRef<CompiledFunction> compiled) {
+      if (compiled->numFunctions() > 0) {
+        by_entry.emplace(compiled->vectorcallEntry(), compiled);
+      }
+    });
+    if (by_entry.empty()) {
+      return;
     }
-  });
-  if (by_entry.empty()) {
-    return;
-  }
 
-  FreeThreadedJITEntrypointGuard guard;
-  // removeFunction() can drop the last reference to a compile, which re-enters
-  // forgetCompiledFunction() and erases it from compiled_codes_. That's why
-  // the index above is built up front instead of walking compiled_codes_ here.
-  for (auto& func : getCompiledFunctions()) {
-    auto it = by_entry.find(func->vectorcall);
-    if (it != by_entry.end()) {
-      it->second->removeFunction(func);
+    FreeThreadedJITEntrypointGuard guard;
+    // removeFunction() can drop the last reference to a compile, which
+    // re-enters forgetCompiledFunction() and erases it from compiled_codes_.
+    // That's why the index above is built up front instead of walking
+    // compiled_codes_ here.
+    for (auto& func : getCompiledFunctions()) {
+      auto it = by_entry.find(func->vectorcall);
+      if (it != by_entry.end()) {
+        it->second->removeFunction(func);
+      }
     }
   }
 }
@@ -1209,6 +1310,56 @@ BorrowedRef<CompiledFunction> Context::lookupCode(
   return it == compiled_codes_.end() ? nullptr : it->second.get();
 }
 
+#ifdef ENABLE_CODE_OBJECT_GC
+void Context::retainCodeCompile(
+    BorrowedRef<PyCodeObject> code,
+    BorrowedRef<CompiledFunction> compiled) {
+  JIT_CHECK(
+      PyType_HasFeature(Py_TYPE(code), Py_TPFLAGS_HAVE_GC),
+      "Compiled code requires GC-capable code objects");
+  code_compilations_[code].insert(Ref<CompiledFunction>::create(compiled));
+  compiled_entries_.emplace(compiled->vectorcallEntry(), compiled);
+  if (!_Py_IsImmortal(code) && !PyObject_GC_IsTracked(code)) {
+    PyObject_GC_Track(code);
+  }
+}
+
+int Context::traverseCode(
+    BorrowedRef<PyCodeObject> code,
+    visitproc visit,
+    void* arg) {
+  // GC holds the GIL or has stopped the world; do not acquire JIT locks.
+  auto it = code_compilations_.find(code);
+  if (it != code_compilations_.end()) {
+    for (auto& compiled : it->second) {
+      if (isCollectableCompile(compiled)) {
+        Py_VISIT(compiled.get());
+      }
+    }
+  }
+  return 0;
+}
+
+std::vector<Ref<CompiledFunction>> Context::releaseCode(
+    BorrowedRef<PyCodeObject> code) {
+  std::vector<Ref<CompiledFunction>> released;
+  auto node = code_compilations_.extract(code);
+  if (!node.empty()) {
+    auto& compiles = node.mapped();
+    released.reserve(compiles.size());
+    while (!compiles.empty()) {
+      auto compiled = compiles.extract(compiles.begin());
+      released.push_back(std::move(compiled.value()));
+    }
+  }
+  for (auto& compiled : released) {
+    compiled->releaseFunctionRefs();
+    forgetCompiledFunction(*compiled);
+  }
+  clearFunctionEntryCache(code);
+  return released;
+}
+#else
 void Context::addNestedCompile(
     BorrowedRef<PyFunctionObject> outer,
     NestedCompileData& data,
@@ -1290,12 +1441,25 @@ void Context::stealNestedCompiles(
   nested_compile_anchors_.erase(it);
 }
 
+#endif
+
 void Context::addDeoptedFunc(
     BorrowedRef<PyFunctionObject> func,
     BorrowedRef<CompiledFunction> compiled) {
   JITCompilationLock lock;
   deopted_funcs_.emplace(func, compiled);
 }
+
+#ifdef ENABLE_CODE_OBJECT_GC
+void Context::forgetDeoptedFunction(
+    BorrowedRef<PyFunctionObject> func,
+    BorrowedRef<CompiledFunction> compiled) {
+  auto it = deopted_funcs_.find(func);
+  if (it != deopted_funcs_.end() && it->second == compiled) {
+    deopted_funcs_.erase(it);
+  }
+}
+#endif
 
 BorrowedRef<CompiledFunction> Context::removeDeoptedFunc(
     BorrowedRef<PyFunctionObject> func) {
@@ -1355,6 +1519,10 @@ Ref<CompiledFunction> Context::makeCompiledFunction(
     const CompilationKey& key,
     CompiledFunctionData&& compiled_func) {
   JIT_DCHECK(PyThreadState_GetUnchecked() != nullptr, "GIL should be held");
+#ifdef ENABLE_CODE_OBJECT_GC
+  bool immortal = kPreforkModel || _Py_IsImmortal(key.code) ||
+      (func != nullptr && _Py_IsImmortal(func));
+#else
   BorrowedRef<PyFunctionObject> outer = nullptr;
   auto outer_it = code_outer_funcs_.find(key.code);
   if (outer_it != code_outer_funcs_.end() && outer_it->second != func) {
@@ -1364,6 +1532,7 @@ Ref<CompiledFunction> Context::makeCompiledFunction(
   // kPreforkModel); otherwise they're only immortal if the owning function is.
   bool immortal = kPreforkModel || (func != nullptr && _Py_IsImmortal(func)) ||
       (outer != nullptr && _Py_IsImmortal(outer));
+#endif
   // A threaded compile deferred owning its codegen references to this
   // GIL-held publication point; own them before the code can run.
   compiled_func.transferPendingReferences();
@@ -1380,6 +1549,9 @@ Ref<CompiledFunction> Context::makeCompiledFunction(
   registerCodeOwner(compiled->data());
 
   BorrowedRef<PyCodeObject> code{key.code};
+#ifdef ENABLE_CODE_OBJECT_GC
+  retainCodeCompile(code, compiled);
+#endif
   if (hasFunctionEntryCache(code)) {
     void** indirect = findFunctionEntryCache(code);
     *indirect = compiled->staticEntry();
@@ -1398,6 +1570,7 @@ Ref<CompiledFunction> Context::makeCompiledFunction(
     finalizeFunc(func, compiled);
   }
 
+#ifndef ENABLE_CODE_OBJECT_GC
   // The nested-compile entry is what carries the compile across the gaps
   // between instances of a nested function, anchored on the function the code
   // was found in.  The compile is cached even when `func` has been renamed away
@@ -1411,6 +1584,8 @@ Ref<CompiledFunction> Context::makeCompiledFunction(
     addNestedCompile(
         nestedCompileAnchor(key.code, func), *nested_it->second, compiled);
   }
+
+#endif
 
   // If the original function changed, let waiting siblings keep the compile
   // alive by attaching to it.

@@ -1107,6 +1107,7 @@ def make(value):
     return func
 first = make(1)
 second = make(2)
+del make
 )");
   auto first = Ref<PyFunctionObject>::create(getGlobal("first"));
   auto second = Ref<PyFunctionObject>::create(getGlobal("second"));
@@ -1129,15 +1130,24 @@ second = make(2)
 #ifndef ENABLE_PREFORK_MODEL
   struct VisitState {
     CompiledFunction* expected;
-    bool found;
-  } state{initial, false};
+    size_t count;
+  } state{initial, 0};
   auto visitor = [](PyObject* obj, void* arg) {
     auto* state = static_cast<VisitState*>(arg);
-    state->found |= obj == reinterpret_cast<PyObject*>(state->expected);
+    state->count += obj == reinterpret_cast<PyObject*>(state->expected);
     return 0;
   };
+#ifdef ENABLE_CODE_OBJECT_GC
+  ASSERT_EQ(PyCode_Type.tp_traverse(second->func_code, visitor, &state), 0);
+#else
   ASSERT_EQ(Py_TYPE(second)->tp_traverse(second, visitor, &state), 0);
-  EXPECT_TRUE(state.found);
+#endif
+  EXPECT_EQ(state.count, 1);
+#ifdef ENABLE_CODE_OBJECT_GC
+  state = {replacement, 0};
+  ASSERT_EQ(PyCode_Type.tp_traverse(second->func_code, visitor, &state), 0);
+  EXPECT_EQ(state.count, 1);
+#endif
 #endif
   runCode("import cinderx.jit\ncinderx.jit.disable(deopt_all=True)\n");
   EXPECT_EQ(getContext()->deoptedCompile(second), initial);
@@ -1151,6 +1161,15 @@ second = make(2)
   EXPECT_EQ(getContext()->lookupFunc(second), replacement);
   EXPECT_EQ(initial->numFunctions(), 0);
   EXPECT_EQ(replacement->numFunctions(), 2);
+#if defined(ENABLE_CODE_OBJECT_GC) && !defined(ENABLE_PREFORK_MODEL)
+  state = {replacement, 0};
+  ASSERT_EQ(PyCode_Type.tp_traverse(second->func_code, visitor, &state), 0);
+  EXPECT_EQ(state.count, 1);
+  EXPECT_EQ(Py_REFCNT(replacement.get()), 2);
+  state = {initial, 0};
+  ASSERT_EQ(PyCode_Type.tp_traverse(second->func_code, visitor, &state), 0);
+  EXPECT_EQ(state.count, 0);
+#endif
   EXPECT_TRUE(isIntEquals(Ref<>::steal(PyObject_CallNoArgs(first)), 1));
 }
 
@@ -1256,8 +1275,13 @@ second = FunctionType(first.__code__, globals())
   preloaderManager().extract().clear();
   EXPECT_GE(PyGC_Collect(), 0);
   EXPECT_EQ(Ref<>::steal(PyObject_CallNoArgs(weakref)), Py_None);
+#ifdef ENABLE_CODE_OBJECT_GC
+  ASSERT_NE(
+      getContext()->lookupCode(key.code, key.builtins, key.globals), nullptr);
+#else
   ASSERT_EQ(
       getContext()->lookupCode(key.code, key.builtins, key.globals), nullptr);
+#endif
   EXPECT_EQ(getContext()->lookupFunc(second), initial);
   scheduleRecompile(second, initial);
   drain();

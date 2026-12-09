@@ -293,6 +293,12 @@ class CompiledFunctionOwner {
   // Notify the owner that a CompiledFunction is about to be destroyed.
   virtual void forgetCompiledFunction(CompiledFunction& function) = 0;
 
+#ifdef ENABLE_CODE_OBJECT_GC
+  virtual void forgetDeoptedFunction(
+      BorrowedRef<PyFunctionObject> func,
+      BorrowedRef<CompiledFunction> compiled) = 0;
+#endif
+
   // Unwatch a single TypeDeoptPatcher from a CompiledFunction.  The watched
   // Python type itself is left watched for any other patchers.
   virtual void unwatch(TypeDeoptPatcher* patcher) = 0;
@@ -317,12 +323,12 @@ class CompiledFunctionOwner {
 // code compiled for a Python function. The memory behind the generated native
 // code is in the CodeAllocator.
 //
-// CompiledFunction is reference counted via Python's GC. The Context holds
-// strong references via Ref<CompiledFunction>. Functions also hold references
-// via their __dict__.
+// Persistent ownership is reported by the function or code GC slots.
 class CompiledFunction {
  public:
   PyObject_HEAD
+  enum class ClearReason { kNormal, kContextFinalizing, kCodeDestroyed };
+
   // factory function to create a new CompiledFunction.
   [[nodiscard]] static Ref<CompiledFunction> create(
       CompiledFunctionData&& data,
@@ -396,11 +402,11 @@ class CompiledFunction {
   bool isProfileEntryRemoved(const ProfileLocation& location) const;
 
   // Associate a function with this CompiledFunction and set its vectorcall
-  // entry point, the function will keep the compiled code alive.
+  // entry point. Ownership is separate under CODE_OBJECT_GC.
   void addFunction(BorrowedRef<PyFunctionObject> func);
 
   // Undo addFunction().  Put the function back on the interpreter entry point
-  // and hand back the reference it owned, or null if it wasn't registered.
+  // and return a reference, or null if it was not registered.
   [[nodiscard]] Ref<CompiledFunction> stealFunction(
       BorrowedRef<PyFunctionObject> func);
 
@@ -408,7 +414,7 @@ class CompiledFunction {
   // CompiledFunction, so callers must not use it afterwards.
   void removeFunction(BorrowedRef<PyFunctionObject> func);
 
-  // Marks a dunction as being deopted
+  // Mark a function as deopted.
   void deoptFunction(BorrowedRef<PyFunctionObject> func);
 
   // Undo deoptFunction(): put an already-registered function back on the
@@ -425,14 +431,13 @@ class CompiledFunction {
   // CompiledFunction, so callers must not use it afterwards.
   void releaseDeoptedFunction(BorrowedRef<PyFunctionObject> func);
 
-  // How many functions are currently registered, i.e. how many of this object's
-  // references are owned by a function.
+  // How many functions are currently registered.
   size_t numFunctions() const {
     return num_functions_;
   }
 
-  // Hand back one reference per registered function, for tp_clear only.  See
-  // the definition for why clear() must not do this.
+  // Release function registrations. Under CODE_OBJECT_GC this also resets
+  // live vectorcall entries; legacy builds release the logical references.
   void releaseFunctionRefs();
 
   // Traverse all GC-reachable objects for the GC.
@@ -440,7 +445,7 @@ class CompiledFunction {
 
   // Clear all references held by this CompiledFunction and deopt all
   // associated functions.
-  void clear(bool context_finalizing = false);
+  void clear(ClearReason reason = ClearReason::kNormal);
 
   // Whether the data object is allocated contiguously with this object, which
   // is the case for immortal CompiledFunction objects.
@@ -468,8 +473,9 @@ class CompiledFunction {
   bool contiguous_data_{false};
   // How many functions are registered with this CompiledFunction.
   size_t num_functions_{0};
-#if Py_DEBUG
-  // Debugging helper to verify our function book keeping is correct
+#if Py_DEBUG || defined(ENABLE_CODE_OBJECT_GC)
+  // Borrowed registrations, including functions parked while the JIT is
+  // disabled.
   std::unordered_set<BorrowedRef<PyFunctionObject>> functions_;
 #endif
 };

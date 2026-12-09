@@ -163,11 +163,11 @@ def skip_if_jit(reason: str) -> Callable[[Callable[..., None]], Callable[..., No
 
 def skip_if_prefork(
     reason: str = "Behavior intentionally differs in prefork builds (e.g. compiled functions are always immortalized)",
-) -> Callable[[Callable[..., None]], Callable[..., None]]:
+) -> Callable[[_FT], _FT]:
     return passIf(cinderx.is_prefork_build(), reason)
 
 
-def skip_if_ft(reason: str) -> Callable[[Callable[..., None]], Callable[..., None]]:
+def skip_if_ft(reason: str) -> Callable[[_FT], _FT]:
     return passIf(FREE_THREADING_BUILD, reason)
 
 
@@ -196,7 +196,7 @@ def skip_if_ft_not_linux(
 
 def skip_unless_jit(
     reason: str,
-) -> Callable[[Callable[..., None]], Callable[..., None]]:
+) -> Callable[[_FT], _FT]:
     return passUnless(cinderx.jit.is_enabled(), reason)
 
 

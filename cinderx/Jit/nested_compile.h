@@ -13,6 +13,7 @@
 
 namespace cinderx::jit {
 
+#ifndef ENABLE_CODE_OBJECT_GC
 class NestedCompileData {
  public:
   NestedCompileData(
@@ -69,11 +70,7 @@ class NestedCompileData {
     outer_func_ = outer;
   }
 
-  // This is an OWNING reference.  It is what keeps a nested function's compiled
-  // code alive across the window where no function object is using it, so that
-  // the next instance of the nested function reuses the same compile instead of
-  // recompiling.  The reference lasts until the code object dies and the JIT
-  // drops this entry (see Context::eraseNestedCompileData).
+  // Hold the nested compile's logical reference until the code dies.
   void setCompiledFunction(BorrowedRef<CompiledFunction> compiled) {
     Py_XINCREF(compiled.get());
     CompiledFunction* old =
@@ -144,5 +141,7 @@ inline bool nestedCompileDataMatches(
            data.code()->co_qualname &&
        ftAtomicLoadPtrAcquire(func->func_module) == data.moduleName());
 }
+
+#endif
 
 }; // namespace cinderx::jit

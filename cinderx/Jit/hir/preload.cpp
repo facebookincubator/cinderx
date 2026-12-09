@@ -429,6 +429,7 @@ std::optional<PreloadedImport> makePreloadedImport(
 
 } // namespace
 
+#ifndef ENABLE_CODE_OBJECT_GC
 namespace {
 
 void registerNestedCompileData(
@@ -466,6 +467,8 @@ void registerNestedCompileData(
 }
 
 } // namespace
+
+#endif
 
 std::string PreloadUnit::name() const {
   return codeFullname(module, BorrowedRef<PyCodeObject>{key.code});
@@ -761,8 +764,12 @@ BorrowedRef<> Preloader::constArg(BytecodeInstruction& bc_instr) const {
   return PyTuple_GET_ITEM(code_->co_consts, bc_instr.oparg());
 }
 
-bool Preloader::preload(BorrowedRef<> module, bool register_code) {
+bool Preloader::preload(
+    [[maybe_unused]] BorrowedRef<> module,
+    [[maybe_unused]] bool register_code) {
+#ifndef ENABLE_CODE_OBJECT_GC
   registerNestedCompileData(module, code_, register_code);
+#endif
 
   // Precompute UTF-8 names from co_names for use during HIR building without
   // GIL.

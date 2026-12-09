@@ -231,6 +231,11 @@ class Context : public IJitContext, public CompiledFunctionOwner {
    * Remove the specified code object from the known compiled codes.
    */
   void forgetCompiledFunction(CompiledFunction& function) override;
+#ifdef ENABLE_CODE_OBJECT_GC
+  void forgetDeoptedFunction(
+      BorrowedRef<PyFunctionObject> func,
+      BorrowedRef<CompiledFunction> compiled) override;
+#endif
   /*
    * Look up the compiled function object for a given Python function object.
    */
@@ -310,6 +315,11 @@ class Context : public IJitContext, public CompiledFunctionOwner {
    */
   void releaseFunctionCompileRefs();
 
+#ifdef ENABLE_CODE_OBJECT_GC
+  int traverseCode(BorrowedRef<PyCodeObject> code, visitproc visit, void* arg);
+  [[nodiscard]] std::vector<Ref<CompiledFunction>> releaseCode(
+      BorrowedRef<PyCodeObject> code);
+#else
   /*
    * Have `data` hold `compiled` on behalf of a nested function, and have
    * `outer` - the function the nested code was found in - report that reference
@@ -359,6 +369,9 @@ class Context : public IJitContext, public CompiledFunctionOwner {
     return !nested_compile_anchors_.empty();
   }
 
+#endif
+
+#ifndef ENABLE_CODE_OBJECT_GC
   NestedCompileData* getOrCreateNestedCompileData(
       BorrowedRef<> module_name,
       BorrowedRef<PyCodeObject> code,
@@ -374,6 +387,8 @@ class Context : public IJitContext, public CompiledFunctionOwner {
    * entry is created.
    */
   void refreshNestedCompileData(ModuleState& state);
+
+#endif
 
   // Methods moved from Runtime class
 
@@ -601,6 +616,7 @@ class Context : public IJitContext, public CompiledFunctionOwner {
   void relinkAndDetachStaleCode(
       const std::vector<CompiledFunctionData*>& freed);
 
+#ifndef ENABLE_CODE_OBJECT_GC
   // Map of all code objects to the functions that they were found in.
   // Needed for printing the name of the code object and for preloading.
   UnorderedMap<BorrowedRef<PyCodeObject>, BorrowedRef<PyFunctionObject>>&
@@ -616,6 +632,7 @@ class Context : public IJitContext, public CompiledFunctionOwner {
   outerFuncNestedCodes() {
     return outer_func_nested_codes_;
   }
+#endif
 
 #ifdef ENABLE_PREFORK_MODEL
   ContextStableStorage stable_storage_;
@@ -705,12 +722,20 @@ class Context : public IJitContext, public CompiledFunctionOwner {
 
   template <typename F>
   void forEachCompiledFunction(F&& visit) {
+#ifdef ENABLE_CODE_OBJECT_GC
+    for (auto& [_, compiles] : code_compilations_) {
+      for (auto& compiled : compiles) {
+        visit(BorrowedRef<CompiledFunction>{compiled});
+      }
+    }
+#else
     for (auto& [_, compiled] : compiled_codes_) {
       visit(compiled);
     }
     for (auto& [_, compiled] : retired_compiled_codes_) {
       visit(compiled);
     }
+#endif
   }
 
   /* Deopts a function but doesn't touch deopted_funcs_. */
@@ -723,10 +748,13 @@ class Context : public IJitContext, public CompiledFunctionOwner {
   Ref<CompiledFunction> stealFuncRegistration(
       BorrowedRef<PyFunctionObject> func);
 
+#ifndef ENABLE_CODE_OBJECT_GC
   /* Steal the nested compiles that `outer` is the anchor for. */
   void stealNestedCompiles(
       BorrowedRef<PyFunctionObject> outer,
       std::vector<Ref<CompiledFunction>>& funcs);
+
+#endif
 
 #ifndef ENABLE_PREFORK_MODEL
   InlineCacheStats getAndClearInlineCacheStats(InlineCacheSite::Kind kind);
@@ -750,6 +778,20 @@ class Context : public IJitContext, public CompiledFunctionOwner {
   UnorderedMap<BorrowedRef<PyFunctionObject>, BorrowedRef<CompiledFunction>>
       deopted_funcs_;
 
+#ifdef ENABLE_CODE_OBJECT_GC
+  // Each code object owns one reference per distinct CompiledFunction,
+  // reported once by its GC slots.
+  using CodeCompilations = UnorderedSet<
+      Ref<CompiledFunction>,
+      RefHasher<CompiledFunction>,
+      std::equal_to<>>;
+  UnorderedMap<BorrowedRef<PyCodeObject>, CodeCompilations> code_compilations_;
+  UnorderedMap<vectorcallfunc, BorrowedRef<CompiledFunction>> compiled_entries_;
+
+  void retainCodeCompile(
+      BorrowedRef<PyCodeObject> code,
+      BorrowedRef<CompiledFunction> compiled);
+#else
   /*
    * Index from an outer function to the nested-compile entries whose references
    * it reports to the garbage collector.  See addNestedCompile() for why that
@@ -760,6 +802,8 @@ class Context : public IJitContext, public CompiledFunctionOwner {
    */
   UnorderedMap<BorrowedRef<PyFunctionObject>, std::vector<NestedCompileData*>>
       nested_compile_anchors_;
+
+#endif
 
   /*
    * Compilations that are currently active, with compilation origins so fork
@@ -800,6 +844,7 @@ class Context : public IJitContext, public CompiledFunctionOwner {
 
   std::atomic_size_t total_compile_time_ms_;
 
+#ifndef ENABLE_CODE_OBJECT_GC
   // Map of all code objects to the functions that they were found in.
   UnorderedMap<BorrowedRef<PyCodeObject>, BorrowedRef<PyFunctionObject>>
       code_outer_funcs_;
@@ -818,6 +863,7 @@ class Context : public IJitContext, public CompiledFunctionOwner {
 
   UnorderedMap<BorrowedRef<PyCodeObject>, std::unique_ptr<NestedCompileData>>
       nested_compile_data_;
+#endif
 
   std::unordered_multimap<OwnedCompilationKey, Ref<CompiledFunctionData>>
       deferred_compiled_data_;

@@ -454,6 +454,11 @@ Ref<> makeFrameReifier([[maybe_unused]] BorrowedRef<PyCodeObject> code) {
     throw std::runtime_error(
         fmt::format("failed to make reifier {}", codeQualname(code)));
   }
+  if constexpr (kCodeObjectGC) {
+    if (!PyObject_GC_IsTracked(reifier)) {
+      PyObject_GC_Track(reifier);
+    }
+  }
   return Ref<>::steal(reifier);
 #else
   return nullptr;

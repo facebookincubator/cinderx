@@ -21,10 +21,12 @@ class IJitContext {
   virtual CodeRuntime* lookupCodeRuntime(
       BorrowedRef<PyFunctionObject> func) = 0;
 
+#ifndef ENABLE_CODE_OBJECT_GC
   virtual NestedCompileData* getOrCreateNestedCompileData(
       BorrowedRef<> module_name,
       BorrowedRef<PyCodeObject> code,
       JitEligibility eligibility) = 0;
+#endif
 };
 
 } // namespace cinderx::jit

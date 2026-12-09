@@ -6,6 +6,7 @@
 
 namespace cinderx::jit {
 
+#ifndef ENABLE_CODE_OBJECT_GC
 void publishNestedCompileData(NestedCompileData* data) {
   // Some code objects can't carry extra data at all, e.g. the read-only ones
   // in 3.14+.  They just miss out on the fast path.
@@ -26,5 +27,7 @@ NestedCompileData* nestedCompileData(BorrowedRef<PyCodeObject> code) {
                           : static_cast<NestedCompileData*>(
                                 Ci_code_extra_get_nested_compile_data(extra));
 }
+
+#endif
 
 } // namespace cinderx::jit

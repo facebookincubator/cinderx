@@ -65,7 +65,9 @@ int compiledfunc_clear(PyObject* self) {
   // Break the function <-> CompiledFunction cycle from this side as well: the
   // functions themselves may already have been cleared, and so may no longer be
   // able to find their way back here to release what they own.
-  cf->releaseFunctionRefs();
+  if constexpr (!kCodeObjectGC) {
+    cf->releaseFunctionRefs();
+  }
   cf->clear();
   return 0;
 }
@@ -567,12 +569,14 @@ void CompiledFunction::patchRegisterEntryForDeopt() {
 void CompiledFunction::addFunction(BorrowedRef<PyFunctionObject> func) {
   // The vectorcall entry point is the marker that this function is
   // currently this compiled function.
-#if Py_DEBUG
+#if Py_DEBUG || defined(ENABLE_CODE_OBJECT_GC)
   JIT_DCHECK(!functions_.contains(func), "no duplicates");
   functions_.insert(func.get());
 #endif
   num_functions_++;
-  Py_INCREF(this);
+  if constexpr (!kCodeObjectGC) {
+    Py_INCREF(this);
+  }
   setVectorcall(func, vectorcallEntry());
 }
 
@@ -581,35 +585,44 @@ Ref<CompiledFunction> CompiledFunction::stealFunction(
   if (num_functions_ == 0 || func->vectorcall != vectorcallEntry()) {
     return nullptr;
   }
-#if Py_DEBUG
+#if Py_DEBUG || defined(ENABLE_CODE_OBJECT_GC)
   JIT_DCHECK(functions_.contains(func), "should be registered");
   functions_.erase(func.get());
 #endif
   num_functions_--;
   patchRegisterEntryForDeopt();
   setVectorcall(func, getInterpretedVectorcall(func));
-  return Ref<CompiledFunction>::steal(this);
+  if constexpr (kCodeObjectGC) {
+    return Ref<CompiledFunction>::create(this);
+  } else {
+    return Ref<CompiledFunction>::steal(this);
+  }
 }
 
 void CompiledFunction::removeFunction(BorrowedRef<PyFunctionObject> func) {
-  // This may be the last reference, so nothing may touch the object after
-  // this point.
-  stealFunction(func).reset();
+  if constexpr (kCodeObjectGC) {
+    auto registration = stealFunction(func);
+    if (registration != nullptr && num_functions_ == 0) {
+      clear();
+    }
+  } else {
+    // This may be the last reference, so nothing may touch the object after
+    // this point.
+    stealFunction(func).reset();
+  }
 }
 
 void CompiledFunction::deoptFunction(BorrowedRef<PyFunctionObject> func) {
-#if Py_DEBUG
+#if Py_DEBUG || defined(ENABLE_CODE_OBJECT_GC)
   JIT_DCHECK(functions_.contains(func), "should be registered");
 #endif
-  // No refcount change: the function keeps the reference it took in
-  // addFunction(), which is what holds this compile together while the JIT is
-  // disabled and nothing is running it.
+  // Preserve the registration while the function is parked.
   patchRegisterEntryForDeopt();
   setVectorcall(func, getInterpretedVectorcall(func));
 }
 
 void CompiledFunction::reoptFunction(BorrowedRef<PyFunctionObject> func) {
-#if Py_DEBUG
+#if Py_DEBUG || defined(ENABLE_CODE_OBJECT_GC)
   JIT_DCHECK(functions_.contains(func), "should be registered");
 #endif
   JIT_DCHECK(num_functions_ > 0, "reopting an unregistered function");
@@ -622,19 +635,30 @@ Ref<CompiledFunction> CompiledFunction::stealDeoptedFunction(
     // releaseFunctionRefs() already handed every registration back.
     return nullptr;
   }
-#if Py_DEBUG
+#if Py_DEBUG || defined(ENABLE_CODE_OBJECT_GC)
   JIT_DCHECK(functions_.contains(func), "should be registered");
   functions_.erase(func.get());
 #endif
   num_functions_--;
-  return Ref<CompiledFunction>::steal(this);
+  if constexpr (kCodeObjectGC) {
+    return Ref<CompiledFunction>::create(this);
+  } else {
+    return Ref<CompiledFunction>::steal(this);
+  }
 }
 
 void CompiledFunction::releaseDeoptedFunction(
     BorrowedRef<PyFunctionObject> func) {
-  // This may be the last reference, so nothing may touch the object after
-  // this point.
-  stealDeoptedFunction(func).reset();
+  if constexpr (kCodeObjectGC) {
+    auto registration = stealDeoptedFunction(func);
+    if (registration != nullptr && num_functions_ == 0) {
+      clear();
+    }
+  } else {
+    // This may be the last reference, so nothing may touch the object after
+    // this point.
+    stealDeoptedFunction(func).reset();
+  }
 }
 
 int CompiledFunction::traverse(visitproc visit, void* arg) {
@@ -672,10 +696,16 @@ int CompiledFunction::traverse(visitproc visit, void* arg) {
   return 0;
 }
 
-void CompiledFunction::clear(bool context_finalizing) {
+void CompiledFunction::clear(ClearReason reason) {
+  bool context_finalizing = reason == ClearReason::kContextFinalizing;
   FreeThreadedJITEntrypointGuard guard;
   if (owner_ == nullptr) {
     return;
+  }
+  Ref<CompiledFunction> self;
+  if constexpr (kCodeObjectGC) {
+    self = Py_REFCNT(this) > 0 ? Ref<CompiledFunction>::create(this) : nullptr;
+    releaseFunctionRefs();
   }
 
   // Divert any patched JIT-to-JIT callers away from this (now superseded) code
@@ -714,8 +744,8 @@ void CompiledFunction::clear(bool context_finalizing) {
   }
 
   bool deferred = false;
-  if (!context_finalizing && owner != nullptr && data_ != nullptr &&
-      data_->runtime != nullptr) {
+  if (!contiguous_data_ && reason == ClearReason::kNormal && owner != nullptr &&
+      data_ != nullptr && data_->runtime != nullptr) {
     deferred = data_->defer();
   }
 
@@ -729,6 +759,18 @@ void CompiledFunction::clear(bool context_finalizing) {
 }
 
 void CompiledFunction::releaseFunctionRefs() {
+#ifdef ENABLE_CODE_OBJECT_GC
+  for (BorrowedRef<PyFunctionObject> func : functions_) {
+    if (owner_ != nullptr) {
+      owner_->forgetDeoptedFunction(func, this);
+    }
+    if (func->vectorcall == vectorcallEntry()) {
+      setVectorcall(func, getInterpretedVectorcall(func));
+    }
+  }
+  functions_.clear();
+  num_functions_ = 0;
+#else
   // Only for tp_clear: the collector has decided this compile is cyclic
   // garbage, so every function still using it is garbage too and none of them
   // will come back through removeFunction().
@@ -749,6 +791,7 @@ void CompiledFunction::releaseFunctionRefs() {
   for (size_t i = 0; i < count; i++) {
     Py_DECREF(this);
   }
+#endif
 }
 
 } // namespace cinderx::jit
