@@ -419,7 +419,8 @@ class LIRGenerator {
       PyObject* executable,
       bool executable_immortal,
       std::optional<destructor> exec_dtor,
-      Instruction* callee_frame = nullptr);
+      Instruction* callee_frame = nullptr,
+      BorrowedRef<PyCodeObject> freevars_code = nullptr);
   void emitInlineUnlinkLeafFrame(
       BasicBlockBuilder& bbb,
       bool is_generator,
@@ -427,7 +428,14 @@ class LIRGenerator {
       PyObject* executable,
       bool executable_immortal,
       std::optional<destructor> exec_dtor,
-      Instruction* callee_frame = nullptr);
+      Instruction* callee_frame = nullptr,
+      BorrowedRef<PyCodeObject> freevars_code = nullptr);
+  // Release the free variable cells of an unlinked inlined frame running
+  // `code`.
+  void emitClearFrameFreevars(
+      BasicBlockBuilder& bbb,
+      Instruction* frame,
+      BorrowedRef<PyCodeObject> code);
   void emitInlineUnlinkFastFrame(
       BasicBlockBuilder& bbb,
       bool is_generator,
@@ -435,7 +443,8 @@ class LIRGenerator {
       PyObject* executable,
       bool executable_immortal,
       std::optional<destructor> exec_dtor,
-      Instruction* callee_frame = nullptr);
+      Instruction* callee_frame = nullptr,
+      BorrowedRef<PyCodeObject> freevars_code = nullptr);
 
   void emitExceptionCheck(
       const jit::hir::DeoptBase& i,

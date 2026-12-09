@@ -6033,13 +6033,11 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         }
 
 #ifdef ENABLE_LIGHTWEIGHT_FRAMES
-        // Inlined callees with free variables never run InitFrameCellVars
-        // (it targets the function frame, which here is the caller's), so
-        // their frame's cell slots would be left holding stack garbage.
-        // EndInlinedFunction's unlink and deopt materialization both read
-        // those slots assuming valid cells or NULL, so zero them. (Without
-        // lightweight frames the plan above already zeroes all localsplus
-        // slots.)
+        // The callee's InitFrameCellVars fills its frame's cell slots, but
+        // until it runs they would hold stack garbage. EndInlinedFunction's
+        // unlink and deopt materialization both read those slots assuming
+        // valid cells or NULL, so zero them. (Without lightweight frames the
+        // plan above already zeroes all localsplus slots.)
         if (code->co_nfreevars > 0) {
           int free_offset = code->co_nlocalsplus - code->co_nfreevars;
           bbb.annotateNext("Zero inlined frame cells");
@@ -6088,14 +6086,12 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
             ? bbb.appendInstr(
                   OutVReg{}, Opcode::kMove, instr.matchingBegin()->func().get())
             : nullptr;
-        // An inlined frame never owns cell references (cells flow through
-        // HIR registers; deopt materialization installs owned cells itself
-        // and the fast unlink below delegates to the full unlink for
-        // materialized frames), so always use the fast unlink even when the
-        // callee has free variables. The full unlink would clear cell slots
-        // the inlined body never initialized, and on 3.14+ it would also
-        // misinterpret the frame's raw function/executable pointers as
-        // stack references.
+        // The callee's InitFrameCellVars stores owned references to its
+        // closure cells in the frame. The fast unlink releases them itself
+        // (or delegates to the full unlink for materialized frames), so use
+        // it even when the callee has free variables: on 3.14+ the full
+        // unlink would misinterpret the frame's raw function/executable
+        // pointers as stack references.
         emitUnlinkFrame(
             bbb,
             /*has_freevars=*/false,
@@ -6104,7 +6100,8 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
             executable,
             instr.matchingBegin()->executableImmortal(),
             exec_dtor,
-            callee_frame);
+            callee_frame,
+            code);
         break;
       }
       case hir::Opcode::kIsCompactLong: {
@@ -7045,7 +7042,8 @@ void LIRGenerator::emitUnlinkFrame(
     PyObject* executable,
     bool executable_immortal,
     std::optional<destructor> exec_dtor,
-    Instruction* callee_frame) {
+    Instruction* callee_frame,
+    BorrowedRef<PyCodeObject> freevars_code) {
   if (has_freevars) {
     emitAnnotation(bbb.curBlock(), "Unlink frame");
     bbb.appendInvokeInstruction(rt::unlinkFrame, env_->asm_tstate);
@@ -7057,7 +7055,8 @@ void LIRGenerator::emitUnlinkFrame(
         executable,
         executable_immortal,
         exec_dtor,
-        callee_frame);
+        callee_frame,
+        freevars_code);
   } else {
     emitInlineUnlinkFastFrame(
         bbb,
@@ -7066,7 +7065,58 @@ void LIRGenerator::emitUnlinkFrame(
         executable,
         executable_immortal,
         exec_dtor,
-        callee_frame);
+        callee_frame,
+        freevars_code);
+  }
+}
+
+void LIRGenerator::emitClearFrameFreevars(
+    BasicBlockBuilder& bbb,
+    Instruction* frame,
+    BorrowedRef<PyCodeObject> code) {
+  if (code == nullptr || code->co_nfreevars == 0) {
+    return;
+  }
+  emitAnnotation(bbb.curBlock(), "Clear frame free variables");
+#if PY_VERSION_HEX >= 0x030E0000
+  const auto null_bits = std::bit_cast<uint64_t>(PyStackRef_NULL);
+#else
+  constexpr uint64_t null_bits = 0;
+#endif
+  Instruction* null_reg =
+      bbb.appendInstr(OutVReg{DataType::k64bit}, Opcode::kMove, Imm{null_bits});
+  int free_offset = code->co_nlocalsplus - code->co_nfreevars;
+  for (int idx = 0; idx < code->co_nfreevars; ++idx) {
+    auto offset = static_cast<int32_t>(
+        offsetof(_PyInterpreterFrame, localsplus) +
+        (free_offset + idx) * kPointerSize);
+    Instruction* cell =
+        bbb.appendInstr(OutVReg{}, Opcode::kLoad, Ind{frame, offset});
+    // Like Ci_STACK_CLEAR(), clear the slot before releasing the cell.
+    bbb.appendInstr(OutInd{frame, offset}, Opcode::kStore, null_reg);
+#if PY_VERSION_HEX >= 0x030E0000
+    // As in PyStackRef_CLOSE(), a stack reference with Py_TAG_REFCNT set (null,
+    // deferred or immortal) doesn't own a reference.
+    static_assert(Py_TAG_REFCNT == 1);
+    BasicBlock* done = bbb.allocateBlock();
+    bbb.appendBranch(
+        Opcode::kBranchBitSet, done, cell, Imm{0, DataType::k8bit});
+    bbb.appendBlock(bbb.allocateBlock());
+    makeDecref(
+        bbb,
+        cell,
+        nullptr,
+        std::optional<destructor>(PyCell_Type.tp_dealloc),
+        /*xdecref=*/false);
+    bbb.appendBlock(done);
+#else
+    makeDecref(
+        bbb,
+        cell,
+        nullptr,
+        std::optional<destructor>(PyCell_Type.tp_dealloc),
+        /*xdecref=*/true);
+#endif
   }
 }
 
@@ -7077,7 +7127,8 @@ void LIRGenerator::emitInlineUnlinkLeafFrame(
     PyObject* executable,
     bool executable_immortal,
     std::optional<destructor> exec_dtor,
-    Instruction* callee_frame) {
+    Instruction* callee_frame,
+    BorrowedRef<PyCodeObject> freevars_code) {
   CurrentFrameAccessor cfa = makeCurrentFrameAccessor(bbb);
   Instruction* frame = callee_frame != nullptr ? callee_frame : cfa.load();
 
@@ -7089,6 +7140,7 @@ void LIRGenerator::emitInlineUnlinkLeafFrame(
           static_cast<int32_t>(offsetof(_PyInterpreterFrame, previous))});
 
   cfa.store(prev);
+  emitClearFrameFreevars(bbb, frame, freevars_code);
 
   if (is_generator && func_reg != nullptr) {
     makeDecref(
@@ -7112,7 +7164,8 @@ void LIRGenerator::emitInlineUnlinkFastFrame(
     PyObject* executable,
     bool executable_immortal,
     std::optional<destructor> exec_dtor,
-    Instruction* callee_frame) {
+    Instruction* callee_frame,
+    BorrowedRef<PyCodeObject> freevars_code) {
   CurrentFrameAccessor cfa = makeCurrentFrameAccessor(bbb);
   Instruction* frame = callee_frame != nullptr ? callee_frame : cfa.load();
 
@@ -7163,6 +7216,7 @@ void LIRGenerator::emitInlineUnlinkFastFrame(
           static_cast<int32_t>(offsetof(_PyInterpreterFrame, previous))});
 
   cfa.store(prev);
+  emitClearFrameFreevars(bbb, frame, freevars_code);
 
   if (is_generator && func_reg != nullptr) {
     emitAnnotation(bbb.curBlock(), "Decref function");

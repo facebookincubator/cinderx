@@ -30,6 +30,13 @@ def firstlineno(func):
     return func.__code__.co_firstlineno
 
 
+def first_closure_cell(func: object) -> types.CellType:
+    assert isinstance(func, types.FunctionType)
+    closure = func.__closure__
+    assert closure is not None
+    return closure[0]
+
+
 @failUnlessJITCompiled
 def func_to_be_inlined(x, y):
     return x + y
@@ -261,6 +268,24 @@ def make_counter():
 
 def top_calling_counter():
     return saved_counter() + saved_counter()
+
+
+saved_frame_peeker = None
+
+
+@failUnlessJITCompiled
+def make_frame_peeker():
+    x = 100
+
+    def peek():
+        return sys._getframe() if x else None
+
+    global saved_frame_peeker
+    saved_frame_peeker = peek
+
+
+def top_calling_frame_peeker():
+    return saved_frame_peeker()
 
 
 @failUnlessJITCompiled
@@ -1316,6 +1341,40 @@ class InlinedFunctionTests(unittest.TestCase):
         self.assertTrue(cinderx.jit.is_jit_compiled(top_calling_counter))
         self.assertEqual(top_calling_counter(), 3)
         self.assertEqual(cinderx.jit.get_num_inlined_functions(top_calling_counter), 2)
+
+    @jit_suppress
+    def test_freevar_callee_releases_frame_cells(self) -> None:
+        # Each inlined frame holds its own reference to the closure cells;
+        # unlinking the frame must release it.
+        make_adder()
+        cinderx.jit.force_uncompile(top_calling_adder)
+        cinderx.jit.force_compile(top_calling_adder)
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(top_calling_adder), 2)
+        cell = first_closure_cell(saved_adder)
+        top_calling_adder()
+        before = sys.getrefcount(cell)
+        for _ in range(100):
+            top_calling_adder()
+        self.assertEqual(sys.getrefcount(cell), before)
+
+    @jit_suppress
+    def test_freevar_callee_escaped_frame_keeps_cells(self) -> None:
+        # A materialized inlined frame that outlives the call keeps the free
+        # variable alive, and the cell is released along with the frame.
+        make_frame_peeker()
+        cinderx.jit.force_uncompile(top_calling_frame_peeker)
+        cinderx.jit.force_compile(top_calling_frame_peeker)
+        self.assertEqual(
+            cinderx.jit.get_num_inlined_functions(top_calling_frame_peeker), 1
+        )
+        cell = first_closure_cell(saved_frame_peeker)
+        top_calling_frame_peeker()
+        before = sys.getrefcount(cell)
+        for _ in range(100):
+            frame = top_calling_frame_peeker()
+            self.assertEqual(frame.f_locals["x"], 100)
+            del frame
+        self.assertEqual(sys.getrefcount(cell), before)
 
     @jit_suppress
     def test_inlining_callee_without_reachable_return(self) -> None:
