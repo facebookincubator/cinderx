@@ -1519,7 +1519,8 @@ bool multithread_compile_units_preloaded(
 std::vector<BorrowedRef<PyCodeObject>> findNestedCodes(
     ModuleState& state,
     BorrowedRef<> module,
-    BorrowedRef<> root_consts);
+    BorrowedRef<> root_consts,
+    bool traverse_ineligible = false);
 bool trackNestedCode(
     Context* ctx,
     ModuleState& state,
@@ -1621,7 +1622,7 @@ std::vector<hir::PreloadUnit> discoverCompilationUnits(
     if (hasNestedCode(code)) {
       BorrowedRef<> module{ftAtomicLoadPtrAcquire(func->func_module)};
       for (BorrowedRef<PyCodeObject> nested :
-           findNestedCodes(mod_state, module, code->co_consts)) {
+           findNestedCodes(mod_state, module, code->co_consts, true)) {
         trackNestedCode(jitCtx(mod_state), mod_state, func, module, nested);
         add(CompilationKey{nested, func->func_builtins, func->func_globals},
             func);
@@ -1800,7 +1801,8 @@ bool compile_all(ModuleState& mod_state, size_t workers = 0) {
 std::vector<BorrowedRef<PyCodeObject>> findNestedCodes(
     ModuleState& state,
     BorrowedRef<> module,
-    BorrowedRef<> root_consts) {
+    BorrowedRef<> root_consts,
+    bool traverse_ineligible) {
   std::queue<PyObject*> consts_tuples;
   UnorderedSet<PyCodeObject*> visited;
   std::vector<BorrowedRef<PyCodeObject>> result;
@@ -1812,15 +1814,18 @@ std::vector<BorrowedRef<PyCodeObject>> findNestedCodes(
 
     for (size_t i = 0, size = PyTuple_GET_SIZE(consts); i < size; ++i) {
       BorrowedRef<PyCodeObject> code = PyTuple_GET_ITEM(consts, i);
-      if (!PyCode_Check(code) || !visited.insert(code).second ||
-          code->co_qualname == nullptr ||
-          getCompilationEligibility(state, module, code) ==
-              JitEligibility::Ineligible) {
+      if (!PyCode_Check(code) || !visited.insert(code).second) {
         continue;
       }
-
-      result.emplace_back(code);
-      consts_tuples.emplace(code->co_consts);
+      bool eligible = code->co_qualname != nullptr &&
+          getCompilationEligibility(state, module, code) !=
+              JitEligibility::Ineligible;
+      if (eligible || traverse_ineligible) {
+        consts_tuples.emplace(code->co_consts);
+      }
+      if (eligible) {
+        result.emplace_back(code);
+      }
     }
   }
 
