@@ -146,6 +146,14 @@ If you run the test with `CINDERX_JIT_DUMP_ASM=1` you can see the assembly
 dumped along with the HIR to understand what the compiled code looks like and
 what the underlying issue is.
 
+## Skipping Tests
+
+For Python tests in `PythonLib/test_cinderx`, prefer using the `passIf` and
+`passUnless` decorators from `cinderx/test_support.py` to skip tests.
+
+For C++ tests in `RuntimeTests/`, prefer using the `SKIP` macro from
+`RuntimeTests/fixtures.h`.
+
 ## Code style
 
 See `Internal/docs/style.md`.
