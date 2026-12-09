@@ -4,6 +4,7 @@
 import ast
 import math
 import sys
+from unittest import skipUnless
 
 from cinderx.compiler.flow_graph_optimizer import (
     _common_constant_oparg,
@@ -467,6 +468,25 @@ class AstOptimizerTests(CompilerTest):
             ).value,
             "10",
         )
+
+    @skipUnless(hasattr(ast, "Coalesce"), "requires the None coalescing operator")
+    def test_none_coalescing(self) -> None:
+        for expr, non_none, none in (
+            ("a ?? b() ?? c()", 0, 3),
+            ("1 if a ?? b() else 2", 2, 1),
+        ):
+            with self.subTest(expr=expr):
+                source = f"def f(a, b, c):\n    return {expr}\n"
+                compiled = self.compile(source)
+                self.assertEqual(
+                    self.find_code(compiled, "f").co_code,
+                    self.find_code(compile(source, "", "exec"), "f").co_code,
+                )
+                namespace = {}
+                exec(compiled, namespace)
+                f = namespace["f"]
+                self.assertEqual(f(0, self.fail, self.fail), non_none)
+                self.assertEqual(f(None, lambda: 3, self.fail), none)
 
     def test_empty_tuple_load_common_constant(self) -> None:
         # The empty tuple was added to the LOAD_COMMON_CONSTANT table in 3.16

@@ -914,7 +914,7 @@ class CodeGenerator(ASTVisitor):
                 # Compile to remove not operation
                 self.compileJumpIf(test.operand, next, not is_if_true)
                 return
-        elif isinstance(test, ast.BoolOp):
+        elif isinstance(test, ast.BoolOp) and type(test.op) in (ast.And, ast.Or):
             is_or = isinstance(test.op, ast.Or)
             skip_jump = next
             if is_if_true != is_or:
@@ -5884,8 +5884,11 @@ class CodeGenerator314(CodeGenerator312):
     def visitBoolOp(self, node: ast.BoolOp) -> None:
         if type(node.op) is ast.And:
             jumpi = "JUMP_IF_FALSE"
-        else:
+        elif type(node.op) is ast.Or:
             jumpi = "JUMP_IF_TRUE"
+        else:
+            assert type(node.op) is getattr(ast, "Coalesce", None)
+            jumpi = "JUMP_IF_NOT_NONE"
         end = self.newBlock()
         for value in node.values[:-1]:
             self.visit(value)

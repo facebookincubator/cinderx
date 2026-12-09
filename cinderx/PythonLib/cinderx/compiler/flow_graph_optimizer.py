@@ -1233,9 +1233,22 @@ class FlowGraphOptimizer316(FlowGraphOptimizer314):
         ):
             self.fold_constant_seq_into_load_const(block, instr_index)
 
+    def opt_jump_if_not_none(
+        self: FlowGraphOptimizer,
+        instr_index: int,
+        instr: Instruction,
+        next_instr: Instruction | None,
+        target: Instruction | None,
+        block: Block,
+    ) -> int | None:
+        assert target is not None
+        if target.opname in ("JUMP", "JUMP_IF_NOT_NONE"):
+            return instr_index + self.jump_thread(block, instr, target, instr.opname)
+
     handlers: dict[str, Handler] = {
         **FlowGraphOptimizer314.handlers,
         "CALL_INTRINSIC_1": optimize_call_intrinsic_1,
+        "JUMP_IF_NOT_NONE": opt_jump_if_not_none,
         "LIST_APPEND": optimize_list_append_set_add,
         "SET_ADD": optimize_list_append_set_add,
     }

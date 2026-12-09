@@ -2609,20 +2609,20 @@ class PyFlowGraph314(PyFlowGraph312):
     def convert_pseudo_conditional_jumps(self) -> None:
         for block in self.getBlocksInOrder():
             for i, inst in enumerate(block.insts):
-                if inst.opname == "JUMP_IF_FALSE" or inst.opname == "JUMP_IF_TRUE":
-                    inst.opname = (
-                        "POP_JUMP_IF_FALSE"
-                        if inst.opname == "JUMP_IF_FALSE"
-                        else "POP_JUMP_IF_TRUE"
-                    )
-                    block.insts[i:i] = [
+                if inst.opname in ("JUMP_IF_FALSE", "JUMP_IF_TRUE", "JUMP_IF_NOT_NONE"):
+                    inst.opname = "POP_" + inst.opname
+                    prefix = [
                         Instruction(
                             "COPY", 1, 1, inst.loc, exc_handler=inst.exc_handler
-                        ),
-                        Instruction(
-                            "TO_BOOL", 0, 0, inst.loc, exc_handler=inst.exc_handler
-                        ),
+                        )
                     ]
+                    if inst.opname != "POP_JUMP_IF_NOT_NONE":
+                        prefix.append(
+                            Instruction(
+                                "TO_BOOL", 0, 0, inst.loc, exc_handler=inst.exc_handler
+                            )
+                        )
+                    block.insts[i:i] = prefix
 
     def unlink_unreachable_basic_blocks(self, reachable_blocks: set[int]) -> None:
         for block in self.ordered_blocks:
