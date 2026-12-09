@@ -4,6 +4,7 @@
 import ast
 import math
 import sys
+from types import FrameType
 from unittest import skipUnless
 
 from cinderx.compiler.flow_graph_optimizer import (
@@ -507,6 +508,30 @@ class AstOptimizerTests(CompilerTest):
             self.assertInGraph(graph, "CALL_INTRINSIC_1")
         else:
             self.assertNotInGraph(graph, "CALL_INTRINSIC_1")
+
+    @skipUnless(sys.version_info >= (3, 16), "requires the frozenset intrinsic")
+    def test_frozenset_out_of_line_set_comprehension(self) -> None:
+        namespace = self.run_code("""
+            class C:
+                x: frozenset({i for i in range(3)})
+        """)
+        kept = []
+
+        def trace(_frame: FrameType, event: str, arg: object):
+            if event == "return" and type(arg) is set:
+                kept.append(arg)
+            return trace
+
+        old_trace = sys.gettrace()
+        sys.settrace(trace)
+        try:
+            result = namespace["C"].__annotations__["x"]
+        finally:
+            sys.settrace(old_trace)
+        self.assertEqual(result, frozenset({0, 1, 2}))
+        self.assertEqual(kept, [{0, 1, 2}])
+        self.assertIs(type(kept[0]), set)
+        self.assertIsNot(kept[0], result)
 
     @passIf(sys.version_info < (3, 14), "3.12 folds big constant sequences in codegen")
     def test_big_const_list_iteration(self) -> None:

@@ -84,6 +84,7 @@ try:
         Scope,
         SymbolVisitor312,
         SymbolVisitor314,
+        SymbolVisitor316,
         TypeParams,
         TypeParamScope,
         TypeVarDefault,
@@ -6614,10 +6615,12 @@ class CodeGenerator315(CodeGenerator314):
             self.pop_inlined_comprehension_state(scope, inlined_state)
             return
 
-        if not isinstance(node, ast.GeneratorExp):
+        if isinstance(node, ast.GeneratorExp):
+            gen.wrap_in_stopiteration_handler()
+        else:
             gen.emit("RETURN_VALUE")
-
-        gen.wrap_in_stopiteration_handler()
+            # CPython records the constant for the implicit return before CFG cleanup.
+            gen.graph.convertArg("LOAD_CONST", None)
         gen.pop_fblock(STOP_ITERATION)
 
         self.finish_comprehension(gen, node)
@@ -6905,6 +6908,7 @@ class CodeGenerator315(CodeGenerator314):
 
 class CodeGenerator316(CodeGenerator315):
     flow_graph = PyFlowGraph316
+    _SymbolVisitor = SymbolVisitor316
     # gh-issue-151907: 3.16 skips building a list for a list comprehension whose
     # result is discarded (used as an expression statement).
     _unused_listcomp_avoids_creation: bool = True
@@ -7000,6 +7004,13 @@ class CodeGenerator316(CodeGenerator315):
             and not node.keywords
             and isinstance(node.args[0], (ast.Set, ast.SetComp))
         ):
+            arg = node.args[0]
+            # A tracer can retain the set returned by an out-of-line comprehension.
+            if isinstance(arg, ast.SetComp):
+                scope = self.scopes[arg]
+                assert isinstance(scope, GenExprScope)
+                if not scope.inlined:
+                    return False
             return self.optimize_frozenset_literal_call(node)
         return super().maybe_optimize_function_call(node)
 

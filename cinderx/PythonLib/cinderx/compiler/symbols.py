@@ -1040,6 +1040,8 @@ class CinderLambdaScope(LambdaScope, CinderFunctionScope):
 
 
 class SymbolVisitor312(BaseSymbolVisitor):
+    _inline_class_visible_comprehensions: bool = True
+
     def visit_node_with_new_scope(
         self, node: ast.Expression | ast.Interactive | ast.Module
     ) -> None:
@@ -1107,6 +1109,9 @@ class SymbolVisitor312(BaseSymbolVisitor):
         # in case comprehension will be inlined, track its set of free locals separately
         all_free: set[str] = set()
 
+        inline_comprehensions = (
+            self._inline_class_visible_comprehensions or not scope.can_see_class_scope
+        )
         for child in scope.children:
             if child.name in scope.explicit_globals:
                 child.global_scope = True
@@ -1114,6 +1119,9 @@ class SymbolVisitor312(BaseSymbolVisitor):
             child_free = all_free
 
             inline_comp = isinstance(child, GenExprScope) and not child.generator
+            if inline_comp and not inline_comprehensions:
+                child.nested = True
+                inline_comp = False
             if inline_comp:
                 child_free = set()
 
@@ -1449,6 +1457,10 @@ class SymbolVisitor314(SymbolVisitor312):
 
 class SymbolVisitor315(SymbolVisitor314):
     pass
+
+
+class SymbolVisitor316(SymbolVisitor315):
+    _inline_class_visible_comprehensions = False
 
 
 SymbolVisitor = SymbolVisitor312
