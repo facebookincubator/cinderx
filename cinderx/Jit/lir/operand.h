@@ -14,6 +14,7 @@
 namespace cinderx::jit::lir {
 
 class BasicBlock;
+class Function;
 class Instruction;
 class Operand;
 class MemoryIndirect;
@@ -22,24 +23,28 @@ class MemoryIndirect;
 class MemoryIndirect {
  public:
   MemoryIndirect();
-  ~MemoryIndirect();
+  ~MemoryIndirect() = default;
 
   void setMemoryIndirect(
+      Function* function,
       Instruction* base,
       int32_t offset,
       DataType dt = DataType::kObject);
   void setMemoryIndirect(
+      Function* function,
       PhyLocation base,
       int32_t offset = 0,
       DataType dt = DataType::kObject);
 
   void setMemoryIndirect(
+      Function* function,
       PhyLocation base,
       PhyLocation index_reg,
       uint8_t multiplier,
       DataType dt = DataType::kObject);
 
   void setMemoryIndirect(
+      Function* function,
       std::variant<Instruction*, PhyLocation> base,
       std::variant<Instruction*, PhyLocation> index,
       uint8_t multiplier,
@@ -47,8 +52,8 @@ class MemoryIndirect {
       DataType dt = DataType::kObject);
 
   // Set the base *only*, leaving the offset and index unchanged.
-  void resetMemoryIndirectBase(Instruction* base) {
-    setBaseIndex(base_reg_, base);
+  void resetMemoryIndirectBase(Function* function, Instruction* base) {
+    setBaseIndex(function, base_reg_, base);
   }
 
   Operand* getBaseRegOperand() const;
@@ -56,8 +61,8 @@ class MemoryIndirect {
 
   // Release parts of the MemoryIndirect. This is used when transforming an Ind
   // into some other kind of operand.
-  std::unique_ptr<Operand> releaseBaseRegOperand();
-  std::unique_ptr<Operand> releaseIndexRegOperand();
+  Operand* releaseBaseRegOperand();
+  Operand* releaseIndexRegOperand();
 
   uint8_t getMultiplier() const;
   int32_t getOffset() const;
@@ -67,18 +72,21 @@ class MemoryIndirect {
 
  private:
   void setBaseIndex(
-      std::unique_ptr<Operand>& base_index_opnd,
+      Function* function,
+      Operand*& base_index_opnd,
       Instruction* base_index);
   void setBaseIndex(
-      std::unique_ptr<Operand>& base_index_opnd,
+      Function* function,
+      Operand*& base_index_opnd,
       PhyLocation base_index);
 
   void setBaseIndex(
-      std::unique_ptr<Operand>& base_index_opnd,
+      Function* function,
+      Operand*& base_index_opnd,
       std::variant<Instruction*, PhyLocation> base_index);
 
-  std::unique_ptr<Operand> base_reg_;
-  std::unique_ptr<Operand> index_reg_;
+  Operand* base_reg_{nullptr};
+  Operand* index_reg_{nullptr};
   int32_t offset_{0};
   uint8_t multiplier_{0};
   DataType data_type_{DataType::kObject};
@@ -150,10 +158,10 @@ class Operand {
   MemoryIndirect* getMemoryIndirect() const;
 
   template <typename... Args>
-  void setMemoryIndirect(Args&&... args) {
+  void setMemoryIndirect(Function* function, Args&&... args) {
     type_ = kInd;
     auto ind = std::make_unique<MemoryIndirect>();
-    ind->setMemoryIndirect(std::forward<Args>(args)...);
+    ind->setMemoryIndirect(function, std::forward<Args>(args)...);
     value_ = std::move(ind);
   }
 

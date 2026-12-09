@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cinderx::jit::hir {
@@ -24,6 +25,12 @@ class Function {
   };
 
   explicit Function(const hir::Function* hir_func = nullptr);
+
+  // Operand addresses remain valid until this function is destroyed.
+  template <typename... Args>
+  Operand* allocateOperand(Args&&... args) {
+    return &operands_.emplace_back(std::forward<Args>(args)...);
+  }
 
   // Allocate a new ID for a basic block or an instruction.
   uint32_t allocateId();
@@ -102,6 +109,7 @@ class Function {
 
  private:
   const hir::Function* hir_func_;
+  std::deque<Operand> operands_;
 
   // The containers below hold all the basic blocks for the Function. The deque
   // holds the actual data for blocks and the vector holds their (eventually)

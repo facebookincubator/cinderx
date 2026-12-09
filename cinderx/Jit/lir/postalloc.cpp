@@ -949,7 +949,11 @@ RewriteResult rewriteLoadInstrs(instr_iter_t instr_iter) {
       OutPhyReg{out->getPhyRegister()},
       Imm{static_cast<uint64_t>(mem_addr)});
 
-  in->setMemoryIndirect(out->getPhyRegister(), 0 /* offset */, out->dataType());
+  in->setMemoryIndirect(
+      block->function(),
+      out->getPhyRegister(),
+      0 /* offset */,
+      out->dataType());
 
   return kChanged;
 }
@@ -1446,10 +1450,10 @@ RewriteResult rewriteMemoryInputsToReg(instr_iter_t instr_iter) {
         OutPhyReg{scratch_loc, load_dt},
         Stk{loc, load_dt});
 
-    auto new_input = std::make_unique<Operand>();
+    Operand* new_input = block->function()->allocateOperand();
     new_input->setPhyRegister(scratch_loc);
     new_input->setDataType(load_dt);
-    instr->setInput(i, std::move(new_input));
+    instr->setInput(i, new_input);
     changed = true;
   }
 

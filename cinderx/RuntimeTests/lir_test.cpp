@@ -116,6 +116,78 @@ TEST(LIRTypeTest, DataTypeByteShift) {
   EXPECT_EQ(byteShift(DataType::kObject), 3);
 }
 
+TEST(LIROperandTest, FunctionOwnsRemovedInstructionOperands) {
+  Function function;
+  BasicBlock* block = function.allocateBasicBlock();
+  Instruction* move = block->allocateInstr(
+      Opcode::kMove, nullptr, OutPhyReg{PhyLocation{0}}, Imm{42});
+  Operand* output = move->output();
+  Operand* input = move->getInput(0);
+
+  block->instructions().clear();
+
+  EXPECT_TRUE(output->isReg());
+  EXPECT_EQ(input->getConstant(), 42);
+}
+
+TEST(LIROperandTest, InputTransfersPreserveOperandAddresses) {
+  Function function;
+  BasicBlock* block = function.allocateBasicBlock();
+  Instruction* first = block->allocateInstr(Opcode::kMove, nullptr, Imm{42});
+  Instruction* second = block->allocateInstr(Opcode::kMove, nullptr);
+  Operand* input = first->getInput(0);
+
+  EXPECT_EQ(second->appendInput(first->releaseInput(0)), input);
+  EXPECT_EQ(first->getInput(0), nullptr);
+  EXPECT_EQ(second->removeInput(0), input);
+  EXPECT_EQ(second->getNumInputs(), 0);
+  EXPECT_EQ(first->prependInput(input), input);
+  EXPECT_EQ(input->getConstant(), 42);
+}
+
+TEST(LIROperandTest, PoolGrowthPreservesOperandAddresses) {
+  Function function;
+  BasicBlock* block = function.allocateBasicBlock();
+  Instruction* first = block->allocateInstr(
+      Opcode::kMove, nullptr, OutPhyReg{PhyLocation{0}}, Imm{42});
+  Operand* output = first->output();
+  Operand* input = first->getInput(0);
+  Operand* extra_input =
+      function.allocateOperand(DataType::k64bit, Operand::kImm, 7);
+  first->appendInput(extra_input);
+
+  for (size_t i = 0; i < 4096; ++i) {
+    block->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, Imm{i});
+  }
+
+  EXPECT_EQ(first->output(), output);
+  EXPECT_TRUE(output->isReg());
+  EXPECT_EQ(first->getInput(0), input);
+  EXPECT_EQ(input->getConstant(), 42);
+  EXPECT_EQ(first->getInput(1), extra_input);
+  EXPECT_EQ(extra_input->getConstant(), 7);
+}
+
+TEST(LIRTest, IndirectOperandsSurviveDescriptorReplacement) {
+  Function function;
+  Operand* address = function.allocateOperand();
+  address->setMemoryIndirect(&function, PhyLocation{0}, PhyLocation{1}, 2);
+  MemoryIndirect* indirect = address->getMemoryIndirect();
+  Operand* base = indirect->releaseBaseRegOperand();
+  Operand* index = indirect->releaseIndexRegOperand();
+  EXPECT_EQ(indirect->getBaseRegOperand(), nullptr);
+  EXPECT_EQ(indirect->getIndexRegOperand(), nullptr);
+
+  address->setConstant(42);
+  EXPECT_EQ(base->getPhyRegister(), PhyLocation{0});
+  EXPECT_EQ(index->getPhyRegister(), PhyLocation{1});
+
+  BasicBlock* block = function.allocateBasicBlock();
+  Instruction* move = block->allocateInstr(Opcode::kMove, nullptr);
+  move->appendInput(base);
+  EXPECT_EQ(move->getInput(0), base);
+}
+
 TEST(LIRQueryTest, MatchesPhysicalRegisters) {
   Function function;
   BasicBlock* block = function.allocateBasicBlock();
@@ -247,11 +319,10 @@ void expectIncomingEdge(
 
 lir::Operand*
 addImmediatePhiInput(Instruction* phi, IncomingEdge edge, uint64_t value) {
-  auto operand = std::make_unique<lir::Operand>();
-  lir::Operand* operand_ptr = operand.get();
+  lir::Operand* operand = phi->basicBlock()->function()->allocateOperand();
   operand->setConstant(value);
-  phi->addPhiInput(edge, std::move(operand));
-  return operand_ptr;
+  phi->addPhiInput(edge, operand);
+  return operand;
 }
 
 Instruction* findPhiWithInputCount(Function* function, size_t input_count) {
@@ -381,7 +452,7 @@ TEST(LIRBlockTest, AddPhiInputUsesIncomingSlot) {
   Instruction* second_value =
       second->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, lir::Imm{20});
   auto moved_value = second_value->removeInput(0);
-  auto* moved_value_ptr = moved_value.get();
+  auto* moved_value_ptr = moved_value;
 
   Instruction* phi = join->allocateInstr(Opcode::kPhi, nullptr, OutVReg{});
   EXPECT_EQ(phi->getNumInputs(), 1);
@@ -414,9 +485,9 @@ TEST(LIRBlockTest, PhiInputsMustBeValues) {
 
   EXPECT_DEATH(
       {
-        auto label = std::make_unique<lir::Operand>();
+        lir::Operand* label = function.allocateOperand();
         label->setBasicBlock(predecessor);
-        phi->setInput(0, std::move(label));
+        phi->setInput(0, label);
       },
       "Phi inputs must be values");
 

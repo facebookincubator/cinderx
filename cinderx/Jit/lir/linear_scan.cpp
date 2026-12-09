@@ -1292,7 +1292,7 @@ void LinearScanAllocator::rewriteLIR() {
         auto replacement =
             rewriteInstrInput(phi, phi->phiInput(incoming_slot), mapping);
         if (replacement != nullptr) {
-          phi->setPhiInput(incoming_slot, std::move(replacement));
+          phi->setPhiInput(incoming_slot, replacement);
         }
       });
     }
@@ -1359,7 +1359,7 @@ void LinearScanAllocator::rewriteInstrOneInput(
   auto replacement = rewriteInstrInput(instr, input, mapping);
   if (replacement != nullptr) {
     bool spilled = replacement->isStack();
-    instr->setInput(i, std::move(replacement));
+    instr->setInput(i, replacement);
 
     // Spilling the source of a register copy turns it into a load.
     if (spilled && instr->isMove()) {
@@ -1368,7 +1368,7 @@ void LinearScanAllocator::rewriteInstrOneInput(
   }
 }
 
-std::unique_ptr<Operand> LinearScanAllocator::rewriteInstrInput(
+Operand* LinearScanAllocator::rewriteInstrInput(
     Instruction* instr,
     Operand* input,
     const IntervalMapping& mapping) {
@@ -1392,7 +1392,7 @@ std::unique_ptr<Operand> LinearScanAllocator::rewriteInstrInput(
   }
 
   auto phyreg = iter->second->allocatedLoc();
-  auto new_input = std::make_unique<Operand>();
+  Operand* new_input = func_->allocateOperand();
   new_input->setDataType(input->dataType());
   new_input->setPhyRegOrStackSlot(phyreg);
 
@@ -1416,6 +1416,7 @@ void LinearScanAllocator::rewriteInstrOneIndirectOperand(
         : PhyLocation(index->getPhyRegister());
   }
   indirect->setMemoryIndirect(
+      func_,
       base_phy_reg,
       index_phy_reg,
       indirect->getMultiplier(),
@@ -1650,7 +1651,8 @@ LinearScanAllocator::resolveEdgesGenCopies(
       // Even though LIR is in SSA, when the successor is a loop head, the
       // first instruction could be a define of the same vreg.  In that case,
       // we don't need to generate move instructions.
-      if (succ_first_instr->output() == interval->operand()) {
+      if (succ_first_instr != nullptr &&
+          succ_first_instr->output() == interval->operand()) {
         continue;
       }
 

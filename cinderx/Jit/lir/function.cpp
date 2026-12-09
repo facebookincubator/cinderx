@@ -40,6 +40,7 @@ void copyIndirect(
   }
 
   dest_op->setMemoryIndirect(
+      dest_instr->basicBlock()->function(),
       dest_base,
       dest_index,
       source_op->getMultiplier(),
@@ -104,17 +105,16 @@ void copyOperand(
 }
 
 // Helper for deepCopyBasicBlocks.
-std::unique_ptr<Operand> copyInput(
+Operand* copyInput(
     UnorderedMap<BlockId, BasicBlock*>& block_index_map,
     UnorderedMap<Operand*, uint32_t>& instr_refs,
     Operand* input,
     Instruction* instr_copy) {
-  auto input_copy = std::make_unique<Operand>();
+  Operand* input_copy = instr_copy->basicBlock()->function()->allocateOperand();
   if (input->isLinked()) {
-    instr_refs.emplace(input_copy.get(), input->getLinkedInstr()->id());
+    instr_refs.emplace(input_copy, input->getLinkedInstr()->id());
   } else {
-    copyOperand(
-        block_index_map, instr_refs, input, input_copy.get(), instr_copy);
+    copyOperand(block_index_map, instr_refs, input, input_copy, instr_copy);
     input_copy->setDataType(input->dataType());
   }
   return input_copy;

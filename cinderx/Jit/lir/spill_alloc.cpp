@@ -208,10 +208,10 @@ void SpillAllocator::rewriteInstr(BasicBlock* block, instr_iter_t iter) {
     PhyLocation in_slot = slotFor(in->getDefine());
     PhyLocation reg = loadToScratch(block, iter, in_slot, dt, in->isFp());
 
-    auto new_in = std::make_unique<Operand>();
+    Operand* new_in = func_->allocateOperand();
     new_in->setPhyRegister(reg);
     new_in->setDataType(dt);
-    instr->setInput(0, std::move(new_in));
+    instr->setInput(0, new_in);
 
     auto next_iter = std::next(iter);
     block->allocateInstrBefore(
@@ -239,7 +239,7 @@ void SpillAllocator::rewriteInstr(BasicBlock* block, instr_iter_t iter) {
     }
     DataType dt = input->dataType();
     PhyLocation slot = slotFor(input->getDefine());
-    auto new_input = std::make_unique<Operand>();
+    Operand* new_input = func_->allocateOperand();
     new_input->setDataType(dt);
     if (instr->getInputPhyRegUse(i)) {
       new_input->setPhyRegister(
@@ -248,7 +248,7 @@ void SpillAllocator::rewriteInstr(BasicBlock* block, instr_iter_t iter) {
       new_input->setPhyRegOrStackSlot(slot);
     }
     bool spilled = new_input->isStack();
-    instr->setInput(i, std::move(new_input));
+    instr->setInput(i, new_input);
 
     // Spilling the source of a register copy turns it into a load.
     if (spilled && instr->isMove()) {
@@ -288,10 +288,10 @@ void SpillAllocator::rewriteCall(Instruction* instr) {
       continue;
     }
     DataType dt = input->dataType();
-    auto new_input = std::make_unique<Operand>();
+    Operand* new_input = func_->allocateOperand();
     new_input->setDataType(dt);
     new_input->setPhyRegOrStackSlot(slotFor(input->getDefine()));
-    instr->setInput(i, std::move(new_input));
+    instr->setInput(i, new_input);
   }
 
   Operand* out = instr->output();
@@ -414,6 +414,7 @@ void SpillAllocator::rewriteIndirect(
   }
 
   indirect->setMemoryIndirect(
+      func_,
       base_reg,
       index_reg,
       indirect->getMultiplier(),

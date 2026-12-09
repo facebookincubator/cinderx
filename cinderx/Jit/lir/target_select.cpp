@@ -35,7 +35,8 @@ void legalizeGuardFPInput(BasicBlock* block, instr_iter_t instr_iter) {
       instr_iter, Opcode::kMove, OutVReg{DataType::k64bit});
   move->appendInput(instr->releaseInput(kGuardVarIndex));
   instr->setInput(
-      kGuardVarIndex, std::make_unique<Operand>(move, Operand::kLinked));
+      kGuardVarIndex,
+      move->basicBlock()->function()->allocateOperand(move, Operand::kLinked));
 }
 
 #if defined(CINDER_X86_64)
@@ -72,7 +73,9 @@ void selectX64StoreLargeConstant(BasicBlock* block, instr_iter_t instr_iter) {
   auto move = block->allocateInstrBefore(
       instr_iter, Opcode::kMove, OutVReg(), Imm(constant, input->dataType()));
 
-  instr->setInput(0, std::make_unique<Operand>(move, Operand::kLinked));
+  instr->setInput(
+      0,
+      move->basicBlock()->function()->allocateOperand(move, Operand::kLinked));
 }
 
 /* Narrow the general Select to what x86-64 encodes as mov+test+cmov:
@@ -108,7 +111,10 @@ void legalizeX64Select(BasicBlock* block, instr_iter_t instr_iter) {
         Opcode::kMove,
         OutVReg(input->dataType()),
         Imm(input->getConstant(), input->dataType()));
-    instr->setInput(idx, std::make_unique<Operand>(move, Operand::kLinked));
+    instr->setInput(
+        idx,
+        move->basicBlock()->function()->allocateOperand(
+            move, Operand::kLinked));
   };
 
   materialize_immediate(0);
@@ -266,7 +272,10 @@ void legalizeA64SignedSubWordInputs(
     Instruction* sext = block->allocateInstrBefore(
         instr_iter, Opcode::kSext, OutVReg{DataType::k32bit});
     sext->appendInput(instr->releaseInput(i));
-    instr->setInput(i, std::make_unique<Operand>(sext, Operand::kLinked));
+    instr->setInput(
+        i,
+        sext->basicBlock()->function()->allocateOperand(
+            sext, Operand::kLinked));
   }
 }
 
@@ -282,7 +291,9 @@ Instruction* moveA64StackInputToVreg(
   DataType dt = input->dataType();
   Instruction* move = block->allocateInstrBefore(
       instr_iter, Opcode::kLoad, OutVReg{dt}, Stk{loc, dt});
-  instr->setInput(idx, std::make_unique<Operand>(move, Operand::kLinked));
+  instr->setInput(
+      idx,
+      move->basicBlock()->function()->allocateOperand(move, Operand::kLinked));
   return move;
 }
 
@@ -336,7 +347,10 @@ void legalizeA64SelectMemoryInputs(BasicBlock* block, instr_iter_t instr_iter) {
     Instruction* load = block->allocateInstrBefore(
         instr_iter, Opcode::kLoad, OutVReg{input->dataType()});
     load->appendInput(instr->releaseInput(i));
-    instr->setInput(i, std::make_unique<Operand>(load, Operand::kLinked));
+    instr->setInput(
+        i,
+        load->basicBlock()->function()->allocateOperand(
+            load, Operand::kLinked));
   }
 }
 
@@ -369,7 +383,10 @@ void legalizeA64SelectImmediateInputs(
         Opcode::kMove,
         OutVReg(input->dataType()),
         Imm(input->getConstant(), input->dataType()));
-    instr->setInput(i, std::make_unique<Operand>(move, Operand::kLinked));
+    instr->setInput(
+        i,
+        move->basicBlock()->function()->allocateOperand(
+            move, Operand::kLinked));
   }
 }
 
@@ -445,9 +462,10 @@ void selectA64LeaLargeMultiplier(BasicBlock* block, instr_iter_t instr_iter) {
 
   Instruction* muladd = block->allocateInstrBefore(
       instr_iter, Opcode::kMulAdd, OutVReg{DataType::k64bit});
-  muladd->appendInput(std::move(index));
-  muladd->appendInput(std::make_unique<Operand>(scale_move, Operand::kLinked));
-  muladd->appendInput(std::move(base));
+  muladd->appendInput(index);
+  muladd->appendInput(scale_move->basicBlock()->function()->allocateOperand(
+      scale_move, Operand::kLinked));
+  muladd->appendInput(base);
 
   Instruction* final_result = muladd;
   if (offset != 0) {
@@ -470,7 +488,8 @@ void selectA64LeaLargeMultiplier(BasicBlock* block, instr_iter_t instr_iter) {
   }
 
   instr->setOpcode(Opcode::kMove);
-  instr->appendInput(std::make_unique<Operand>(final_result, Operand::kLinked));
+  instr->appendInput(final_result->basicBlock()->function()->allocateOperand(
+      final_result, Operand::kLinked));
 }
 
 /* Convert from:
@@ -731,8 +750,12 @@ void selectA64SelectXor(BasicBlock* block, instr_iter_t instr_iter) {
       OutVReg{dtype},
       VReg{base_move},
       Imm{diff, int_dtype});
-  select->setInput(1, std::make_unique<Operand>(eor, Operand::kLinked));
-  select->setInput(2, std::make_unique<Operand>(base_move, Operand::kLinked));
+  select->setInput(
+      1, eor->basicBlock()->function()->allocateOperand(eor, Operand::kLinked));
+  select->setInput(
+      2,
+      base_move->basicBlock()->function()->allocateOperand(
+          base_move, Operand::kLinked));
 }
 
 bool readsFlags(Opcode opcode) {
@@ -797,9 +820,9 @@ void selectA64BranchSigned(BasicBlock* block, instr_iter_t instr_iter) {
                                : Opcode::kBranchBitNotSet);
 
   /* Test the sign bit of the register. */
-  auto bit = std::make_unique<Operand>();
+  Operand* bit = branch->basicBlock()->function()->allocateOperand();
   bit->setConstant(31);
-  branch->prependInput(std::move(bit));
+  branch->prependInput(bit);
 
   /* Take the register that the test is operating on and put it on branch. */
   auto value = cursor->get()->removeInput(0);

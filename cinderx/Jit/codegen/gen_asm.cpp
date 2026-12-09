@@ -1304,6 +1304,7 @@ void* NativeGenerator::getVectorcallEntry() {
   }
 
   lir_func_ = std::move(lir_func);
+  allocator.reset();
 
   try {
     ScopedTimer timer{
@@ -1327,6 +1328,8 @@ void* NativeGenerator::getVectorcallEntry() {
    * size of the generated code. This relies on the implementation of
    * JitRuntime::_add and may break in the future.
    */
+
+  lir_func_.reset();
 
   JIT_DCHECK(code.codeSize() < INT_MAX, "Code size is larger than INT_MAX");
   compiled_size_ = code.codeSize();

@@ -22,6 +22,7 @@ namespace lir {
 constexpr uint32_t kInvalidId = UINT32_MAX;
 
 class BasicBlock;
+class Function;
 class IncomingEdge;
 
 // Instruction class defines instructions in LIR.
@@ -75,8 +76,8 @@ class Instruction {
   Operand* phiInput(size_t index);
   const Operand* phiInput(size_t index) const;
   void addPhiInput(IncomingEdge edge, Instruction* value);
-  void addPhiInput(IncomingEdge edge, std::unique_ptr<Operand> value);
-  void setPhiInput(size_t index, std::unique_ptr<Operand> value);
+  void addPhiInput(IncomingEdge edge, Operand* value);
+  void setPhiInput(size_t index, Operand* value);
 
   // Change the number of inputs passed into this instruction.  Will add nullptr
   // Operand objects if the number increases.
@@ -103,11 +104,9 @@ class Instruction {
 
   template <typename... Args>
   Operand* allocateMemoryIndirectInput(Args&&... args) {
-    auto operand = std::make_unique<Operand>();
-    auto operand_ptr = operand.get();
-    operand->setMemoryIndirect(std::forward<Args>(args)...);
-    inputs_.push_back(std::move(operand));
-    return operand_ptr;
+    Operand* operand = allocateOperand();
+    operand->setMemoryIndirect(function(), std::forward<Args>(args)...);
+    return appendInput(operand);
   }
 
   // add operands to the instruction. The arguments can be one
@@ -165,23 +164,22 @@ class Instruction {
     }
   }
 
-  // Set an input by index, deleting the previous input. Phi inputs must be
-  // values; other instructions may also use labels. Does not resize the list.
-  void setInput(size_t index, std::unique_ptr<Operand> input);
+  // Set an input by index. Phi inputs must be values; other instructions may
+  // also use labels. Does not resize the list.
+  void setInput(size_t index, Operand* input);
 
   // Remove an input by index, shifting all other inputs to the left.
-  std::unique_ptr<Operand> removeInput(size_t index);
+  Operand* removeInput(size_t index);
 
-  // Release the input operand at index from the instruction without
-  // deallocating it.  The original input slot will be left with a nullptr,
-  // which is meant be removed afterwards.
-  std::unique_ptr<Operand> releaseInput(size_t index);
+  // Release the input reference, leaving its slot null. The operand remains
+  // owned by the function.
+  Operand* releaseInput(size_t index);
 
   // Add a new input to the end of this instruction's input list.
-  Operand* appendInput(std::unique_ptr<Operand> operand);
+  Operand* appendInput(Operand* operand);
 
   // Add a new input to the beginning of this instruction's input list.
-  Operand* prependInput(std::unique_ptr<Operand> operand);
+  Operand* prependInput(Operand* operand);
 
   // Accessors for some of the instruction's attributes.
   bool getOutputPhyRegUse() const;
@@ -194,13 +192,14 @@ class Instruction {
   void erasePhiInput(size_t index);
   void compactPhiInputs(const std::vector<bool>& keep);
 
+  Function* function() const;
+  Operand* allocateOperand();
+
   template <typename FType, typename... AType>
   Operand* allocateOperand(FType&& set_func, AType&&... arg) {
-    auto operand = std::make_unique<Operand>();
-    auto operand_ptr = operand.get();
-    (operand_ptr->*set_func)(std::forward<AType>(arg)...);
-    inputs_.push_back(std::move(operand));
-    return operand_ptr;
+    Operand* operand = allocateOperand();
+    (operand->*set_func)(std::forward<AType>(arg)...);
+    return appendInput(operand);
   }
 
   template <typename... Args>
@@ -276,7 +275,12 @@ class Instruction {
       output()->setDataType(arg.data_type);
     } else if constexpr (std::is_same_v<ArgType, OutInd>) {
       output()->setMemoryIndirect(
-          arg.base, arg.index, arg.multiplier, arg.offset, arg.data_type);
+          function(),
+          arg.base,
+          arg.index,
+          arg.multiplier,
+          arg.offset,
+          arg.data_type);
     } else {
       static_assert(!sizeof(ArgType*), "Bad argument type.");
     }
@@ -286,10 +290,10 @@ class Instruction {
   Opcode opcode_;
   Condition cond_{Condition::kInvalid};
   MemoryOrder mem_order_{MemoryOrder::kNone};
-  Operand output_;
+  Operand* output_;
   BasicBlock* basic_block_;
   const hir::Instr* origin_;
-  BoundedVector<std::unique_ptr<Operand>> inputs_;
+  BoundedVector<Operand*> inputs_;
 };
 
 // Kind of condition that a Guard instruction will execute.

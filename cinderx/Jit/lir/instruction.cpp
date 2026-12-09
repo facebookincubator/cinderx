@@ -35,6 +35,7 @@ Instruction::Instruction(
     const hir::Instr* origin)
     : id_(basic_block->function()->allocateId()),
       opcode_(opcode),
+      output_(basic_block->function()->allocateOperand()),
       basic_block_(basic_block),
       origin_(origin) {}
 
@@ -46,11 +47,11 @@ Instruction::Instruction(
       opcode_(instr->opcode_),
       cond_(instr->cond_),
       mem_order_(instr->mem_order_),
-      output_(&instr->output_),
+      output_(bb->function()->allocateOperand(instr->output())),
       basic_block_(bb),
       origin_(origin) {
-  if (output_.isVreg()) {
-    output_.setVirtualRegister(id_);
+  if (output_->isVreg()) {
+    output_->setVirtualRegister(id_);
   }
 }
 
@@ -60,17 +61,17 @@ uint32_t Instruction::id() const {
 
 void Instruction::setId(uint32_t id) {
   id_ = id;
-  if (output_.isVreg()) {
-    output_.setVirtualRegister(id);
+  if (output_->isVreg()) {
+    output_->setVirtualRegister(id);
   }
 }
 
 Operand* Instruction::output() {
-  return &output_;
+  return output_;
 }
 
 const Operand* Instruction::output() const {
-  return &output_;
+  return output_;
 }
 
 const hir::Instr* Instruction::origin() const {
@@ -103,12 +104,11 @@ const Operand* Instruction::phiInput(size_t index) const {
 
 void Instruction::addPhiInput(IncomingEdge edge, Instruction* value) {
   JIT_CHECK(value != nullptr, "Phi input value is null");
-  addPhiInput(edge, std::make_unique<Operand>(value, Operand::kLinked));
+  addPhiInput(
+      edge, basic_block_->function()->allocateOperand(value, Operand::kLinked));
 }
 
-void Instruction::addPhiInput(
-    IncomingEdge edge,
-    std::unique_ptr<Operand> value) {
+void Instruction::addPhiInput(IncomingEdge edge, Operand* value) {
   JIT_CHECK(isPhi(), "Instruction is not a phi");
   JIT_CHECK(value != nullptr, "Phi input value is null");
   JIT_CHECK(edge.successor() == basic_block_, "Edge belongs to another block");
@@ -122,14 +122,14 @@ void Instruction::addPhiInput(
       "Phi input slots do not match predecessors");
 
   JIT_CHECK(inputs_[incoming_slot] == nullptr, "Phi input already set");
-  setInput(incoming_slot, std::move(value));
+  setInput(incoming_slot, value);
 }
 
-void Instruction::setPhiInput(size_t index, std::unique_ptr<Operand> value) {
+void Instruction::setPhiInput(size_t index, Operand* value) {
   JIT_CHECK(isPhi(), "Instruction is not a phi");
   JIT_CHECK(index < numPhiInputs(), "Phi input index out of range");
   JIT_CHECK(value != nullptr, "Phi input value is null");
-  setInput(index, std::move(value));
+  setInput(index, value);
 }
 
 void Instruction::erasePhiInput(size_t index) {
@@ -149,7 +149,7 @@ void Instruction::compactPhiInputs(const std::vector<bool>& keep) {
   for (size_t input = 0; input < inputs_.size(); ++input) {
     if (keep[input]) {
       if (output != input) {
-        inputs_[output] = std::move(inputs_[input]);
+        inputs_[output] = inputs_[input];
       }
       ++output;
     }
@@ -163,38 +163,38 @@ void Instruction::setNumInputs(size_t n) {
 }
 
 size_t Instruction::getNumOutputs() const {
-  return output_.type() == Operand::kNone ? 0 : 1;
+  return output_->type() == Operand::kNone ? 0 : 1;
 }
 
 Operand* Instruction::getInput(size_t i) {
-  return inputs_.at(i).get();
+  return inputs_.at(i);
 }
 
 const Operand* Instruction::getInput(size_t i) const {
-  return inputs_.at(i).get();
+  return inputs_.at(i);
 }
 
 Operand* Instruction::allocateImmediateInput(uint64_t n, DataType data_type) {
-  auto operand = std::make_unique<Operand>(data_type, Operand::kImm, n);
-  auto opnd = operand.get();
-  inputs_.push_back(std::move(operand));
-
-  return opnd;
+  return appendInput(
+      basic_block_->function()->allocateOperand(data_type, Operand::kImm, n));
 }
 
 Operand* Instruction::allocateFPImmediateInput(double n) {
-  auto operand = std::make_unique<Operand>(Operand::kImm, n);
-  auto opnd = operand.get();
-  inputs_.push_back(std::move(operand));
-
-  return opnd;
+  return appendInput(
+      basic_block_->function()->allocateOperand(Operand::kImm, n));
 }
 
 Operand* Instruction::allocateLinkedInput(Instruction* def_instr) {
-  auto operand = std::make_unique<Operand>(def_instr, Operand::kLinked);
-  Operand* opnd = operand.get();
-  inputs_.push_back(std::move(operand));
-  return opnd;
+  return appendInput(
+      basic_block_->function()->allocateOperand(def_instr, Operand::kLinked));
+}
+
+Function* Instruction::function() const {
+  return basic_block_->function();
+}
+
+Operand* Instruction::allocateOperand() {
+  return basic_block_->function()->allocateOperand();
 }
 
 Operand* Instruction::allocatePhyRegisterInput(PhyLocation loc) {
@@ -292,34 +292,32 @@ std::string_view Instruction::opname() const {
   return lir::opname(opcode());
 }
 
-void Instruction::setInput(size_t i, std::unique_ptr<Operand> input) {
+void Instruction::setInput(size_t i, Operand* input) {
   JIT_CHECK(input != nullptr, "Input operand is null");
   JIT_CHECK(!isPhi() || !input->isLabel(), "Phi inputs must be values");
-  inputs_.at(i) = std::move(input);
+  inputs_.at(i) = input;
 }
 
-std::unique_ptr<Operand> Instruction::removeInput(size_t index) {
-  auto operand = releaseInput(index);
+Operand* Instruction::removeInput(size_t index) {
+  Operand* operand = releaseInput(index);
   inputs_.erase(inputs_.begin() + index);
   return operand;
 }
 
-std::unique_ptr<Operand> Instruction::releaseInput(size_t index) {
-  return std::move(inputs_.at(index));
+Operand* Instruction::releaseInput(size_t index) {
+  return std::exchange(inputs_.at(index), nullptr);
 }
 
-Operand* Instruction::appendInput(std::unique_ptr<Operand> operand) {
-  Operand* operand_ptr = operand.get();
+Operand* Instruction::appendInput(Operand* operand) {
   inputs_.emplace_back();
-  setInput(getNumInputs() - 1, std::move(operand));
-  return operand_ptr;
+  setInput(getNumInputs() - 1, operand);
+  return operand;
 }
 
-Operand* Instruction::prependInput(std::unique_ptr<Operand> operand) {
-  Operand* operand_ptr = operand.get();
+Operand* Instruction::prependInput(Operand* operand) {
   inputs_.insert(inputs_.begin(), nullptr);
-  setInput(0, std::move(operand));
-  return operand_ptr;
+  setInput(0, operand);
+  return operand;
 }
 
 bool Instruction::getOutputPhyRegUse() const {
@@ -331,7 +329,7 @@ bool Instruction::getInputPhyRegUse(size_t i) const {
   // input needs to be a physical register. Otherwise we might generate a
   // mem->mem move, which we can't safely handle for all bit widths in codegen
   // (since push/pop aren't available for all bit widths).
-  if ((isMove() || isStore()) && output_.isInd()) {
+  if ((isMove() || isStore()) && output_->isInd()) {
     return true;
   }
 

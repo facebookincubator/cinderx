@@ -260,7 +260,7 @@ class LinearScanAllocator : public RegisterAllocator {
       size_t i,
       const IntervalMapping& mapping);
 
-  std::unique_ptr<Operand> rewriteInstrInput(
+  Operand* rewriteInstrInput(
       Instruction* instr,
       Operand* input,
       const IntervalMapping& mapping);

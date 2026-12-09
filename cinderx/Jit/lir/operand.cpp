@@ -3,65 +3,69 @@
 #include "cinderx/Jit/lir/operand.h"
 
 #include "cinderx/Jit/lir/arch.h"
+#include "cinderx/Jit/lir/function.h"
 #include "cinderx/Jit/lir/instruction.h"
 
 #include <bit>
+#include <utility>
 
 namespace cinderx::jit::lir {
 
 MemoryIndirect::MemoryIndirect() = default;
 
-MemoryIndirect::~MemoryIndirect() = default;
-
 void MemoryIndirect::setMemoryIndirect(
+    Function* function,
     Instruction* base,
     int32_t offset,
     DataType dt) {
-  setMemoryIndirect(base, nullptr /* index */, 0, offset, dt);
+  setMemoryIndirect(function, base, nullptr /* index */, 0, offset, dt);
 }
 
 void MemoryIndirect::setMemoryIndirect(
+    Function* function,
     PhyLocation base,
     int32_t offset,
     DataType dt) {
-  setMemoryIndirect(base, PhyLocation::REG_INVALID, 0, offset, dt);
+  setMemoryIndirect(function, base, PhyLocation::REG_INVALID, 0, offset, dt);
 }
 
 void MemoryIndirect::setMemoryIndirect(
+    Function* function,
     PhyLocation base,
     PhyLocation index_reg,
     uint8_t multiplier,
     DataType dt) {
-  setMemoryIndirect(base, index_reg, multiplier, 0, dt);
+  setMemoryIndirect(function, base, index_reg, multiplier, 0, dt);
 }
 
 void MemoryIndirect::setMemoryIndirect(
+    Function* function,
     std::variant<Instruction*, PhyLocation> base,
     std::variant<Instruction*, PhyLocation> index,
     uint8_t multiplier,
     int32_t offset,
     DataType dt) {
-  setBaseIndex(base_reg_, base);
-  setBaseIndex(index_reg_, index);
+  setBaseIndex(function, base_reg_, base);
+  setBaseIndex(function, index_reg_, index);
   multiplier_ = multiplier;
   offset_ = offset;
   data_type_ = dt;
 }
 
 Operand* MemoryIndirect::getBaseRegOperand() const {
-  return base_reg_.get();
+  return base_reg_;
 }
 
 Operand* MemoryIndirect::getIndexRegOperand() const {
-  return index_reg_.get();
+  return index_reg_;
 }
 
-std::unique_ptr<Operand> MemoryIndirect::releaseBaseRegOperand() {
-  return std::move(base_reg_);
+Operand* MemoryIndirect::releaseBaseRegOperand() {
+  return std::exchange(base_reg_, nullptr);
 }
 
-std::unique_ptr<Operand> MemoryIndirect::releaseIndexRegOperand() {
-  return std::move(index_reg_);
+Operand* MemoryIndirect::releaseIndexRegOperand() {
+  return std::exchange(index_reg_, nullptr);
 }
 
 uint8_t MemoryIndirect::getMultiplier() const {
@@ -81,32 +85,35 @@ void MemoryIndirect::setDataType(DataType dt) {
 }
 
 void MemoryIndirect::setBaseIndex(
-    std::unique_ptr<Operand>& base_index_opnd,
+    Function* function,
+    Operand*& base_index_opnd,
     Instruction* base_index) {
   if (base_index != nullptr) {
-    base_index_opnd = std::make_unique<Operand>(base_index, Operand::kLinked);
+    base_index_opnd = function->allocateOperand(base_index, Operand::kLinked);
   } else {
-    base_index_opnd.reset();
+    base_index_opnd = nullptr;
   }
 }
 void MemoryIndirect::setBaseIndex(
-    std::unique_ptr<Operand>& base_index_opnd,
+    Function* function,
+    Operand*& base_index_opnd,
     PhyLocation base_index) {
   if (base_index != PhyLocation::REG_INVALID) {
-    base_index_opnd = std::make_unique<Operand>();
+    base_index_opnd = function->allocateOperand();
     base_index_opnd->setPhyRegister(base_index);
   } else {
-    base_index_opnd.reset();
+    base_index_opnd = nullptr;
   }
 }
 
 void MemoryIndirect::setBaseIndex(
-    std::unique_ptr<Operand>& base_index_opnd,
+    Function* function,
+    Operand*& base_index_opnd,
     std::variant<Instruction*, PhyLocation> base_index) {
   if (Instruction** instrp = std::get_if<Instruction*>(&base_index)) {
-    setBaseIndex(base_index_opnd, *instrp);
+    setBaseIndex(function, base_index_opnd, *instrp);
   } else {
-    setBaseIndex(base_index_opnd, std::get<PhyLocation>(base_index));
+    setBaseIndex(function, base_index_opnd, std::get<PhyLocation>(base_index));
   }
 }
 

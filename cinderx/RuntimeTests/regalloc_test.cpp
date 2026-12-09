@@ -438,6 +438,9 @@ TEST_F(
   Instruction* last = block->allocateInstr(
       Opcode::kCall, nullptr, Imm{0}, VReg{value}, VReg{value});
 
+  first->setInput(2, first->getInput(1));
+  last->setInput(2, last->getInput(1));
+
   LinearScanAllocator allocator(&function);
   allocator.run();
   LastUses last_uses{allocator.takeLastUses()};
@@ -798,15 +801,15 @@ TEST_F(LinearScanAllocatorTest, SpillAllocatorPreservesMixedPhiSources) {
       loop->allocateInstr(Opcode::kPhi, nullptr, OutVReg{});
   Instruction* previous = loop->allocateInstr(Opcode::kPhi, nullptr, OutVReg{});
   auto add_physical = [](Instruction* phi, IncomingEdge edge, PhyLocation reg) {
-    auto operand = std::make_unique<Operand>();
+    auto operand = phi->basicBlock()->function()->allocateOperand();
     operand->setPhyRegister(reg);
     operand->setDataType(DataType::k64bit);
-    phi->addPhiInput(edge, std::move(operand));
+    phi->addPhiInput(edge, operand);
   };
   auto add_immediate = [](Instruction* phi, IncomingEdge edge, uint64_t value) {
-    auto operand = std::make_unique<Operand>();
+    auto operand = phi->basicBlock()->function()->allocateOperand();
     operand->setConstant(value);
-    phi->addPhiInput(edge, std::move(operand));
+    phi->addPhiInput(edge, operand);
   };
   a->addPhiInput(initial, first);
   add_physical(physical0, initial, scratch0);
@@ -927,10 +930,10 @@ TEST_F(
   Instruction* a = first->allocateInstr(Opcode::kPhi, nullptr, OutVReg{});
   Instruction* b = second->allocateInstr(Opcode::kPhi, nullptr, OutVReg{});
   a->addPhiInput(first_edge, value);
-  auto physical = std::make_unique<Operand>();
+  auto physical = function.allocateOperand();
   physical->setPhyRegister(scratch);
   physical->setDataType(DataType::k64bit);
-  b->addPhiInput(second_edge, std::move(physical));
+  b->addPhiInput(second_edge, physical);
   Instruction* result_a =
       first->allocateInstr(Opcode::kMove, nullptr, OutVReg{}, VReg{a});
   Instruction* result_b =

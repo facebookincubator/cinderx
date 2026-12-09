@@ -4,6 +4,7 @@
 
 #include "cinderx/Common/define.h"
 #include "cinderx/Common/util.h"
+#include "cinderx/Jit/lir/function.h"
 #include "cinderx/Jit/lir/printer.h"
 
 #include <unordered_map>
@@ -84,7 +85,10 @@ RewriteResult rewriteBinaryOpConstantPosition(instr_iter_t instr_iter) {
           OutVReg{constant_size},
           Imm{constant, constant_size});
 
-      instr->setInput(idx, std::make_unique<Operand>(move, Operand::kLinked));
+      instr->setInput(
+          idx,
+          move->basicBlock()->function()->allocateOperand(
+              move, Operand::kLinked));
       changed = true;
     }
     return changed ? kChanged : kUnchanged;
@@ -126,7 +130,9 @@ RewriteResult rewriteBinaryOpConstantPosition(instr_iter_t instr_iter) {
       Opcode::kMove,
       OutVReg{constant_size},
       Imm{constant, constant_size});
-  instr->setInput(0, std::make_unique<Operand>(move, Operand::kLinked));
+  instr->setInput(
+      0,
+      move->basicBlock()->function()->allocateOperand(move, Operand::kLinked));
 
   return kChanged;
 }
@@ -204,11 +210,16 @@ RewriteResult rewriteBinaryOpLargeConstant(instr_iter_t instr_iter) {
     auto sext = block->allocateInstrBefore(
         instr_iter, Opcode::kSext, OutVReg{in1->dataType()});
     sext->appendInput(instr->releaseInput(0));
-    instr->setInput(0, std::make_unique<Operand>(sext, Operand::kLinked));
+    instr->setInput(
+        0,
+        sext->basicBlock()->function()->allocateOperand(
+            sext, Operand::kLinked));
   }
 
   // Replace the constant with the move.
-  instr->setInput(1, std::make_unique<Operand>(move, Operand::kLinked));
+  instr->setInput(
+      1,
+      move->basicBlock()->function()->allocateOperand(move, Operand::kLinked));
 
   return kChanged;
 }
@@ -249,7 +260,8 @@ RewriteResult rewriteGuardLargeConstant(instr_iter_t instr_iter) {
       OutVReg(),
       Imm(target_imm, target_opnd->dataType()));
   instr->setInput(
-      kTargetIndex, std::make_unique<Operand>(move, Operand::kLinked));
+      kTargetIndex,
+      move->basicBlock()->function()->allocateOperand(move, Operand::kLinked));
   return kChanged;
 }
 
@@ -316,7 +328,9 @@ RewriteResult rewriteLoadArg(instr_iter_t instr_iter, Environ* env) {
 
   // Replace guard var with the loaded type and change kind to kIs.
   instr->setInput(
-      kGuardVarIndex, std::make_unique<Operand>(type_load, Operand::kLinked));
+      kGuardVarIndex,
+      type_load->basicBlock()->function()->allocateOperand(
+          type_load, Operand::kLinked));
   instr->getInput(kKindIndex)->setConstant(kIs);
 
   return kChanged;
@@ -384,7 +398,9 @@ bool lowerStackInputToVreg(instr_iter_t instr_iter, size_t idx) {
   auto dt = input->dataType();
   auto move = instr->basicBlock()->allocateInstrBefore(
       instr_iter, Opcode::kLoad, OutVReg{dt}, Stk{loc, dt});
-  instr->setInput(idx, std::make_unique<Operand>(move, Operand::kLinked));
+  instr->setInput(
+      idx,
+      move->basicBlock()->function()->allocateOperand(move, Operand::kLinked));
   return true;
 }
 
@@ -448,7 +464,9 @@ bool lowerImmediateInputToVreg(instr_iter_t instr_iter, size_t idx) {
       Opcode::kMove,
       OutVReg{input->dataType()},
       Imm{input->getConstant(), input->dataType()});
-  instr->setInput(idx, std::make_unique<Operand>(move, Operand::kLinked));
+  instr->setInput(
+      idx,
+      move->basicBlock()->function()->allocateOperand(move, Operand::kLinked));
   return true;
 }
 
@@ -516,7 +534,10 @@ RewriteResult rewriteStoreImmediateToVreg(instr_iter_t instr_iter) {
         Opcode::kMove,
         OutVReg{DataType::k64bit},
         Imm{input->getConstant(), DataType::k64bit});
-    instr->setInput(0, std::make_unique<Operand>(move, Operand::kLinked));
+    instr->setInput(
+        0,
+        move->basicBlock()->function()->allocateOperand(
+            move, Operand::kLinked));
     return kChanged;
   }
 
@@ -525,7 +546,10 @@ RewriteResult rewriteStoreImmediateToVreg(instr_iter_t instr_iter) {
     auto dt = input->dataType();
     auto move = block->allocateInstrBefore(
         instr_iter, Opcode::kLoad, OutVReg{dt}, Stk{loc, dt});
-    instr->setInput(0, std::make_unique<Operand>(move, Operand::kLinked));
+    instr->setInput(
+        0,
+        move->basicBlock()->function()->allocateOperand(
+            move, Operand::kLinked));
     return kChanged;
   }
 
@@ -618,7 +642,9 @@ bool needsMoreThanTwoMovInstructions(uint64_t value) {
               OutVReg{input->dataType()},
               Imm{input->getConstant(), input->dataType()});
           instr->setInput(
-              0, std::make_unique<Operand>(pool_load, Operand::kLinked));
+              0,
+              pool_load->basicBlock()->function()->allocateOperand(
+                  pool_load, Operand::kLinked));
         } else {
           instr->setOpcode(Opcode::kMovConstPool);
         }
@@ -702,6 +728,7 @@ bool needsMoreThanTwoMovInstructions(uint64_t value) {
           continue;
         }
         indirect->resetMemoryIndirectBase(
+            instr->basicBlock()->function(),
             getOrCreateStrip(base->getLinkedInstr()));
       }
 
@@ -714,6 +741,7 @@ bool needsMoreThanTwoMovInstructions(uint64_t value) {
           if (base != nullptr && base->isLinked() &&
               base->dataType() == DataType::kObject) {
             indirect->resetMemoryIndirectBase(
+                instr->basicBlock()->function(),
                 getOrCreateStrip(base->getLinkedInstr()));
           }
         }
@@ -754,7 +782,10 @@ bool needsMoreThanTwoMovInstructions(uint64_t value) {
           continue;
         }
         Instruction* strip = getOrCreateStrip(operand->getLinkedInstr());
-        instr->setInput(i, std::make_unique<Operand>(strip, Operand::kLinked));
+        instr->setInput(
+            i,
+            strip->basicBlock()->function()->allocateOperand(
+                strip, Operand::kLinked));
       }
     }
   }
