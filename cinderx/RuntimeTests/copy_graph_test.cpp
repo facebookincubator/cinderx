@@ -104,10 +104,16 @@ TEST(CopyGraphTest, CopyGraphWithTypeMultiCycles) {
       {-7, Types[1]},
   };
 
-  for (auto& op : ops) {
+  for (const auto& op : ops) {
     if (op.to == CopyGraph::kTempLoc) {
       continue;
     }
-    EXPECT_EQ(op.type, cinderx::map_get(expected, op.to));
+    const auto it = expected.find(op.to);
+    ASSERT_NE(it, expected.end())
+        << "Unexpected or repeated destination: " << op.to;
+    EXPECT_EQ(op.type, it->second) << "Destination: " << op.to;
+    expected.erase(it);
   }
+  EXPECT_TRUE(expected.empty())
+      << "Missing destinations and types: " << testing::PrintToString(expected);
 }
