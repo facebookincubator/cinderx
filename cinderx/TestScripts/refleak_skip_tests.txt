@@ -29,6 +29,14 @@ test_cinderx.test_compiler.test_static.test_elide_type_checks.*
 test_cinderx.test_jit_generators.*
 test_cinderx.test_jit_inliner.*
 
+# Known CinderX limitation: the JIT tracks which functions use a compile by
+# their vectorcall. These tests replace a compiled function's vectorcall with
+# PyFunction_SetVectorcall(), so the function's reference to its compile is
+# never released. That leaks in every build and, in debug builds, trips
+# `!functions_.contains(func)` in CompiledFunction::addFunction() when a rerun
+# allocates the next function for the same code at the same address.
+test.test_call.TestPEP590.test_setvectorcall*
+
 # Compile-time stress test: force-compiles many functions as a wall-time
 # benchmark, so it accumulates JIT state by design and is far too slow to rerun
 # under refleak's repeated runs.
