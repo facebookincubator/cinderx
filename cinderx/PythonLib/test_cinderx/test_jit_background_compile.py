@@ -229,9 +229,9 @@ class BackgroundCompileTest(unittest.TestCase):
         """Once a top-level function's code fails to compile, neither it nor
         another function sharing its code queues the same failing compile.
 
-        The JIT refuses to compile locals(), so every compile of f() fails.
-        Covers both compiling every function and compiling after a call
-        threshold.
+        The JIT cannot compile DELETE_DEREF, emitted when f deletes a local
+        captured by a closure. Covers both compiling every function and
+        compiling after a call threshold.
         """
 
         code = textwrap.dedent("""
@@ -242,7 +242,9 @@ class BackgroundCompileTest(unittest.TestCase):
         cinderx.jit.background_compile(True)
 
         def f():
-            return locals()
+            x = 1
+            capture = lambda: x
+            del x
 
         for _ in range(5):
             f()
