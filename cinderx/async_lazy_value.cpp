@@ -10,6 +10,7 @@
 #include "cinderx/module_state.h"
 #include "cinderx/Common/define.h"
 #include "cinderx/Common/string.h"
+#include "cinderx/Common/util.h"
 #include "cinderx/Common/py-portability.h"
 // clang-format on
 
@@ -326,6 +327,24 @@ typedef struct {
   PyObject* alv_parent;
 } AsyncLazyValueObj;
 
+// On free-threaded builds the value's critical section guards its state
+// transitions, `alv_futures` and `alv_args`/`alv_kwargs`; with a GIL it is a
+// no-op. It is never held across a call that can run Python code: callers
+// decide under it, release it, then make the call. So it is never held while
+// another object's critical section is taken, and cannot deadlock.
+// The state is also published with release and read with acquire, so a reader
+// that sees ALV_DONE without the critical section also sees `alv_result`, which
+// does not change after that.
+static ASYNC_LAZY_VALUE_STATE get_alv_state(AsyncLazyValueObj* self) {
+  return cinderx::AtomicRef{self->alv_state}.load(std::memory_order_acquire);
+}
+
+static void set_alv_state(
+    AsyncLazyValueObj* self,
+    ASYNC_LAZY_VALUE_STATE state) {
+  cinderx::AtomicRef{self->alv_state}.store(state, std::memory_order_release);
+}
+
 typedef struct {
   PyObject_HEAD
   AsyncLazyValueObj* alvc_target;
@@ -536,15 +555,31 @@ static int AsyncLazyValue_future_set_exception(FutureObj* self, PyObject* res) {
 }
 
 static int AsyncLazyValue_set_result(AsyncLazyValueObj* self, PyObject* res) {
-  self->alv_result = res;
-  Py_INCREF(res);
-  self->alv_state = ALV_DONE;
-  if (notify_futures(self->alv_futures, AsyncLazyValue_future_set_result, res) <
-      0) {
+  PyObject* waiters;
+  {
+    // Detached together with the state change, without allocating, so that
+    // every waiter added before it is notified. A waiter whose append races
+    // this can still be missed: the append does not re-check the state until
+    // D135211687.
+    cinderx::CriticalSectionGuard guard{reinterpret_cast<PyObject*>(self)};
+    self->alv_result = Py_NewRef(res);
+    set_alv_state(self, ALV_DONE);
+    waiters = std::exchange(self->alv_futures, nullptr);
+  }
+  int notified = notify_futures(waiters, AsyncLazyValue_future_set_result, res);
+  Py_XDECREF(waiters);
+  if (notified < 0) {
     return -1;
   }
-  Py_CLEAR(self->alv_args);
-  Py_CLEAR(self->alv_kwargs);
+  PyObject* args;
+  PyObject* kwargs;
+  {
+    cinderx::CriticalSectionGuard guard{reinterpret_cast<PyObject*>(self)};
+    args = std::exchange(self->alv_args, nullptr);
+    kwargs = std::exchange(self->alv_kwargs, nullptr);
+  }
+  Py_XDECREF(args);
+  Py_XDECREF(kwargs);
 
   return 0;
 }
@@ -561,17 +596,19 @@ static int AsyncLazyValue_set_error(AsyncLazyValueObj* self, PyObject* exc) {
     return -1;
   }
 
-  int notified = is_cancelled_error
-      ? notify_futures(self->alv_futures, future_cancel_impl, exc)
-      : notify_futures(
-            self->alv_futures, AsyncLazyValue_future_set_exception, exc);
-  if (notified < 0) {
-    return -1;
+  // Detached together with the state change, so that a waiter added later
+  // belongs to the next computation rather than to this one's notified list.
+  PyObject* waiters;
+  {
+    cinderx::CriticalSectionGuard guard{reinterpret_cast<PyObject*>(self)};
+    waiters = std::exchange(self->alv_futures, nullptr);
+    set_alv_state(self, ALV_NOT_STARTED);
   }
-
-  Py_CLEAR(self->alv_futures);
-  self->alv_state = ALV_NOT_STARTED;
-  return 0;
+  int notified = is_cancelled_error
+      ? notify_futures(waiters, future_cancel_impl, exc)
+      : notify_futures(waiters, AsyncLazyValue_future_set_exception, exc);
+  Py_XDECREF(waiters);
+  return notified < 0 ? -1 : 0;
 }
 
 static PyObject* AsyncLazyValue_new_computeobj(AsyncLazyValueObj* self) {
@@ -598,6 +635,7 @@ AsyncLazyValue_init(AsyncLazyValueObj* self, PyObject* args, PyObject* kwargs) {
     PyErr_SetString(PyExc_TypeError, "'coro' argument expected");
     return -1;
   }
+  cinderx::CriticalSectionGuard guard{reinterpret_cast<PyObject*>(self)};
   self->alv_args = args;
   Py_INCREF(args);
   self->alv_kwargs = kwargs;
@@ -605,7 +643,7 @@ AsyncLazyValue_init(AsyncLazyValueObj* self, PyObject* args, PyObject* kwargs) {
 
   self->alv_futures = nullptr;
   self->alv_result = nullptr;
-  self->alv_state = ALV_NOT_STARTED;
+  set_alv_state(self, ALV_NOT_STARTED);
   return 0;
 }
 
@@ -634,14 +672,17 @@ static PyObject* AsyncLazyValue_new_future(
   if (fut == nullptr) {
     return nullptr;
   }
-  if (self->alv_futures == nullptr) {
-    self->alv_futures = PyList_New(0);
+  int appended;
+  {
+    cinderx::CriticalSectionGuard guard{reinterpret_cast<PyObject*>(self)};
     if (self->alv_futures == nullptr) {
-      Py_DECREF(fut);
-      return nullptr;
+      self->alv_futures = PyList_New(0);
     }
+    appended = self->alv_futures == nullptr
+        ? -1
+        : PyList_Append(self->alv_futures, (PyObject*)fut);
   }
-  if (PyList_Append(self->alv_futures, (PyObject*)fut) < 0) {
+  if (appended < 0) {
     Py_DECREF(fut);
     return nullptr;
   }
@@ -649,13 +690,22 @@ static PyObject* AsyncLazyValue_new_future(
 }
 
 static PyObject* AsyncLazyValue_await(AsyncLazyValueObj* self) {
-  switch (self->alv_state) {
-    case ALV_NOT_STARTED: {
-      PyObject* compute = AsyncLazyValue_new_computeobj(self);
-      if (compute == nullptr) {
-        return nullptr;
+  ASYNC_LAZY_VALUE_STATE state;
+  PyObject* compute = nullptr;
+  {
+    // Deciding and starting under the critical section, so that concurrent
+    // awaits start one computation.
+    cinderx::CriticalSectionGuard guard{reinterpret_cast<PyObject*>(self)};
+    state = get_alv_state(self);
+    if (state == ALV_NOT_STARTED) {
+      compute = AsyncLazyValue_new_computeobj(self);
+      if (compute != nullptr) {
+        set_alv_state(self, ALV_RUNNING);
       }
-      self->alv_state = ALV_RUNNING;
+    }
+  }
+  switch (state) {
+    case ALV_NOT_STARTED: {
       return compute;
     }
     case ALV_RUNNING: {
@@ -745,7 +795,7 @@ static PyObject* AsyncLazyValue_new_task(
 static PyObject* AsyncLazyValue_ensure_future(
     AsyncLazyValueObj* self,
     PyObject* loop) {
-  switch (self->alv_state) {
+  switch (get_alv_state(self)) {
     case ALV_DONE: {
       PyObject* fut = future_new(loop);
       if (fut == nullptr) {
@@ -775,7 +825,8 @@ static PyObject* AsyncLazyValue_ensure_future(
         Py_DECREF(loop);
       }
       if (result) {
-        self->alv_state = ALV_RUNNING;
+        cinderx::CriticalSectionGuard guard{reinterpret_cast<PyObject*>(self)};
+        set_alv_state(self, ALV_RUNNING);
       }
       return result;
     }
@@ -828,7 +879,7 @@ static PySendResult AsyncLazyValue_itersend(
     AsyncLazyValueObj* self,
     PyObject* Py_UNUSED(sentValue),
     PyObject** pResult) {
-  switch (self->alv_state) {
+  switch (get_alv_state(self)) {
     case ALV_NOT_STARTED:
     case ALV_RUNNING: {
       PyErr_SetString(PyExc_TypeError, "AsyncLazyValue needs to be awaited");
@@ -866,8 +917,11 @@ static PyObject* AsyncLazyValue_iternext(AsyncLazyValueObj* self) {
 static PyObject* AsyncLazyValue_get_awaiting_tasks(
     AsyncLazyValueObj* self,
     PyObject* Py_UNUSED(ignored)) {
-  Py_ssize_t n =
-      self->alv_futures != nullptr ? PyList_GET_SIZE(self->alv_futures) : 0;
+  Py_ssize_t n;
+  {
+    cinderx::CriticalSectionGuard guard{reinterpret_cast<PyObject*>(self)};
+    n = self->alv_futures != nullptr ? PyList_GET_SIZE(self->alv_futures) : 0;
+  }
   return PyLong_FromSsize_t(n);
 }
 
@@ -877,7 +931,7 @@ static PyObject* AsyncLazyValue_get_state(
   DEFINE_STATIC_STRING(not_started);
   DEFINE_STATIC_STRING(running);
   DEFINE_STATIC_STRING(done);
-  switch (self->alv_state) {
+  switch (get_alv_state(self)) {
     case ALV_NOT_STARTED:
       return s_not_started;
     case ALV_RUNNING:
@@ -981,18 +1035,43 @@ static void forward_and_clear_pending_awaiter(AsyncLazyValueComputeObj* self) {
     subsequent 'send' calls.
  */
 static PyObject* AsyncLazyValueCompute_create_and_set_subcoro(
-    AsyncLazyValueComputeObj* self) {
-  if (self->alvc_target->alv_args == nullptr) {
+    AsyncLazyValueComputeObj* self,
+    bool* finished_elsewhere) {
+  PyObject* argtuple;
+  PyObject* kwargs;
+  bool finished;
+  {
+    // Strong references, because another thread finishing the value releases
+    // them while this call runs.
+    cinderx::CriticalSectionGuard guard{
+        reinterpret_cast<PyObject*>(self->alvc_target)};
+    argtuple = Py_XNewRef(self->alvc_target->alv_args);
+    kwargs = Py_XNewRef(self->alvc_target->alv_kwargs);
+    finished = get_alv_state(self->alvc_target) == ALV_DONE;
+  }
+  if (finished) {
+    // Another compute finished the value after this one was made; it may not
+    // have released the arguments yet.
+    Py_XDECREF(argtuple);
+    Py_XDECREF(kwargs);
+    *finished_elsewhere = true;
+    PyErr_SetString(
+        PyExc_RuntimeError, "cannot reuse already awaited AsyncLazyValue");
+    return nullptr;
+  }
+  if (argtuple == nullptr) {
     // Made with `__new__` alone.
+    Py_XDECREF(kwargs);
     PyErr_SetString(
         PyExc_TypeError, "AsyncLazyValue.__init__() was not called");
     return nullptr;
   }
-  Py_ssize_t nargs = PyTuple_GET_SIZE(self->alvc_target->alv_args);
-  PyObject** args = &PyTuple_GET_ITEM(self->alvc_target->alv_args, 0);
-  PyObject* kwargs = self->alvc_target->alv_kwargs;
+  Py_ssize_t nargs = PyTuple_GET_SIZE(argtuple);
+  PyObject** args = &PyTuple_GET_ITEM(argtuple, 0);
   PyObject* result =
       PyObject_VectorcallDict(args[0], args + 1, (nargs - 1), kwargs);
+  Py_DECREF(argtuple);
+  Py_XDECREF(kwargs);
   if (result == nullptr) {
     return nullptr;
   }
@@ -1100,9 +1179,14 @@ static PyObject* AsyncLazyValueCompute_itersend_(
   if (self->alvc_coroobj == nullptr) {
     // here alvc_coroobj coroutine object was not created yet -
     // call coroutine and set coroutine object for subsequent sends
-    PyObject* retval = AsyncLazyValueCompute_create_and_set_subcoro(self);
+    bool finished_elsewhere = false;
+    PyObject* retval =
+        AsyncLazyValueCompute_create_and_set_subcoro(self, &finished_elsewhere);
     if (retval == nullptr) {
-      // failed - handle error
+      if (finished_elsewhere) {
+        // The value is not this compute's to fail.
+        return nullptr;
+      }
       return AsyncLazyValueCompute_handle_error(self, tstate, 1, 0);
     }
     Py_DECREF(retval);

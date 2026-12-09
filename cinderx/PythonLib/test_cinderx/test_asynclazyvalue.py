@@ -1,6 +1,7 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
 import asyncio
+import contextlib
 import ctypes
 import functools
 import gc
@@ -24,7 +25,7 @@ from functools import wraps
 from textwrap import dedent
 from time import time
 
-from cinderx.test_support import ENCODING, subprocess_env
+from cinderx.test_support import ENCODING, FREE_THREADING_BUILD, subprocess_env
 
 
 def async_test(
@@ -46,6 +47,50 @@ def make_task(
     **kwargs: Any,
 ) -> asyncio.Task[Any]:
     return task_type(coro, loop=loop, **kwargs)
+
+
+def run_on_threads_at_once(
+    num_threads: int,
+    rounds: int,
+    step: Callable[[int, int], None],
+    thread_context: Callable[
+        [], contextlib.AbstractContextManager[object]
+    ] = contextlib.nullcontext,
+) -> None:
+    """Call `step(thread, round)` on every thread at the same moment, round by
+    round. Threads wait at a barrier, then spin on the round number rather than
+    block, so that they all arrive at once."""
+    start = [-1]
+    barrier = threading.Barrier(num_threads + 1)
+
+    def run(i: int) -> None:
+        with thread_context():
+            for r in range(rounds):
+                barrier.wait()
+                while start[0] != r:
+                    pass
+                step(i, r)
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(num_threads)]
+    for thread in threads:
+        thread.start()
+    for r in range(rounds):
+        barrier.wait()
+        start[0] = r
+    for thread in threads:
+        thread.join()
+
+
+@contextlib.contextmanager
+def thread_event_loop() -> Generator[None, None, None]:
+    # A waiter's future needs an event loop in its thread.
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        yield
+    finally:
+        asyncio.set_event_loop(None)
+        loop.close()
 
 
 class AsyncLazyValueCoroTest(unittest.TestCase):
@@ -506,6 +551,117 @@ class AsyncLazyValueTest(unittest.TestCase):
         with self.assertRaises(TypeError):
             send(av, None, ctypes.byref(result))
         self.assertIsNone(result.value)
+
+    def test_compute_started_after_the_value_finished_raises(self) -> None:
+        # A compute kept by a task factory that failed, started only after
+        # another compute finished the value and released its arguments.
+        async def g() -> int:
+            return 1
+
+        kept: list[Any] = []
+
+        def failing_task_factory(loop: Any, coro: Any, **kwargs: Any) -> Any:
+            kept.append(coro)
+            raise RuntimeError("no task")
+
+        alv = AsyncLazyValue(g)
+        self.loop.set_task_factory(failing_task_factory)
+        with self.assertRaisesRegex(RuntimeError, "no task"):
+            # pyrefly: ignore [missing-attribute]
+            alv.ensure_future(self.loop)
+        self.loop.set_task_factory(None)
+        # pyrefly: ignore [missing-attribute]
+        self.assertEqual(self.loop.run_until_complete(alv.ensure_future(self.loop)), 1)
+
+        with self.assertRaisesRegex(RuntimeError, "cannot reuse"):
+            kept.pop().send(None)
+        # The stale compute leaves the finished value alone.
+        # pyrefly: ignore [missing-attribute]
+        self.assertEqual(alv.alv_state, "done")
+        # pyrefly: ignore [missing-attribute]
+        self.assertEqual(self.loop.run_until_complete(alv.ensure_future(self.loop)), 1)
+
+    def test_compute_started_while_the_value_finishes_raises(self) -> None:
+        # A kept compute started from a waiter's callback scheduling, after the
+        # value is done but before it releases its arguments.
+        calls = 0
+
+        async def g() -> int:
+            nonlocal calls
+            calls += 1
+            return 1
+
+        kept: list[Any] = []
+        errors: list[BaseException] = []
+
+        def failing_task_factory(loop: Any, coro: Any, **kwargs: Any) -> Any:
+            kept.append(coro)
+            raise RuntimeError("no task")
+
+        class SendingLoop(asyncio.SelectorEventLoop):
+            def call_soon(self, callback: Any, *args: Any, **kwargs: Any) -> Any:
+                if kept:
+                    try:
+                        kept.pop().send(None)
+                    except Exception as e:
+                        errors.append(e)
+                return super().call_soon(callback, *args, **kwargs)
+
+        waiter_loop = SendingLoop()
+        self.addCleanup(waiter_loop.close)
+        alv = AsyncLazyValue(g)
+        self.loop.set_task_factory(failing_task_factory)
+        with self.assertRaisesRegex(RuntimeError, "no task"):
+            # pyrefly: ignore [missing-attribute]
+            alv.ensure_future(self.loop)
+        self.loop.set_task_factory(None)
+        # pyrefly: ignore [missing-attribute]
+        task = alv.ensure_future(self.loop)
+        # pyrefly: ignore [missing-attribute]
+        waiter = alv.ensure_future(waiter_loop)
+        waiter.add_done_callback(lambda fut: None)
+        self.assertEqual(self.loop.run_until_complete(task), 1)
+
+        self.assertEqual(calls, 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], RuntimeError)
+        self.assertIn("cannot reuse", str(errors[0]))
+        # pyrefly: ignore [missing-attribute]
+        self.assertEqual(alv.alv_state, "done")
+        self.assertEqual(waiter.result(), 1)
+
+    def test_concurrent_awaits_start_one_computation(self) -> None:
+        # Threads awaiting the same fresh value at once must share one
+        # computation; without a GIL they could all see it not started.
+        num_threads = 8
+        # The race needs a free-threaded build; with a GIL a few rounds check
+        # the same behaviour without the cost of spinning threads.
+        rounds = 2000 if FREE_THREADING_BUILD else 20
+        runs = [0] * rounds
+
+        async def compute(r: int) -> int:
+            runs[r] += 1
+            return r
+
+        values = [AsyncLazyValue(compute, r) for r in range(rounds)]
+        awaited: list[list[Any]] = [[None] * num_threads for _ in range(rounds)]
+
+        def await_value(i: int, r: int) -> None:
+            awaited[r][i] = values[r].__await__()
+
+        run_on_threads_at_once(num_threads, rounds, await_value, thread_event_loop)
+
+        for r in range(rounds):
+            computes = [
+                it for it in awaited[r] if type(it).__name__ == "AsyncLazyValueCompute"
+            ]
+            self.assertEqual(len(computes), 1, f"round {r}")
+            others = [it for it in awaited[r] if it is not computes[0]]
+            for it in computes + others:
+                with self.assertRaises(StopIteration) as ctx:
+                    it.send(None)
+                self.assertEqual(ctx.exception.value, r)
+        self.assertEqual(runs, [1] * rounds)
 
     def test_ensure_future_reuses_task_type(self) -> None:
         async def async_func(x: int) -> int:
