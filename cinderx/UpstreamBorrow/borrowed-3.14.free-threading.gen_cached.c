@@ -273,6 +273,27 @@ _PyInterpreterState_GetConfig(PyInterpreterState *interp)
 PyDictKeysObject* ci_dict_empty_keys;
 #define Py_EMPTY_KEYS ci_dict_empty_keys
 
+#ifdef META_PYTHON
+// Runtimes built before _PyType_Modified_Unlocked was exported don't provide
+// it. insert_split_key holds the type lock when calling it, so PyType_Modified
+// is an equivalent fallback: re-entering the mutex of the top-most critical
+// section is a no-op.
+#if defined(__GNUC__) || defined(__clang__)
+extern void _PyType_Modified_Unlocked(PyTypeObject* type)
+    __attribute__((weak));
+#endif
+static inline void Ci_PyType_Modified_Unlocked(PyTypeObject* type) {
+#if defined(__GNUC__) || defined(__clang__)
+  if (_PyType_Modified_Unlocked == NULL) {
+    PyType_Modified(type);
+    return;
+  }
+#endif
+  _PyType_Modified_Unlocked(type);
+}
+#define _PyType_Modified_Unlocked Ci_PyType_Modified_Unlocked
+#endif
+
 // This was mostly generated with:
 //   buck run fbcode//cinderx/UpstreamBorrow:callgraph -- --py_version 3.14 <(echo '{"Objects/dictobject.c": ["_PyObjectDict_SetItem", "_PyDict_LookupIndex", "_Py_dict_lookup",  "_PyDictKeys_StringLookup", "_PyDictKeys_StringLookupSplit", "_PyDictKeys_GetVersionForCurrentState", "_PyDictKeys_StringLookupAndVersion", "_PyDict_GetKeysVersionForCurrentState"]}')
 // except compare_unicode_unicode, compare_unicode_generic, compare_generic.
@@ -1514,6 +1535,14 @@ insert_split_key(PyDictKeysObject *keys, PyObject *key, Py_hash_t hash)
     if (ix >= 0) {
         return ix;
     }
+
+#ifdef META_PYTHON
+    // We need to acquire the type lock before the keys mutex. Another lock
+    // is never acquired below the keys mutex but a keys mutex can be acquired
+    // elsewhere while we hold the types lock. To avoid deadlocks we must always
+    // acquire the type lock first.
+    Py_BEGIN_CRITICAL_SECTION_MUTEX(&CiInterpPost(_PyInterpreterState_GET())->types.mutex);
+#endif
 #endif
 
     LOCK_KEYS(keys);
@@ -1522,7 +1551,12 @@ insert_split_key(PyDictKeysObject *keys, PyObject *key, Py_hash_t hash)
         // Insert into new slot
         FT_ATOMIC_STORE_UINT32_RELAXED(keys->dk_version, 0);
 #ifdef META_PYTHON
-        _PyDict_SplitKeysInvalidated(keys);
+        struct _instancekeysobject *shared_keys = _PyDictKeys_AsSharedKeys(keys);
+        PyTypeObject *type = FT_ATOMIC_LOAD_PTR_ACQUIRE(shared_keys->dsk_owning_type);
+        if (type) {
+            // we acquired the type lock above
+            _PyType_Modified_Unlocked(type);
+        }
 #endif
         Py_ssize_t hashpos = find_empty_slot(keys, hash);
         ix = keys->dk_nentries;
@@ -1533,6 +1567,10 @@ insert_split_key(PyDictKeysObject *keys, PyObject *key, Py_hash_t hash)
     }
     assert (ix < SHARED_KEYS_MAX_SIZE);
     UNLOCK_KEYS(keys);
+
+#if defined(Py_GIL_DISABLED) && defined(META_PYTHON)
+    Py_END_CRITICAL_SECTION();
+#endif
     return ix;
 }
 static void
