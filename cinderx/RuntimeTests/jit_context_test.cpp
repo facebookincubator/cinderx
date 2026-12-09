@@ -27,6 +27,40 @@ using namespace cinderx::jit;
 
 using JITModuleTest = RuntimeTest;
 
+TEST_F(
+    JITModuleTest,
+    PageInProfilerDependenciesWithoutContextReturnsEmptyList) {
+  ModuleState* state = moduleState();
+  Ref<> query = Ref<>::steal(PyObject_GetAttrString(
+      state->cinderx_module, "page_in_profiler_dependencies"));
+  ASSERT_NE(query, nullptr);
+
+  std::unique_ptr<IJitContext> saved = std::move(state->jit_context);
+  Ref<> result = Ref<>::steal(PyObject_CallNoArgs(query));
+  state->jit_context = std::move(saved);
+
+  ASSERT_NE(result, nullptr);
+  ASSERT_TRUE(PyList_Check(result));
+  EXPECT_EQ(PyList_Size(result), 0);
+  EXPECT_EQ(PyErr_Occurred(), nullptr);
+}
+
+TEST_F(JITModuleTest, InlineCacheStatsWithoutContextReturnsEmptyDict) {
+  ModuleState* state = moduleState();
+  Ref<> query = Ref<>::steal(PyObject_GetAttrString(
+      state->cinderx_module, "get_and_clear_inline_cache_stats"));
+  ASSERT_NE(query, nullptr);
+
+  std::unique_ptr<IJitContext> saved = std::move(state->jit_context);
+  Ref<> result = Ref<>::steal(PyObject_CallNoArgs(query));
+  state->jit_context = std::move(saved);
+
+  ASSERT_NE(result, nullptr);
+  ASSERT_TRUE(PyDict_Check(result));
+  EXPECT_EQ(PyDict_Size(result), 0);
+  EXPECT_EQ(PyErr_Occurred(), nullptr);
+}
+
 TEST_F(JITModuleTest, ForceCompileWithoutModuleStateRaises) {
   Ref<> native = Ref<>::steal(PyImport_ImportModule("_cinderx"));
   ASSERT_NE(native, nullptr);

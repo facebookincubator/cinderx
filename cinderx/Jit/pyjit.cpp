@@ -3324,7 +3324,11 @@ PyObject* mlock_profiler_dependencies(PyObject* mod, PyObject*) {
 }
 
 PyObject* page_in_profiler_dependencies(PyObject* mod, PyObject*) {
-  Ref<> qualnames = jitCtx(mod)->pageInProfilerDependencies();
+  auto* ctx = jitCtx(mod);
+  if (ctx == nullptr) {
+    return PyList_New(0);
+  }
+  Ref<> qualnames = ctx->pageInProfilerDependencies();
   return qualnames.release();
 }
 
@@ -3506,6 +3510,9 @@ PyObject* get_and_clear_inline_cache_stats(PyObject* mod, PyObject*) {
   auto stats = Ref<>::steal(PyDict_New());
   if (stats == nullptr) {
     return nullptr;
+  }
+  if (ctx == nullptr) {
+    return stats.release();
   }
 
   auto make_inline_cache_stats = [](PyObject* stats, CacheStats& cache_stats) {
