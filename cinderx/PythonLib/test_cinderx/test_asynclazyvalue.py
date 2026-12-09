@@ -663,6 +663,67 @@ class AsyncLazyValueTest(unittest.TestCase):
                 self.assertEqual(ctx.exception.value, r)
         self.assertEqual(runs, [1] * rounds)
 
+    def test_failed_start_releases_waiters_added_while_starting(self) -> None:
+        # A waiter added while ensure_future() creates the task, which then
+        # fails before any task exists, has no computation to finish it.
+        async def g() -> int:
+            return 1
+
+        alv = AsyncLazyValue(g)
+        waiters = []
+        other_loop = self.loop
+
+        class FailingLoop:
+            def create_task(self, coro: Any) -> "asyncio.Task[Any]":
+                # pyrefly: ignore [missing-attribute]
+                waiters.append(alv.ensure_future(other_loop))
+                raise RuntimeError("no tasks")
+
+        with self.assertRaisesRegex(RuntimeError, "no tasks"):
+            # pyrefly: ignore [missing-attribute]
+            alv.ensure_future(FailingLoop())
+        # pyrefly: ignore [missing-attribute]
+        self.assertEqual(alv.alv_state, "not_started")
+        (waiter,) = waiters
+        self.assertTrue(waiter.done())
+        self.assertTrue(waiter.cancelled() or waiter.exception() is not None)
+
+    def test_concurrent_ensure_futures_start_one_computation(self) -> None:
+        # Threads calling ensure_future() on the same fresh value at once must
+        # share one computation: one gets the task, the others its result.
+        num_threads = 8
+        # The race needs a free-threaded build; with a GIL a few rounds check
+        # the same behaviour without the cost of spinning threads.
+        rounds = 300 if FREE_THREADING_BUILD else 20
+        runs = [0] * rounds
+
+        async def compute(r: int) -> int:
+            runs[r] += 1
+            return r
+
+        values = [AsyncLazyValue(compute, r) for r in range(rounds)]
+        loops = [asyncio.new_event_loop() for _ in range(num_threads)]
+        self.addCleanup(lambda: [loop.close() for loop in loops])
+        started: list[list[Any]] = [[None] * num_threads for _ in range(rounds)]
+
+        def ensure_future(i: int, r: int) -> None:
+            # pyrefly: ignore [missing-attribute]
+            started[r][i] = values[r].ensure_future(loops[i])
+
+        run_on_threads_at_once(num_threads, rounds, ensure_future)
+
+        for r in range(rounds):
+            tasks = [
+                (i, fut)
+                for i, fut in enumerate(started[r])
+                if isinstance(fut, asyncio.Task)
+            ]
+            self.assertEqual(len(tasks), 1, f"round {r}")
+            i, task = tasks[0]
+            self.assertEqual(loops[i].run_until_complete(task), r)
+            self.assertEqual([fut.result() for fut in started[r]], [r] * num_threads)
+        self.assertEqual(runs, [1] * rounds)
+
     def test_ensure_future_reuses_task_type(self) -> None:
         async def async_func(x: int) -> int:
             return x
@@ -766,6 +827,70 @@ class AsyncLazyValueTest(unittest.TestCase):
         self.assertEqual(self.loop.run_until_complete(task), 3)
         del task_type, task
         gc.collect()
+
+    def test_ensure_future_with_eagerly_completed_task(self) -> None:
+        awaiters = []
+
+        async def g() -> int:
+            awaiters.append(alv.__await__())
+            return 3
+
+        alv = AsyncLazyValue(g)
+
+        async def run() -> None:
+            loop = asyncio.get_running_loop()
+            loop.set_task_factory(asyncio.eager_task_factory)
+            # pyrefly: ignore [missing-attribute]
+            task = alv.ensure_future(loop)
+            self.assertTrue(task.done())
+            self.assertEqual(task.result(), 3)
+            # pyrefly: ignore [missing-attribute]
+            self.assertEqual(alv.alv_state, "done")
+            with self.assertRaises(StopIteration) as ctx:
+                awaiters[0].send(None)
+            self.assertEqual(ctx.exception.value, 3)
+
+        self.loop.run_until_complete(run())
+
+    def test_ensure_future_keeps_done_when_task_creation_fails_late(self) -> None:
+        class NoTracebackTask(asyncio.Task):
+            @property
+            def _source_traceback(self) -> None:
+                raise RuntimeError("no traceback")
+
+        async def g() -> int:
+            return 4
+
+        async def run() -> None:
+            loop = asyncio.get_running_loop()
+            loop.set_task_factory(
+                functools.partial(make_task, NoTracebackTask, eager_start=True)
+            )
+            alv = AsyncLazyValue(g)
+            with self.assertRaisesRegex(RuntimeError, "no traceback"):
+                # pyrefly: ignore [missing-attribute]
+                alv.ensure_future(loop)
+            # pyrefly: ignore [missing-attribute]
+            self.assertEqual(alv.alv_state, "done")
+            self.assertEqual(await alv, 4)
+
+        self.loop.run_until_complete(run())
+
+    def test_ensure_future_failure_leaves_value_not_started(self) -> None:
+        class FailingLoop:
+            def create_task(self, coro: Any) -> "asyncio.Task[Any]":
+                coro.close()
+                raise RuntimeError("no tasks")
+
+        async def g() -> int:
+            return 1
+
+        alv = AsyncLazyValue(g)
+        with self.assertRaisesRegex(RuntimeError, "no tasks"):
+            # pyrefly: ignore [missing-attribute]
+            alv.ensure_future(FailingLoop())
+        # pyrefly: ignore [missing-attribute]
+        self.assertEqual(alv.alv_state, "not_started")
 
     @async_test
     async def test_two_tasks(self) -> None:

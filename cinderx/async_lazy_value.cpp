@@ -611,6 +611,27 @@ static int AsyncLazyValue_set_error(AsyncLazyValueObj* self, PyObject* exc) {
   return notified < 0 ? -1 : 0;
 }
 
+// Fails `waiters` (a detached list, which this steals) with the pending
+// exception, as AsyncLazyValue_set_error does, and leaves it pending.
+static void fail_waiters_with_pending_error(PyObject* waiters) {
+  PyObject* exc = PyErr_GetRaisedException();
+  cinderx::BorrowedRef<PyTypeObject> cancelled_error =
+      get_state()->cancelledError();
+  int notified = cancelled_error == nullptr
+      ? -1
+      : notify_futures(
+            waiters,
+            PyErr_GivenExceptionMatches(exc, cancelled_error)
+                ? future_cancel_impl
+                : AsyncLazyValue_future_set_exception,
+            exc);
+  if (notified < 0) {
+    PyErr_WriteUnraisable(waiters);
+  }
+  Py_DECREF(waiters);
+  PyErr_SetRaisedException(exc);
+}
+
 static PyObject* AsyncLazyValue_new_computeobj(AsyncLazyValueObj* self) {
   AsyncLazyValueComputeObj* obj = PyObject_GC_New(
       AsyncLazyValueComputeObj,
@@ -820,13 +841,38 @@ static PyObject* AsyncLazyValue_ensure_future(
         }
         release_loop = 1;
       }
-      PyObject* result = AsyncLazyValue_new_task(self, loop);
+      bool starting;
+      {
+        // Checked and set under the critical section, so that one caller
+        // starts the computation.
+        cinderx::CriticalSectionGuard guard{reinterpret_cast<PyObject*>(self)};
+        starting = get_alv_state(self) == ALV_NOT_STARTED;
+        if (starting) {
+          set_alv_state(self, ALV_RUNNING);
+        }
+      }
+      PyObject* result = starting ? AsyncLazyValue_new_task(self, loop)
+                                  : AsyncLazyValue_ensure_future(self, loop);
       if (release_loop) {
         Py_DECREF(loop);
       }
-      if (result) {
-        cinderx::CriticalSectionGuard guard{reinterpret_cast<PyObject*>(self)};
-        set_alv_state(self, ALV_RUNNING);
+      if (starting && result == nullptr) {
+        // The task factory can run the first step eagerly and finish the value
+        // before failing, so only roll back a value that is still running.
+        // Waiters that attached meanwhile have no computation to finish them,
+        // so they get the error, as when a computation fails.
+        PyObject* waiters = nullptr;
+        {
+          cinderx::CriticalSectionGuard guard{
+              reinterpret_cast<PyObject*>(self)};
+          if (get_alv_state(self) == ALV_RUNNING) {
+            waiters = std::exchange(self->alv_futures, nullptr);
+            set_alv_state(self, ALV_NOT_STARTED);
+          }
+        }
+        if (waiters != nullptr) {
+          fail_waiters_with_pending_error(waiters);
+        }
       }
       return result;
     }
