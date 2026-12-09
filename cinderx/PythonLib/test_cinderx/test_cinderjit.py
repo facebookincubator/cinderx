@@ -46,6 +46,7 @@ from cinderx.test_support import (
     is_jit_compiled_after_call,
     is_oss,
     passIf,
+    passUnless,
     run_in_fork,
     run_in_fresh_process,
     skip_if_ft,
@@ -4376,6 +4377,43 @@ class SetUpdateTests(unittest.TestCase):
                 return iter([1, 2, 3])
 
         self.assertEqual(self.doit(C()), {1, 2, 3})
+
+
+@passUnless(
+    sys.version_info >= (3, 15), "3.15+ leaves tuples of non-GC items untracked"
+)
+class BuildTupleGCTrackingTests(unittest.TestCase):
+    @cinder_support.failUnlessJITCompiled
+    @failUnlessHasOpcodes("BUILD_TUPLE")
+    def build_pair(self, a: object, b: object) -> tuple[object, object]:
+        return (a, b)
+
+    @cinder_support.failUnlessJITCompiled
+    @failUnlessHasOpcodes("BUILD_TUPLE")
+    def build_from_non_gc_constants(self) -> tuple[object, object]:
+        x = 1
+        return (x, "a")
+
+    @cinder_support.failUnlessJITCompiled
+    @failUnlessHasOpcodes("BUILD_TUPLE")
+    def build_with_new_list(self) -> tuple[object, object]:
+        x = []
+        return (1, x)
+
+    def test_non_gc_items_untracked(self) -> None:
+        self.assertFalse(gc.is_tracked(self.build_pair(1, "a")))
+        self.assertFalse(gc.is_tracked(self.build_pair(1.5, object())))
+        self.assertFalse(gc.is_tracked(self.build_pair(None, True)))
+
+    def test_gc_items_tracked(self) -> None:
+        self.assertTrue(gc.is_tracked(self.build_pair(1, [])))
+        self.assertTrue(gc.is_tracked(self.build_pair({}, "a")))
+        # Tuples are a GC type, even when untracked themselves.
+        self.assertTrue(gc.is_tracked(self.build_pair((), 2)))
+
+    def test_statically_known_item_types(self) -> None:
+        self.assertFalse(gc.is_tracked(self.build_from_non_gc_constants()))
+        self.assertTrue(gc.is_tracked(self.build_with_new_list()))
 
 
 # TASK(T125845248): After D38227343 is landed and support for COMPARE_OP is in,

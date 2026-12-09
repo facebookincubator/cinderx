@@ -323,6 +323,16 @@ PyObject* tupleFromArray(PyObject* const* args, Py_ssize_t nargs) {
   return Cix_PyTuple_FromArray(args, nargs);
 }
 
+void untrackTupleOfNonGCItems(PyObject* tuple) {
+  JIT_DCHECK(PyTuple_CheckExact(tuple), "Expected an exact tuple");
+  for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(tuple); i++) {
+    if (PyType_IS_GC(Py_TYPE(PyTuple_GET_ITEM(tuple, i)))) {
+      return;
+    }
+  }
+  PyObject_GC_UnTrack(tuple);
+}
+
 PyObject* callWithVarargsAndKeywords(
     PyMethodDef* def,
     PyObject* self,

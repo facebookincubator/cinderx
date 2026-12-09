@@ -418,6 +418,29 @@ void emitStorePairs(
   }
 }
 
+// CPython 3.15+ only GC-tracks a new tuple when one of its items has a GC type
+// (gh-139951), while `PyTuple_New()` always tracks it. After the items are
+// stored, untrack the tuple unless an item is known to have a GC type.
+[[maybe_unused]] void emitNewTupleUntrack(
+    BasicBlockBuilder& bbb,
+    Instruction* tuple,
+    const InitTupleElements& instr) {
+  bool all_types_known = true;
+  for (size_t i = 1; i <= instr.nvalues(); i++) {
+    PyTypeObject* type = instr.getOperand(i)->type().runtimePyType();
+    if (type == nullptr) {
+      all_types_known = false;
+    } else if (PyType_IS_GC(type)) {
+      return;
+    }
+  }
+  if (all_types_known) {
+    bbb.appendInvokeInstruction(PyObject_GC_UnTrack, tuple);
+  } else {
+    bbb.appendInvokeInstruction(rt::untrackTupleOfNonGCItems, tuple);
+  }
+}
+
 // Describes a single frame field to be stored during initialization.
 struct FrameFieldEntry {
   int32_t offset; // Relative to _PyInterpreterFrame pointer
@@ -5293,6 +5316,9 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
             *instr,
             1,
             instr->nvalues());
+        if constexpr (PY_VERSION_HEX >= 0x030F0000) {
+          emitNewTupleUntrack(bbb, tuple, *instr);
+        }
         break;
       }
       case hir::Opcode::kMatchClass: {

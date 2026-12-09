@@ -107,6 +107,12 @@ PyObject* callWithKeywordArgsSimple(
 PyObject* tupleFromArray(PyObject* const* args, Py_ssize_t nargs);
 
 /*
+ * Untrack a newly built, fully initialized tuple unless one of its items has a
+ * GC type. This matches how CPython 3.15+ builds tuples (gh-139951).
+ */
+void untrackTupleOfNonGCItems(PyObject* tuple);
+
+/*
  * Call a METH_VARARGS | METH_KEYWORDS method with borrowed arguments.
  * Positional values precede keyword values in args; nargs counts only
  * positional values. The temporary tuple and dict are released before return.
