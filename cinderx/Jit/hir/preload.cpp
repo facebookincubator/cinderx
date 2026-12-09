@@ -467,56 +467,40 @@ void registerNestedCompileData(
 
 } // namespace
 
+std::string PreloadUnit::name() const {
+  return codeFullname(module, BorrowedRef<PyCodeObject>{key.code});
+}
+
 std::unique_ptr<Preloader> Preloader::make(
-    BorrowedRef<PyFunctionObject> func,
+    const PreloadUnit& unit,
     Ref<> reifier) {
-  // Snapshot inputs before annotation evaluation runs arbitrary Python.
-  auto owned_func = Ref<PyFunctionObject>::create(func);
-  auto code = Ref<PyCodeObject>::create(func->func_code);
-  auto builtins = Ref<PyDictObject>::create(func->func_builtins);
-  auto globals = Ref<PyDictObject>::create(func->func_globals);
-  auto module = Ref<>::create(ftAtomicLoadPtrAcquire(func->func_module));
-  auto fullname = funcFullname(func);
-  auto annotations = AnnotationIndex::fromFunction(func);
+  BorrowedRef<PyFunctionObject> func{unit.func};
+  if (func != nullptr && CompilationKey{func} != unit.key.borrowed()) {
+    func = nullptr;
+  }
+  auto fullname = func != nullptr ? funcFullname(func) : unit.name();
+  auto annotations =
+      func != nullptr ? AnnotationIndex::fromFunction(func) : nullptr;
   if (PyErr_Occurred()) {
     return nullptr;
   }
   auto preloader = Preloader::makeImpl(
-      std::move(code),
-      std::move(builtins),
-      std::move(globals),
-      module,
+      Ref<PyCodeObject>::create(unit.key.code),
+      Ref<PyDictObject>::create(unit.key.builtins),
+      Ref<PyDictObject>::create(unit.key.globals),
+      unit.module,
       std::move(annotations),
       fullname,
       std::move(reifier),
-      false);
-  // Capture after makeImpl: preloading can execute arbitrary Python, which
-  // may reassign __defaults__ in the meantime. Strong reference keeps the
-  // tuple alive for background-compile reads that cannot safely touch the
-  // function object without the GIL.
-  if (preloader != nullptr && func->func_defaults != nullptr) {
+      unit.func == nullptr);
+  // Preloading may reassign defaults or replace the function's code. Only
+  // capture defaults if they still belong to the captured compilation key.
+  if (preloader != nullptr && func != nullptr &&
+      CompilationKey{func} == unit.key.borrowed() &&
+      func->func_defaults != nullptr) {
     preloader->func_defaults_ = Ref<PyTupleObject>::create(func->func_defaults);
   }
   return preloader;
-}
-
-std::unique_ptr<Preloader> Preloader::make(
-    Ref<PyCodeObject> code,
-    Ref<PyDictObject> builtins,
-    Ref<PyDictObject> globals,
-    BorrowedRef<> module,
-    std::unique_ptr<AnnotationIndex> annotations,
-    const std::string& fullname,
-    Ref<> reifier) {
-  return makeImpl(
-      Ref<>::create(code),
-      Ref<>::create(builtins),
-      Ref<>::create(globals),
-      module,
-      std::move(annotations),
-      fullname,
-      std::move(reifier),
-      true);
 }
 
 std::unique_ptr<Preloader> Preloader::makeImpl(
@@ -1218,15 +1202,13 @@ Preloader* PreloaderManager::add(std::unique_ptr<Preloader> preloader) {
   return val->second.get();
 }
 
-Preloader* PreloaderManager::add(
-    BorrowedRef<PyFunctionObject> func,
-    Ref<> reifier) {
+Preloader* PreloaderManager::add(const PreloadUnit& unit, Ref<> reifier) {
   JIT_DCHECK(
       ThreadedCompileContext::canAccessSharedData(),
       "preloading requires Python runtime access");
 
   std::unique_ptr<Preloader> preloader =
-      Preloader::make(func, std::move(reifier));
+      Preloader::make(unit, std::move(reifier));
   if (preloader == nullptr) {
     PyErr_Clear();
     return nullptr;
@@ -1242,18 +1224,19 @@ Preloader* PreloaderManager::add(
   return it->second.get();
 }
 
-Preloader* PreloaderManager::find(
-    BorrowedRef<PyCodeObject> code,
-    BorrowedRef<PyDictObject> builtins,
-    BorrowedRef<PyDictObject> globals) {
+Preloader* PreloaderManager::find(const CompilationKey& key) {
   // Preloaders are kept alive by their PreloaderManager which is typically a
   // thread-local which gets cleaned up when the compilation is done. In
   // multi-threaded compile the PreloaderManager is shared until all the
   // compiling threads are released. The lock is only necessary for
   // multi-threaded compile.
   JITCompilationLock lock;
-  auto it = preloaders_.find(CompilationKey{code, builtins, globals});
+  auto it = preloaders_.find(key);
   return it != preloaders_.end() ? it->second.get() : nullptr;
+}
+
+Preloader* PreloaderManager::find(const PreloadUnit& unit) {
+  return find(unit.key.borrowed());
 }
 
 Preloader* PreloaderManager::find(BorrowedRef<PyFunctionObject> func) {
@@ -1264,10 +1247,7 @@ Preloader* PreloaderManager::find(BorrowedRef<PyFunctionObject> func) {
       !PyDict_CheckExact(func->func_globals)) {
     return nullptr;
   }
-  return find(
-      BorrowedRef<PyCodeObject>{func->func_code},
-      BorrowedRef<PyDictObject>{func->func_builtins},
-      BorrowedRef<PyDictObject>{func->func_globals});
+  return find(CompilationKey{func});
 }
 
 bool PreloaderManager::empty() const {

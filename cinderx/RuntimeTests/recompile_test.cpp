@@ -138,7 +138,7 @@ TEST_F(RecompileTest, InterpreterSpecializationsTrackInvalidatedSites) {
     EXPECT_EQ(guards, test.guard_count);
 
     Profile profile{{}, {}, {*location}};
-    auto preloader = Preloader::make(func);
+    auto preloader = Preloader::make(PreloadUnit{func});
     ASSERT_NE(preloader, nullptr);
     hir = jit::hir::buildHIR(*preloader, profile);
     ASSERT_NE(hir, nullptr);
@@ -161,7 +161,7 @@ TEST_F(RecompileTest, InterpreterInvalidationLeavesOtherSitesSpecialized) {
     }
   }
   Profile profile{{}, {}, {*location}};
-  auto preloader = Preloader::make(func);
+  auto preloader = Preloader::make(PreloadUnit{func});
   ASSERT_NE(preloader, nullptr);
   auto hir = jit::hir::buildHIR(*preloader, profile);
   ASSERT_NE(hir, nullptr);
@@ -1348,7 +1348,8 @@ class RecompileCodegenTest : public RecompileTest {
   }
 
   std::unique_ptr<Function> instrument(BorrowedRef<PyFunctionObject> func) {
-    preloader_ = Preloader::make(func, makeFrameReifier(func->func_code));
+    preloader_ = Preloader::make(
+        hir::PreloadUnit{func}, makeFrameReifier(func->func_code));
     if (preloader_ == nullptr) {
       return nullptr;
     }

@@ -29,6 +29,54 @@ class FailingJITList : public JITList {
 
 } // namespace
 
+TEST_F(JITListTest, PrecompileAllOnlyCompilesRequestedFunctions) {
+  runCode(R"(
+import cinderx.jit
+
+for workers in (1, 2):
+    namespace = {"__name__": __name__}
+    exec('''
+def wanted():
+    return 1
+
+def outer():
+    def inner():
+        return 42
+    return inner
+''', namespace)
+    wanted = namespace["wanted"]
+    outer = namespace["outer"]
+    cinderx.jit.lazy_compile(wanted)
+    assert cinderx.jit.precompile_all(workers=workers)
+    assert cinderx.jit.is_jit_compiled(wanted)
+    assert wanted() == 1
+    assert not cinderx.jit.is_jit_compiled(outer)
+    assert not cinderx.jit.is_jit_compiled(outer())
+)");
+}
+
+TEST_F(JITListTest, PrecompileAllSkipsNestedCodeOfUnlistedParent) {
+  runCode(R"(
+import cinderx.jit
+
+def wanted():
+    return 1
+
+def outer():
+    def inner():
+        return 42
+    return inner
+
+cinderx.jit.append_jit_list(f"{__name__}:wanted")
+cinderx.jit.append_jit_list(f"{__name__}:outer.<locals>.inner")
+cinderx.jit.lazy_compile(wanted)
+assert cinderx.jit.precompile_all(workers=2)
+assert cinderx.jit.is_jit_compiled(wanted)
+assert not cinderx.jit.is_jit_compiled(outer)
+assert not cinderx.jit.is_jit_compiled(outer())
+)");
+}
+
 TEST_F(JITListTest, PrecompileAllRaisesDiscoveryError) {
   runCode(R"(
 import cinderx.jit

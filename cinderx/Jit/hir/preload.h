@@ -136,6 +136,29 @@ struct NativeTarget {
   ArgTypeMap primitive_arg_types;
 };
 
+// Owns the compilation inputs across reentrant Python execution in preloading.
+struct PreloadUnit {
+  OwnedCompilationKey key;
+  Ref<PyFunctionObject> func;
+  Ref<> module;
+
+  explicit PreloadUnit(BorrowedRef<PyFunctionObject> func)
+      : PreloadUnit(
+            CompilationKey{func},
+            ftAtomicLoadPtrAcquire(func->func_module),
+            func) {}
+
+  PreloadUnit(
+      const CompilationKey& key,
+      BorrowedRef<> module,
+      BorrowedRef<PyFunctionObject> func = nullptr)
+      : key{key},
+        func{Ref<PyFunctionObject>::create(func)},
+        module{Ref<>::create(module)} {}
+
+  std::string name() const;
+};
+
 // Preloads all globals and classloader type descrs referenced by a code object.
 // We need to do this in advance because it can resolve lazy imports (or
 // generally just trigger imports) which is Python code execution, which we
@@ -146,16 +169,7 @@ class Preloader {
   Preloader() = default;
 
   static std::unique_ptr<Preloader> make(
-      BorrowedRef<PyFunctionObject> func,
-      Ref<> reifier = nullptr);
-
-  static std::unique_ptr<Preloader> make(
-      Ref<PyCodeObject> code,
-      Ref<PyDictObject> builtins,
-      Ref<PyDictObject> globals,
-      BorrowedRef<> module,
-      std::unique_ptr<AnnotationIndex> annotations,
-      const std::string& fullname,
+      const PreloadUnit& unit,
       Ref<> reifier = nullptr);
 
   // Fetch the type represented by a type descr tuple.
@@ -310,15 +324,12 @@ class PreloaderManager {
   // existing preloader
   Preloader* add(std::unique_ptr<Preloader> preloader);
 
-  // Creates and adds a new preloader from the given function and reifier.
-  Preloader* add(BorrowedRef<PyFunctionObject> func, Ref<> reifier);
+  // Creates and adds a new preloader from the unit and reifier.
+  Preloader* add(const PreloadUnit& unit, Ref<> reifier);
 
   // Find the preloader for the given compilation context or function object.
-  // A code-only lookup succeeds only when the code has a single context.
-  Preloader* find(
-      BorrowedRef<PyCodeObject> code,
-      BorrowedRef<PyDictObject> builtins,
-      BorrowedRef<PyDictObject> globals);
+  Preloader* find(const CompilationKey& key);
+  Preloader* find(const PreloadUnit& unit);
   Preloader* find(BorrowedRef<PyFunctionObject> func);
 
   // Check if there are any preloaders registered.

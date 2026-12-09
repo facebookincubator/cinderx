@@ -1745,8 +1745,8 @@ def test(x):
   BorrowedRef<PyFunctionObject> callee{getGlobal("callee")};
   Ref<PyCodeObject> original_code =
       Ref<PyCodeObject>::create(callee->func_code);
-  std::unique_ptr<Preloader> preloader =
-      Preloader::make(pyfunc, makeFrameReifier(pyfunc->func_code));
+  std::unique_ptr<Preloader> preloader = Preloader::make(
+      hir::PreloadUnit{pyfunc}, makeFrameReifier(pyfunc->func_code));
   ASSERT_NE(preloader, nullptr);
   std::unique_ptr<Function> irfunc = hir::buildHIR(*preloader);
   ASSERT_NE(irfunc, nullptr);
@@ -1762,17 +1762,11 @@ def test(x):
   BorrowedRef<PyFunctionObject> replacement{getGlobal("replacement")};
   EXPECT_EQ(callee->func_code, replacement->func_code);
   Preloader* original_preloader = preloaderManager().find(
-      original_code,
-      BorrowedRef<PyDictObject>{callee->func_builtins},
-      BorrowedRef<PyDictObject>{callee->func_globals});
+      CompilationKey{
+          original_code, callee->func_builtins, callee->func_globals});
   ASSERT_NE(original_preloader, nullptr);
   EXPECT_EQ(original_preloader->code(), original_code);
-  EXPECT_EQ(
-      preloaderManager().find(
-          BorrowedRef<PyCodeObject>{replacement->func_code},
-          BorrowedRef<PyDictObject>{callee->func_builtins},
-          BorrowedRef<PyDictObject>{callee->func_globals}),
-      nullptr);
+  EXPECT_EQ(preloaderManager().find(CompilationKey{callee}), nullptr);
 #else
   SKIP("Deferred annotations require Python 3.14+");
 #endif
@@ -1814,8 +1808,8 @@ def test(x):
 )";
   Ref<PyFunctionObject> pyfunc(compileAndGet(pycode, "test"));
   ASSERT_NE(pyfunc, nullptr);
-  std::unique_ptr<Preloader> preloader =
-      Preloader::make(pyfunc, makeFrameReifier(pyfunc->func_code));
+  std::unique_ptr<Preloader> preloader = Preloader::make(
+      hir::PreloadUnit{pyfunc}, makeFrameReifier(pyfunc->func_code));
   ASSERT_NE(preloader, nullptr);
   std::unique_ptr<Function> irfunc = hir::buildHIR(*preloader);
   ASSERT_NE(irfunc, nullptr);
@@ -1864,8 +1858,8 @@ def test(x):
 )";
   Ref<PyFunctionObject> pyfunc(compileAndGet(pycode, "test"));
   ASSERT_NE(pyfunc, nullptr);
-  std::unique_ptr<Preloader> preloader =
-      Preloader::make(pyfunc, makeFrameReifier(pyfunc->func_code));
+  std::unique_ptr<Preloader> preloader = Preloader::make(
+      hir::PreloadUnit{pyfunc}, makeFrameReifier(pyfunc->func_code));
   ASSERT_NE(preloader, nullptr);
   std::unique_ptr<Function> irfunc = hir::buildHIR(*preloader);
   ASSERT_NE(irfunc, nullptr);
@@ -1914,8 +1908,8 @@ def test(x):
 )";
   Ref<PyFunctionObject> pyfunc(compileAndGet(pycode, "test"));
   ASSERT_NE(pyfunc, nullptr);
-  std::unique_ptr<Preloader> preloader =
-      Preloader::make(pyfunc, makeFrameReifier(pyfunc->func_code));
+  std::unique_ptr<Preloader> preloader = Preloader::make(
+      hir::PreloadUnit{pyfunc}, makeFrameReifier(pyfunc->func_code));
   ASSERT_NE(preloader, nullptr);
   std::unique_ptr<Function> irfunc = hir::buildHIR(*preloader);
   ASSERT_NE(irfunc, nullptr);

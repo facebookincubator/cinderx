@@ -359,7 +359,7 @@ bool ensurePreloader(Function& irfunc, AbstractCall& call) {
     ThreadedCompileGILHolder gil;
     try {
       preloader = preloaderManager().add(
-          call.func, makeFrameReifier(call.func->func_code));
+          PreloadUnit{call.func}, makeFrameReifier(call.func->func_code));
     } catch (const std::exception& exn) {
       LOG_INLINER(
           "Failed to preload a call in {}: {}",

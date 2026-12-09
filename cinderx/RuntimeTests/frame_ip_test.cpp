@@ -28,8 +28,8 @@ class FrameIPTest : public RuntimeTest {
   void compile(const char* name) {
     Ref<PyFunctionObject> func{getGlobal(name)};
     ASSERT_TRUE(PyFunction_Check(func)) << name << " is not a function";
-    std::unique_ptr<hir::Preloader> preloader{
-        hir::Preloader::make(func, makeFrameReifier(func->func_code))};
+    std::unique_ptr<hir::Preloader> preloader{hir::Preloader::make(
+        hir::PreloadUnit{func}, makeFrameReifier(func->func_code))};
     ASSERT_NE(preloader, nullptr) << "Failed preloading " << name;
     auto* jit_ctx = getContext();
     ASSERT_NE(jit_ctx, nullptr) << "JIT context was not initialized";

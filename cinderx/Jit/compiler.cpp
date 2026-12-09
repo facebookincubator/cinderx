@@ -212,8 +212,8 @@ std::optional<CompiledFunctionData> Compiler::compile(
   JIT_CHECK(
       !ThreadedCompileContext::compileRunning(),
       "multi-thread compile must preload first");
-  std::unique_ptr<hir::Preloader> preloader =
-      hir::Preloader::make(func, makeFrameReifier(func->func_code));
+  std::unique_ptr<hir::Preloader> preloader = hir::Preloader::make(
+      hir::PreloadUnit{func}, makeFrameReifier(func->func_code));
   return preloader ? compile(*preloader, mode, profile) : std::nullopt;
 }
 

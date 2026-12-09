@@ -187,12 +187,19 @@ class JitListTest(unittest.TestCase):
             def func():
                 return 24
 
+            def outer():
+                def inner():
+                    return 42
+                return inner
+
             assert not cinderx.jit.is_jit_compiled(func)
             cinderx.jit.lazy_compile(func)
             assert not cinderx.jit.is_jit_compiled(func)
 
             assert cinderx.jit.precompile_all(workers=2)
             assert cinderx.jit.is_jit_compiled(func)
+            assert not cinderx.jit.is_jit_compiled(outer)
+            assert not cinderx.jit.is_jit_compiled(outer())
 
             print(func())
         """

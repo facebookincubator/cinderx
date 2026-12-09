@@ -11,8 +11,7 @@ namespace cinderx::jit {
 // Lookup key for compiled functions in Context: a code object and the globals
 // and builtins dicts it was JIT-compiled with.
 struct CompilationKey {
-  // These three are borrowed references; the values are kept alive by strong
-  // references in the corresponding CodeRuntime.
+  // Borrowed references; callers must keep the compilation inputs alive.
   PyObject* code;
   PyObject* builtins;
   PyObject* globals;
@@ -34,9 +33,12 @@ struct OwnedCompilationKey {
   Ref<> globals;
 
   explicit OwnedCompilationKey(BorrowedRef<PyFunctionObject> func)
-      : code{Ref<>::create(func->func_code)},
-        builtins{Ref<>::create(func->func_builtins)},
-        globals{Ref<>::create(func->func_globals)} {}
+      : OwnedCompilationKey(CompilationKey{func}) {}
+
+  explicit OwnedCompilationKey(const CompilationKey& key)
+      : code{Ref<>::create(key.code)},
+        builtins{Ref<>::create(key.builtins)},
+        globals{Ref<>::create(key.globals)} {}
 
   OwnedCompilationKey(Ref<> code, Ref<> builtins, Ref<> globals)
       : code{std::move(code)},
@@ -44,6 +46,10 @@ struct OwnedCompilationKey {
         globals{std::move(globals)} {}
 
   bool operator==(const OwnedCompilationKey& other) const = default;
+
+  CompilationKey borrowed() const {
+    return CompilationKey{code, builtins, globals};
+  }
 };
 
 } // namespace cinderx::jit

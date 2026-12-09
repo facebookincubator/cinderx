@@ -1169,7 +1169,7 @@ AdmitResult admitCompile(
   if (compiled != nullptr) {
     // The code is already compiled and we have a CompiledFunction object.
     // Just finalize the code.
-    if (func != nullptr) {
+    if (func != nullptr && CompilationKey{func} == key) {
       if (ThreadedCompileContext::compileRunning()) {
         // Can't call finalizeFunc on a worker thread - it does Python
         // allocations (PyDict_New, etc.) which require the GIL. Defer
@@ -1255,25 +1255,6 @@ std::pair<Result, Ref<PyFunctionObject>> compilePreloader(
   return compilePreloaderImpl(jit_ctx, preloader, std::move(admitted.func));
 }
 
-// Convert a registered translation unit into a pair of a Python function and
-// its code object.  When the translation unit only refers to a code object
-// (e.g. it's a nested function), the function will be a nullptr.
-std::pair<BorrowedRef<PyFunctionObject>, BorrowedRef<PyCodeObject>> splitUnit(
-    BorrowedRef<> unit) {
-  if (PyFunction_Check(unit)) {
-    BorrowedRef<PyFunctionObject> func{unit};
-    BorrowedRef<PyCodeObject> code{func->func_code};
-    return {func, code};
-  }
-  JIT_CHECK(
-      PyCode_Check(unit),
-      "Translation units must be functions or code objects, got '{}'",
-      Py_TYPE(unit)->tp_name);
-
-  BorrowedRef<PyCodeObject> code{unit};
-  return {nullptr, code};
-}
-
 // Owns a worker's Python thread state and deletes it when the worker exits.
 class CompileWorkerThreadState {
  public:
@@ -1331,82 +1312,34 @@ class CompileWorkerContext {
   ThreadedCompileContext& context_;
 };
 
-// A context is only required when unit is a bare code object. Function
-// preloaders are keyed directly by their function object.
-hir::Preloader* findPreloader(Context* jit_ctx, BorrowedRef<> unit) {
-  auto [func, code] = splitUnit(unit);
-  if (func != nullptr) {
-    return hir::preloaderManager().find(func);
-  }
-
-  auto& jit_code_outer_funcs = jit_ctx->codeOuterFunctions();
-  auto it = jit_code_outer_funcs.find(code);
-  if (it == jit_code_outer_funcs.end()) {
-    return nullptr;
-  }
-  BorrowedRef<PyFunctionObject>& outer_func = it->second;
-  return hir::preloaderManager().find(
-      code, outer_func->func_builtins, outer_func->func_globals);
+hir::Preloader* findPreloader(const hir::PreloadUnit& unit) {
+  return hir::preloaderManager().find(unit);
 }
 
-// Load the preloader for a given function or code object.  If it doesn't exist
-// yet, then preload the function and return the new preloader.
-//
-// Can potentially hit a Python exception, if so, will forward that along and
-// return nullptr.
-hir::Preloader* preload(
-    Context* jit_ctx,
-    BorrowedRef<> unit,
-    BorrowedRef<PyFunctionObject> outer_func = nullptr) {
+// Preloading may execute Python and forwards any exception to the caller.
+hir::Preloader* preload(const hir::PreloadUnit& unit) {
   if (isJitFinalizing()) {
     PyErr_SetString(PyExc_RuntimeError, "Cannot preload during JIT shutdown");
     return nullptr;
   }
-  auto [func, borrowed_code] = splitUnit(unit);
-  auto code = Ref<PyCodeObject>::create(borrowed_code);
-  hir::Preloader* existing = findPreloader(jit_ctx, unit);
-  if (existing != nullptr) {
+  if (auto* existing = findPreloader(unit)) {
     return existing;
   }
 
-  // Make a new preloader. Note that this will run Python code so a lot of
-  // assumptions are broken after this.
-  std::unique_ptr<hir::Preloader> preloader;
-  if (func != nullptr) {
-    preloader = hir::Preloader::make(func, makeFrameReifier(func->func_code));
-  } else {
-    if (outer_func == nullptr) {
-      PyErr_Format(
-          PyExc_RuntimeError,
-          "failed to find code object for preloading: %U",
-          code->co_qualname);
-      return nullptr;
-    }
-    // Preloader::make() refuses builtins or globals that aren't dicts.
-    auto module =
-        Ref<>::create(ftAtomicLoadPtrAcquire(outer_func->func_module));
-    preloader = hir::Preloader::make(
-        Ref<PyCodeObject>::create(code),
-        Ref<PyDictObject>::create(outer_func->func_builtins),
-        Ref<PyDictObject>::create(outer_func->func_globals),
-        module,
-        nullptr /* annotations */,
-        codeFullname(module, code),
-        makeFrameReifier(code));
+  if (unit.key.builtins == nullptr || unit.key.globals == nullptr) {
+    PyErr_SetString(PyExc_RuntimeError, "Missing compilation environment");
+    return nullptr;
   }
 
+  auto preloader = hir::Preloader::make(
+      unit, makeFrameReifier(BorrowedRef<PyCodeObject>{unit.key.code}));
   if (preloader == nullptr) {
     JIT_CHECK(
         PyErr_Occurred(), "Expect a Python exception when preloading fails");
     return nullptr;
   }
-
   return hir::preloaderManager().add(std::move(preloader));
 }
-
-// The isolated manager owns these preloaders until all batch workers finish.
-// Resolve the unit once, before admission; workers must not reread func_code.
-using PreloadedUnitMap = UnorderedMap<BorrowedRef<>, const hir::Preloader*>;
 
 // JIT compile func or code object, only if a preloader is available.
 //
@@ -1622,22 +1555,14 @@ bool hasNestedCode(BorrowedRef<PyCodeObject> code) {
   return false;
 }
 
-// Walk the GC heap for every compilation unit the JIT still owes a compile.
-//
-// Units already in `seen` are skipped, and everything returned is added to it,
-// so calling this repeatedly only ever yields units that appeared since the
-// last call.  The caller must keep the returned references alive for as long as
-// it uses `seen`, whose keys are borrowed.
-//
-// Code objects aren't GC-tracked, so the walk can't find them directly.
-// Instead, every function the JIT list matched has its code scanned recursively
-// through co_consts for nested code, mirroring trackEligibleCodeObjects().
-std::vector<Ref<>> discoverCompilationUnits(
+// Walk the GC heap for pending functions and their eligible nested code.
+// The caller owns returned snapshots for as long as it uses the borrowed keys
+// in seen. Function instances are retained separately for finalization.
+std::vector<hir::PreloadUnit> discoverCompilationUnits(
     ModuleState& mod_state,
-    UnorderedSet<BorrowedRef<>>& seen) {
-  // Nested code is only ever compiled ahead of its function when the JIT list
-  // names it, and the list can only name it relative to an outer function it
-  // matched as well.  Without a list there is nothing to scan for.
+    UnorderedSet<CompilationKey>& seen,
+    UnorderedSet<BorrowedRef<PyFunctionObject>>& seen_functions,
+    std::vector<Ref<PyFunctionObject>>& pending_functions) {
   const bool jit_list = mod_state.jit_list != nullptr;
 
   struct Candidate {
@@ -1645,17 +1570,14 @@ std::vector<Ref<>> discoverCompilationUnits(
     bool pending;
   };
 
-  // Do as little as possible inside the walk: it stops the world under
-  // free-threading, and the visitor mustn't allocate or free Python objects
-  // (getCompilationEligibility() can, via JITList::lookupCode()).  Taking the
-  // reference here rather than after the walk is also what stops another thread
-  // from dropping the last reference to a function before we get to it.
+  // The heap walk stops the world under free-threading. Eligibility checks can
+  // execute Python, so collect owned candidates and check them after the walk.
   std::vector<Candidate> candidates;
   walkFunctionObjects([&](BorrowedRef<PyFunctionObject> func) {
+    if (func->func_globals == nullptr || func->func_builtins == nullptr) {
+      return;
+    }
     bool pending = isPendingJitCompile(func);
-    // A function that isn't waiting on a compile itself still has to be scanned
-    // for nested code: nested code keeps wanting to be compiled after its outer
-    // function has been compiled, or has given up on being compiled.
     if (pending || (jit_list && hasNestedCode(func->func_code))) {
       candidates.push_back(
           Candidate{
@@ -1663,28 +1585,47 @@ std::vector<Ref<>> discoverCompilationUnits(
     }
   });
 
-  std::vector<Ref<>> units;
-  auto add = [&](BorrowedRef<> unit) {
-    if (seen.emplace(unit).second) {
-      units.emplace_back(Ref<>::create(unit));
+  std::vector<hir::PreloadUnit> units;
+  auto add = [&](const CompilationKey& key,
+                 BorrowedRef<PyFunctionObject> source,
+                 BorrowedRef<PyFunctionObject> func = nullptr) {
+    if (seen.emplace(key).second) {
+      units.emplace_back(
+          key, ftAtomicLoadPtrAcquire(source->func_module), func);
     }
   };
 
+  // Prefer function metadata when a live function shares a nested-code key.
   for (const Candidate& candidate : candidates) {
     BorrowedRef<PyFunctionObject> func{candidate.func};
-    if (jit_list &&
-        getCompilationEligibility(mod_state, func) ==
+    if (!candidate.pending || seen_functions.contains(func)) {
+      continue;
+    }
+    auto eligibility = getCompilationEligibility(mod_state, func);
+    if (eligibility != JitEligibility::Ineligible ||
+        getVectorcall(func) == forcedJitVectorcall) {
+      seen_functions.emplace(func);
+      add(CompilationKey{func}, func, func);
+      pending_functions.push_back(Ref<PyFunctionObject>::create(func));
+    }
+  }
+
+  for (const Candidate& candidate : candidates) {
+    BorrowedRef<PyFunctionObject> func{candidate.func};
+    if (!jit_list ||
+        getCompilationEligibility(mod_state, func) !=
             JitEligibility::JitListEligible) {
+      continue;
+    }
+    BorrowedRef<PyCodeObject> code{func->func_code};
+    if (hasNestedCode(code)) {
       BorrowedRef<> module{ftAtomicLoadPtrAcquire(func->func_module)};
-      BorrowedRef<PyCodeObject> code{func->func_code};
       for (BorrowedRef<PyCodeObject> nested :
            findNestedCodes(mod_state, module, code->co_consts)) {
         trackNestedCode(jitCtx(mod_state), mod_state, func, module, nested);
-        add(nested.getObj());
+        add(CompilationKey{nested, func->func_builtins, func->func_globals},
+            func);
       }
-    }
-    if (candidate.pending) {
-      add(func.getObj());
     }
   }
 
@@ -1706,34 +1647,10 @@ bool compile_all(ModuleState& mod_state, size_t workers = 0) {
 
   std::vector<CompilationUnit> compilation_units;
   CompilerContext<Compiler>* jit_ctx = nullptr;
-  struct PreloadUnit {
-    Ref<> unit;
-    Ref<PyCodeObject> code;
-    // Bare nested code needs its outer function's globals and registration.
-    Ref<PyFunctionObject> outer;
-
-    bool isCurrent(Context* jit_ctx) const {
-      if (PyFunction_Check(unit)) {
-        return BorrowedRef<PyFunctionObject>{unit}->func_code == code.getObj();
-      }
-      auto& outer_funcs = jit_ctx->codeOuterFunctions();
-      auto it = outer_funcs.find(code);
-      return it != outer_funcs.end() && it->second == outer;
-    }
-
-    std::string name() const {
-      auto [func, _] = splitUnit(unit);
-      if (func != nullptr) {
-        return funcFullname(func);
-      }
-      BorrowedRef<> mod;
-      if (outer != nullptr) {
-        mod = ftAtomicLoadPtrAcquire(outer->func_module);
-      }
-      return codeFullname(mod, code);
-    }
-  };
-  std::vector<PreloadUnit> owned_units;
+  std::vector<hir::PreloadUnit> owned_units;
+  UnorderedSet<CompilationKey> seen;
+  UnorderedSet<BorrowedRef<PyFunctionObject>> seen_functions;
+  std::vector<Ref<PyFunctionObject>> pending_functions;
 
   // Isolate preloaders for this batch-compile so that re-entrant compiles
   // don't race, and so we can share the same isolated manager with worker
@@ -1759,9 +1676,6 @@ bool compile_all(ModuleState& mod_state, size_t workers = 0) {
     // reachable globals/builtins) as externally reachable, so it is never
     // collected or cleared while queued.  discoverCompilationUnits() takes that
     // reference as it finds each unit; they all drop when compile_all returns.
-    // Borrows from owned_units, so it must not outlive it.
-    UnorderedSet<BorrowedRef<>> seen;
-
     JIT_DLOG("Starting compile_all with {} workers", workers);
 
     // First we have to preload everything we are going to compile.  Preloading
@@ -1771,46 +1685,24 @@ bool compile_all(ModuleState& mod_state, size_t workers = 0) {
     while (true) {
       {
         FreeThreadedJITEntrypointGuard guard;
-        std::vector<Ref<>> batch = discoverCompilationUnits(mod_state, seen);
+        auto batch = discoverCompilationUnits(
+            mod_state, seen, seen_functions, pending_functions);
         if (batch.empty()) {
           break;
         }
 
         JIT_DLOG("compile_all preloading a batch of {} units", batch.size());
 
-        // Snapshot the whole batch before any preload can execute Python and
-        // replace the code of a unit we have not reached yet.
         for (auto& unit : batch) {
-          auto [func, code] = splitUnit(unit);
-          Ref<PyFunctionObject> outer;
-          if (func == nullptr) {
-            auto& outer_funcs = jitCtx(mod_state)->codeOuterFunctions();
-            auto it = outer_funcs.find(code);
-            if (it != outer_funcs.end()) {
-              outer = Ref<PyFunctionObject>::create(it->second);
-            }
-          }
-          owned_units.push_back(
-              {std::move(unit),
-               Ref<PyCodeObject>::create(code),
-               std::move(outer)});
+          owned_units.push_back(std::move(unit));
         }
       }
 
       for (; next_unit < owned_units.size(); ++next_unit) {
         const auto& target = owned_units[next_unit];
-        {
-          FreeThreadedJITEntrypointGuard guard;
-          auto* current_ctx = jitCtx(mod_state);
-          if (!target.isCurrent(current_ctx)) {
-            continue;
-          }
-        }
         // Preloading can execute arbitrary Python code, so run without a lock.
         try {
-          auto* preload_ctx = jitCtx(mod_state);
-          hir::Preloader* preloader =
-              preload(preload_ctx, target.unit, target.outer);
+          hir::Preloader* preloader = preload(target);
           // A null preloader means we hit a Python exception while executing
           // code and we need to surface it.
           if (!preloader) {
@@ -1828,8 +1720,6 @@ bool compile_all(ModuleState& mod_state, size_t workers = 0) {
     }
   }
 
-  // Revalidate snapshots before admission. In particular, a nested code
-  // object's strong reference does not preserve its outer registration.
   // Workers use the admitted preloader even if func_code later changes.
   {
     FreeThreadedJITEntrypointGuard guard;
@@ -1840,25 +1730,21 @@ bool compile_all(ModuleState& mod_state, size_t workers = 0) {
     jit_ctx = jitCtx(mod_state);
     compilation_units.reserve(owned_units.size());
     for (const auto& target : owned_units) {
-      const hir::Preloader* preloader = findPreloader(jit_ctx, target.unit);
-      if (!target.isCurrent(jit_ctx) || !preloader ||
-          preloader->code() != target.code) {
+      auto key = target.key.borrowed();
+      const hir::Preloader* preloader = findPreloader(target);
+      if (!preloader) {
         continue;
       }
-      auto [func, code] = splitUnit(target.unit);
       auto admitted = admitCompile(
           jit_ctx,
-          preloader->code(),
-          preloader->builtins(),
-          preloader->globals(),
-          func != nullptr ? Ref<PyFunctionObject>::create(func) : nullptr);
+          key.code,
+          key.builtins,
+          key.globals,
+          Ref<PyFunctionObject>::create(target.func));
       if (admitted.admission == CompileAdmission::kInFlight &&
           admitted.func != nullptr) {
         // Another unit owns this key. Finalize this function when it finishes.
-        jit_ctx->addDeferredFinalization(
-            CompilationKey{
-                preloader->code(), preloader->builtins(), preloader->globals()},
-            std::move(admitted.func));
+        jit_ctx->addDeferredFinalization(key, std::move(admitted.func));
       }
       if (admitted.admission == CompileAdmission::kCompile) {
         compilation_units.emplace_back(preloader, std::move(admitted.func));
@@ -1866,9 +1752,33 @@ bool compile_all(ModuleState& mod_state, size_t workers = 0) {
     }
   }
 
+  // Repeated heap walks can find the same pending function. Finalize each
+  // instance once even when it shares a compilation key with another unit.
+  std::sort(
+      pending_functions.begin(),
+      pending_functions.end(),
+      [](const auto& left, const auto& right) {
+        return std::less<PyFunctionObject*>{}(left.get(), right.get());
+      });
+  pending_functions.erase(
+      std::unique(pending_functions.begin(), pending_functions.end()),
+      pending_functions.end());
+  {
+    FreeThreadedJITEntrypointGuard guard;
+    for (auto& func : pending_functions) {
+      hir::PreloadUnit unit{func};
+      auto key = unit.key.borrowed();
+      if (isPendingJitCompile(func) && seen.contains(key) &&
+          findPreloader(unit)) {
+        jit_ctx->addDeferredFinalization(key, std::move(func));
+      }
+    }
+  }
+
   JIT_DLOG("compile_all admitted {} units", compilation_units.size());
 
   if (workers > 1) {
+    jit_ctx->builtins();
     return multithread_compile_units_preloaded(
         mod_state,
         jit_ctx,
@@ -1892,7 +1802,7 @@ std::vector<BorrowedRef<PyCodeObject>> findNestedCodes(
     BorrowedRef<> module,
     BorrowedRef<> root_consts) {
   std::queue<PyObject*> consts_tuples;
-  std::unordered_set<PyCodeObject*> visited;
+  UnorderedSet<PyCodeObject*> visited;
   std::vector<BorrowedRef<PyCodeObject>> result;
 
   consts_tuples.push(root_consts);
@@ -4751,8 +4661,9 @@ void processBackgroundCompile(
   // Re-install the preloaders into this thread's isolated preloader manager
   // so the inliner can find dependent preloaders during compilation.
 
-  hir::Preloader* preloader =
-      hir::preloaderManager().find(code, task->builtins, task->globals);
+  hir::Preloader* preloader = hir::preloaderManager().find(
+      CompilationKey{
+          BorrowedRef<PyCodeObject>{code}, task->builtins, task->globals});
   if (preloader != nullptr && !isOverMaxCodeSize(&code_allocator)) {
     {
       // Hand the task's reference to the function down into the compile so
@@ -5781,12 +5692,11 @@ std::vector<CompilationUnit> preloadFuncAndDeps(
          getCompilationEligibility(state, f) != JitEligibility::Ineligible);
   };
 
-  auto* jit_ctx = jitCtx(state);
   while (worklist.size() > 0 && result.size() < limit) {
     auto f = std::move(worklist.front());
     worklist.pop_front();
 
-    hir::Preloader* preloader = preload(jit_ctx, f.getObj());
+    hir::Preloader* preloader = preload(hir::PreloadUnit{f});
 
     if (preloader == nullptr) {
       return {};

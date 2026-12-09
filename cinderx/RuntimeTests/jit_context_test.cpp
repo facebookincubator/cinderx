@@ -171,7 +171,8 @@ def func():
     return types, SimpleNamespace
 )";
   Ref<PyFunctionObject> func{compileAndGet(src, "func")};
-  std::unique_ptr<hir::Preloader> preloader{hir::Preloader::make(func)};
+  std::unique_ptr<hir::Preloader> preloader{
+      hir::Preloader::make(hir::PreloadUnit{func})};
   ASSERT_NE(preloader, nullptr);
 
   std::vector<const hir::PreloadedImport*> records = importRecords(*preloader);
@@ -224,7 +225,8 @@ def relative():
 
   for (const char* name : {"custom", "relative"}) {
     Ref<PyFunctionObject> func{getGlobal(name)};
-    std::unique_ptr<hir::Preloader> preloader{hir::Preloader::make(func)};
+    std::unique_ptr<hir::Preloader> preloader{
+        hir::Preloader::make(hir::PreloadUnit{func})};
     ASSERT_NE(preloader, nullptr);
     EXPECT_TRUE(importRecords(*preloader).empty()) << name;
   }
@@ -247,7 +249,7 @@ lazy = type(lazy_template)(
 )");
   Ref<PyFunctionObject> lazy_func{getGlobal("lazy")};
   std::unique_ptr<hir::Preloader> lazy_preloader{
-      hir::Preloader::make(lazy_func)};
+      hir::Preloader::make(hir::PreloadUnit{lazy_func})};
   ASSERT_NE(lazy_preloader, nullptr);
   EXPECT_TRUE(importRecords(*lazy_preloader).empty());
 #endif
@@ -265,7 +267,8 @@ def import_member():
 
   for (const char* name : {"import_module", "import_member"}) {
     Ref<PyFunctionObject> func{getGlobal(name)};
-    std::unique_ptr<hir::Preloader> preloader{hir::Preloader::make(func)};
+    std::unique_ptr<hir::Preloader> preloader{
+        hir::Preloader::make(hir::PreloadUnit{func})};
     ASSERT_NE(preloader, nullptr);
     EXPECT_TRUE(importRecords(*preloader).empty()) << name;
   }
@@ -291,7 +294,8 @@ foo = "hello"
 
   Ref<PyFunctionObject> func(compileAndGet(py_src, "func"));
   std::unique_ptr<hir::Preloader> preloader(
-      hir::Preloader::make(func, makeFrameReifier(func->func_code)));
+      hir::Preloader::make(
+          hir::PreloadUnit{func}, makeFrameReifier(func->func_code)));
 
   // compilePreloaderImpl() expects its caller to have already claimed the
   // compile under the GIL; the production entry points do that in
@@ -321,8 +325,8 @@ foo = "hello"
 TEST_F(JITContextTest, DeferredReferencesTransferredByFinalize) {
   Ref<PyFunctionObject> func{
       compileAndGet("def func():\n    return 42\n", "func")};
-  std::unique_ptr<hir::Preloader> preloader{
-      hir::Preloader::make(func, makeFrameReifier(func->func_code))};
+  std::unique_ptr<hir::Preloader> preloader{hir::Preloader::make(
+      hir::PreloadUnit{func}, makeFrameReifier(func->func_code))};
   ASSERT_NE(preloader, nullptr);
   ASSERT_TRUE(jit_ctx_->addActiveCompile(
       CompilationKey{
@@ -617,8 +621,8 @@ TEST_F(JITContextTest, CallBeforeCompileIsPublishedRunsInterpreted) {
       compileAndGet("def func():\n    return 42\n", "func")};
   auto* ctx =
       static_cast<CompilerContext<Compiler>*>(moduleState()->jit_context.get());
-  std::unique_ptr<hir::Preloader> preloader{
-      hir::Preloader::make(func, makeFrameReifier(func->func_code))};
+  std::unique_ptr<hir::Preloader> preloader{hir::Preloader::make(
+      hir::PreloadUnit{func}, makeFrameReifier(func->func_code))};
   ASSERT_NE(preloader, nullptr);
   ASSERT_TRUE(ctx->addActiveCompile(
       CompilationKey{
@@ -746,6 +750,114 @@ TEST_F(JITContextTest, PendingGenericWatchPatchedWhenSlotsChange) {
     qux->tp_descr_get = saved_get;
   }
   EXPECT_TRUE(patcher.isPatched());
+}
+
+class CompilationKeyRuntimeTest : public RuntimeTest {
+ public:
+  void SetUp() override {
+    RuntimeTest::SetUp();
+    saved_annotation_guards_ = getConfig().emit_type_annotation_guards;
+    getMutableConfig().emit_type_annotation_guards = true;
+  }
+
+  void TearDown() override {
+    getMutableConfig().emit_type_annotation_guards = saved_annotation_guards_;
+    RuntimeTest::TearDown();
+  }
+
+ private:
+  bool saved_annotation_guards_;
+};
+
+TEST_F(CompilationKeyRuntimeTest, StalePreloadUnitIgnoresReplacementMetadata) {
+#if PY_VERSION_HEX >= 0x030E0000
+  runCode(R"(
+def func(x=1):
+    return x
+
+def replacement(x=2):
+    return x + 10
+
+def annotate(format):
+    raise RuntimeError("replacement annotations must not be evaluated")
+)");
+  Ref<PyFunctionObject> func{getGlobal("func")};
+  hir::PreloadUnit unit{func};
+  runCode(R"(
+func.__code__ = replacement.__code__
+func.__defaults__ = replacement.__defaults__
+func.__annotate__ = annotate
+)");
+
+  std::unique_ptr<hir::Preloader> preloader{hir::Preloader::make(unit)};
+  ASSERT_NE(preloader, nullptr);
+  EXPECT_EQ(preloader->code(), unit.key.code);
+  EXPECT_EQ(preloader->annotations(), nullptr);
+  EXPECT_EQ(preloader->funcDefaults(), nullptr);
+#else
+  SKIP("Deferred annotations require Python 3.14+");
+#endif
+}
+
+TEST_F(CompilationKeyRuntimeTest, CachedSnapshotDoesNotUpdateChangedFunction) {
+#if PY_VERSION_HEX >= 0x030E0000
+  runCode(R"(
+import cinderx.jit
+import types
+
+def func():
+    return 1
+
+def replacement():
+    return 2
+
+sibling = types.FunctionType(func.__code__, func.__globals__)
+calls = []
+
+def annotate(format):
+    calls.append(format)
+    assert cinderx.jit.force_compile(sibling)
+    func.__code__ = replacement.__code__
+    return {}
+
+func.__annotate__ = annotate
+cinderx.jit.lazy_compile(func)
+assert cinderx.jit.precompile_all(workers=2)
+assert len(calls) == 1, calls
+assert func.__code__ is replacement.__code__
+assert cinderx.jit.get_compiled_function(func) is not cinderx.jit.get_compiled_function(sibling)
+assert cinderx.jit.is_jit_compiled(sibling)
+assert func() == 2
+assert sibling() == 1
+)");
+#else
+  SKIP("Deferred annotations require Python 3.14+");
+#endif
+}
+
+TEST_F(
+    CompilationKeyRuntimeTest,
+    CompileAllFinalizesSharedFunctionAndNestedKey) {
+  runCode(R"(
+import cinderx.jit
+import types
+
+def outer():
+    def inner(x):
+        return x + 1
+    return inner
+
+first = outer()
+second = types.FunctionType(first.__code__, first.__globals__)
+cinderx.jit.lazy_compile(first)
+cinderx.jit.lazy_compile(second)
+assert cinderx.jit.precompile_all(workers=2)
+assert cinderx.jit.is_jit_compiled(first)
+assert cinderx.jit.is_jit_compiled(second)
+assert cinderx.jit.get_compiled_function(first) is cinderx.jit.get_compiled_function(second)
+assert first(1) == 2
+assert second(2) == 3
+)");
 }
 
 } // namespace cinderx
