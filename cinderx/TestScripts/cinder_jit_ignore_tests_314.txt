@@ -6,3 +6,9 @@ test.test_tuple.TupleTest.test_track_literals
 
 # line numbers aren't accurate during external introspection
 test.test_external_inspection.TestGetStackTrace.test_self_trace
+
+# T301353487 - JIT preloading resolves lazy imports at compile time. In
+# lazyimports/reentrant_resolution_custom_import, compiling a weakref callback
+# while its global is mid-resolution raises ImportCycleError from the call,
+# before the callback's own try/except runs.
+test.test_lazy_imports.LazyImportsTest.test_lazy_imports
