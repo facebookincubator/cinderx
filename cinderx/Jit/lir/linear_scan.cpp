@@ -585,7 +585,7 @@ void LinearScanAllocator::calculateLiveIntervals() {
         const Operand* def = operand->getDefine();
         RegAllocVRegId id = getVRegId(def);
 
-        bool live_across = operand->instr()->inputsLiveAcross();
+        bool live_across = instr->inputsLiveAcross();
         int range_end = live_across ? instr_loc + kIdsPerInstr : instr_loc + 1;
         vreg_intervals_.at(id).addRange({bb_start_id, range_end});
 

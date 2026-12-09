@@ -17,6 +17,7 @@ using CopiedEdgeMap =
 // Helper for copyOperand.
 void copyIndirect(
     UnorderedMap<Operand*, uint32_t>& instr_refs,
+    Instruction* dest_instr,
     Operand* dest_op,
     MemoryIndirect* source_op) {
   auto base = source_op->getBaseRegOperand();
@@ -24,14 +25,14 @@ void copyIndirect(
   std::variant<Instruction*, PhyLocation> dest_base;
   std::variant<Instruction*, PhyLocation> dest_index;
   if (base->isLinked()) {
-    dest_base = dest_op->instr();
+    dest_base = dest_instr;
   } else {
     // Otherwise, it must be physical register.
     dest_base = base->getPhyRegister();
   }
   if (index != nullptr) {
     if (index->isLinked()) {
-      dest_index = dest_op->instr();
+      dest_index = dest_instr;
     } else {
       // Otherwise, it must be physical register.
       dest_index = index->getPhyRegister();
@@ -48,12 +49,12 @@ void copyIndirect(
   // add linked operands to instr_refs
   auto memInd = dest_op->getMemoryIndirect();
   if (base->isLinked()) {
-    auto base_linked_id = base->getLinkedOperand()->instr()->id();
+    auto base_linked_id = base->getLinkedInstr()->id();
     instr_refs.emplace(memInd->getBaseRegOperand(), base_linked_id);
   }
 
   if (index != nullptr && index->isLinked()) {
-    auto index_linked_id = index->getLinkedOperand()->instr()->id();
+    auto index_linked_id = index->getLinkedInstr()->id();
     instr_refs.emplace(memInd->getIndexRegOperand(), index_linked_id);
   }
 }
@@ -64,7 +65,8 @@ void copyOperand(
     UnorderedMap<BlockId, BasicBlock*>& block_index_map,
     UnorderedMap<Operand*, uint32_t>& instr_refs,
     Operand* operand,
-    Operand* operand_copy) {
+    Operand* operand_copy,
+    Instruction* instr_copy) {
   switch (operand->type()) {
     case Operand::kReg: {
       operand_copy->setPhyRegister(operand->getPhyRegister());
@@ -90,7 +92,8 @@ void copyOperand(
       break;
     }
     case Operand::kInd: {
-      copyIndirect(instr_refs, operand_copy, operand->getMemoryIndirect());
+      copyIndirect(
+          instr_refs, instr_copy, operand_copy, operand->getMemoryIndirect());
       break;
     }
     case Operand::kNone:
@@ -108,9 +111,10 @@ std::unique_ptr<Operand> copyInput(
     Instruction* instr_copy) {
   auto input_copy = std::make_unique<Operand>(instr_copy);
   if (input->isLinked()) {
-    instr_refs.emplace(input_copy.get(), input->getDefine()->instr()->id());
+    instr_refs.emplace(input_copy.get(), input->getLinkedInstr()->id());
   } else {
-    copyOperand(block_index_map, instr_refs, input, input_copy.get());
+    copyOperand(
+        block_index_map, instr_refs, input, input_copy.get(), instr_copy);
     input_copy->setDataType(input->dataType());
   }
   return input_copy;
@@ -163,7 +167,8 @@ void deepCopyBasicBlocks(
       // Copy output.
       Operand* output = instr->output();
       Operand* output_copy = instr_copy->output();
-      copyOperand(block_index_map_, instr_refs, output, output_copy);
+      copyOperand(
+          block_index_map_, instr_refs, output, output_copy, instr_copy);
       // Copy inputs.
       if (instr->isPhi()) {
         for (size_t i = 0; i < instr->numPhiInputs(); ++i) {
