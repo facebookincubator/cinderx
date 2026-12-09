@@ -543,11 +543,8 @@ PyObject* resumeInInterpreter(
       deopt_meta.inline_depth() == 0 &&
       !(_PyFrame_GetCode(frame)->co_flags & kCoFlagsAnyGenerator) &&
       err_occurred) {
-    BytecodeInstruction raise_instr{
-        deopt_meta.code(), deopt_meta.innermostFrame().causeInstrIdx()};
-    bool is_reraise =
-        raise_instr.opcode() == RAISE_VARARGS && raise_instr.oparg() == 0;
-    return handleRaiseUnhandled(tstate, frame, is_reraise);
+    return handleRaiseUnhandled(
+        tstate, frame, deopt_meta.innermostFrame().causeIsBareRaise());
   }
 
   PyObject* result = nullptr;

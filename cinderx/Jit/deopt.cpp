@@ -484,21 +484,34 @@ Ref<> MemoryView::readOwned(const LiveValue& value) const {
   return Ref<>::create(boxed.get());
 }
 
-std::optional<BCIndex> DeoptFrameMetadata::sendJumpTarget() const {
-  // The code may have been instrumented since it was compiled, which
-  // BytecodeInstruction can't decode, so walk the monitoring tables directly.
-  PyCodeObject* code = this->code();
-  int idx = causeInstrIdx().value();
+namespace {
+
+// Opcode and full oparg of the instruction at `idx`.  The code may have been
+// instrumented since it was compiled, which BytecodeInstruction can't decode,
+// so walk the monitoring tables directly.
+std::pair<int, int> decodeLiveInstr(PyCodeObject* code, int idx) {
   int oparg = 0;
   int opcode;
   while ((opcode = unspecialize(uninstrument(code, idx))) == EXTENDED_ARG) {
     oparg = (oparg << 8) | _Py_OPARG(loadCodeUnit(code, idx++));
   }
+  oparg = (oparg << 8) | _Py_OPARG(loadCodeUnit(code, idx));
+  return {opcode, oparg};
+}
+
+} // namespace
+
+std::optional<BCIndex> DeoptFrameMetadata::sendJumpTarget() const {
+  auto [opcode, oparg] = decodeLiveInstr(code(), causeInstrIdx().value());
   if (opcode != SEND) {
     return std::nullopt;
   }
-  oparg = (oparg << 8) | _Py_OPARG(loadCodeUnit(code, idx));
   return nextInstrIdx() + oparg;
+}
+
+bool DeoptFrameMetadata::causeIsBareRaise() const {
+  auto [opcode, oparg] = decodeLiveInstr(code(), causeInstrIdx().value());
+  return opcode == RAISE_VARARGS && oparg == 0;
 }
 
 uint64_t MemoryView::readRegister(codegen::PhyLocation reg) const {

@@ -170,6 +170,10 @@ struct DeoptFrameMetadata {
   // bytecode, so the GIL must be held.
   std::optional<BCIndex> sendJumpTarget() const;
 
+  // Whether the causing instruction is a bare `raise`.  Reads the live
+  // bytecode, so the GIL must be held.
+  bool causeIsBareRaise() const;
+
   // The profile cause for this frame, if its guard was emitted
   // from a profile. If the guard deopts, the profile entry that produced it
   // is stale and dropped.

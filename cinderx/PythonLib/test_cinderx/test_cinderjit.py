@@ -2317,6 +2317,58 @@ class RaiseTests(unittest.TestCase):
             if gc_was_enabled:
                 gc.enable()
 
+    @cinder_support.failUnlessJITCompiled
+    @failUnlessHasOpcodes("RAISE_VARARGS")
+    def _jitReraiseIf(self, flag: bool) -> int:
+        if flag:
+            raise
+        return 0
+
+    def _callReraiseIf(self, flag: bool) -> int:
+        try:
+            raise ValueError(1)
+        except ValueError:
+            return self._jitReraiseIf(flag)
+
+    def _assertReraisesWithoutTracebackEntry(self) -> None:
+        try:
+            self._callReraiseIf(True)
+        except ValueError as exc:
+            names = [frame.name for frame in traceback.extract_tb(exc.__traceback__)]
+        else:
+            self.fail("should have raised ValueError")
+        self.assertIn("_callReraiseIf", names)
+        self.assertNotIn("_jitReraiseIf", names)
+
+    # Code run by the interpreter while tracing stays instrumented after the
+    # tracing stops, until the interpreter runs it again.
+    @run_in_fresh_process
+    def test_reraise_after_line_tracing(self) -> None:
+        def tracer(frame: types.FrameType, event: str, arg: object) -> Any:
+            return tracer
+
+        sys.settrace(tracer)
+        try:
+            self.assertEqual(self._callReraiseIf(False), 0)
+        finally:
+            sys.settrace(None)
+        self._assertReraisesWithoutTracebackEntry()
+
+    @run_in_fresh_process
+    def test_reraise_after_instruction_monitoring(self) -> None:
+        tool = sys.monitoring.OPTIMIZER_ID
+        event = sys.monitoring.events.INSTRUCTION
+        sys.monitoring.use_tool_id(tool, "test")
+        try:
+            sys.monitoring.register_callback(tool, event, lambda code, offset: None)
+            sys.monitoring.set_events(tool, event)
+            self.assertEqual(self._callReraiseIf(False), 0)
+            sys.monitoring.set_events(tool, 0)
+            sys.monitoring.register_callback(tool, event, None)
+        finally:
+            sys.monitoring.free_tool_id(tool)
+        self._assertReraisesWithoutTracebackEntry()
+
     def test_raise_traceback_records_raise_instruction(self) -> None:
         exc = ValueError(1)
         try:
