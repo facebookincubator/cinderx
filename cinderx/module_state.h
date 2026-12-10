@@ -208,6 +208,11 @@ struct ModuleState {
   // Ci_PyFunction_Vectorcall.
   std::atomic<vectorcallfunc> static_function_vectorcall{nullptr};
 
+  // Frame-entry compile hook for PEP 523-only mode, set by the JIT while it's
+  // running.  Same type as Ci_JitFrameEntryCompileFunc in module_c_state.h.
+  std::atomic<vectorcallfunc (*)(PyFunctionObject*)> jit_frame_entry_compile{
+      nullptr};
+
   // Whether runtime modification of Strict Module types is allowed.
   bool enable_patching{false};
 

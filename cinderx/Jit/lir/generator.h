@@ -518,6 +518,18 @@ UnresolvedJumpTable GenerateStaticTypeCheckBlocks(
     codegen::Environ* env,
     asmjit::Label failure_label);
 
+// Build a post-regalloc LIR block that runs at the vectorcall entry, before
+// the frame is set up, and tail-calls rt::callThroughFrameEvaluator when the
+// PEP 523 frame evaluator in *eval_frame_slot is something other than null,
+// own_eval_frame, or _PyEval_EvalFrameDefault.  Otherwise it branches to
+// not_hooked.  The block is appended to the block list; the caller is
+// responsible for positioning it.
+void GenerateFrameEvaluatorCheckBlock(
+    Function* lir_func,
+    _PyFrameEvalFunction* eval_frame_slot,
+    _PyFrameEvalFunction own_eval_frame,
+    asmjit::Label not_hooked);
+
 // Build a post-regalloc LIR block for the function entry prologue
 // (push rbp; mov rbp, rsp on x86-64 / stp fp, lr; mov fp, sp on aarch64).
 // The block is appended to the block list; the caller is responsible for

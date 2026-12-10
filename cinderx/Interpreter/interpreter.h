@@ -23,6 +23,18 @@ PyObject* _Py_HOT_FUNCTION Ci_EvalFrame(
     int throwflag);
 
 /*
+ * Frame-entry JIT check, defined in interpreter_base.cpp.  Returns true
+ * if the frame was consumed and *result holds its result (or NULL with an
+ * error set); returns false if the frame should be interpreted normally.
+ * caller_frame is the frame that was current before frame was pushed.
+ */
+bool Ci_JitFrameEntry(
+    PyThreadState* tstate,
+    struct _PyInterpreterFrame* frame,
+    struct _PyInterpreterFrame* caller_frame,
+    PyObject** result);
+
+/*
  * General vectorcall entry point to a function compiled by the Static Python
  * compiler.  The function will be executed in the interpreter.
  */

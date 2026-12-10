@@ -8,6 +8,8 @@
 #include "cinderx/Interpreter/cinder_opcode.h"
 
 #include "cinderx/module_c_state.h"
+#include "cinderx/Jit/compiled_function.h"
+#include "cinderx/Interpreter/interpreter.h"
 
 #include "cinderx/Common/code.h"
 
@@ -491,7 +493,6 @@ Py_ssize_t load_method_static_cached_oparg_slot(int oparg) {
 
 #ifdef ENABLE_INTERPRETER_LOOP
 
-
 PyObject* _Py_HOT_FUNCTION
 Ci_EvalFrame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
@@ -586,6 +587,11 @@ Ci_EvalFrame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 #else
         goto error;
 #endif
+    } else if (Ci_GetPep523Only()) {
+        PyObject *jit_result = NULL;
+        if (Ci_JitFrameEntry(tstate, frame, entry.frame.previous, &jit_result)) {
+            return jit_result;
+        }
     }
 
     #if defined(_Py_TIER2) && !defined(_Py_JIT)

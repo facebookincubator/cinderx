@@ -41,6 +41,7 @@
 #include "cinderx/Jit/lir/target_select.h"
 #include "cinderx/Jit/lir/verify.h"
 #include "cinderx/Jit/perf_jitdump.h"
+#include "cinderx/Jit/threaded_compile.h"
 #include "cinderx/UpstreamBorrow/borrowed.h"
 
 #include <fmt/format.h>
@@ -1592,6 +1593,19 @@ bool NativeGenerator::hasRegisterEntry() const {
       (env_.publishable_compile && isJitToJitCallTarget(getFunction()->code));
 }
 
+// Compiled code is published by patching the function's vectorcall, which
+// skips the frame evaluator.  Tools such as Dynamo install their evaluator only
+// around the code they manage, so a function compiled with no evaluator
+// installed can later be called with one.  In PEP 523-only mode the vectorcall
+// entry checks on every call and, while another evaluator is installed, sends
+// the call through the interpreter so the evaluator sees the frame.  The
+// interpreter's frame-entry check (Ci_JitFrameEntry) then runs the compiled
+// code through its re-entry point, which skips this check.
+bool NativeGenerator::needsFrameEvaluatorCheck() const {
+  return getConfig().pep523_only &&
+      !(getFunction()->code->co_flags & CI_CO_STATICALLY_COMPILED);
+}
+
 void NativeGenerator::generatePrologueBlocks(lir::BasicBlock* frameSetupBlock) {
   // Pre-assign finish_frame_setup to the frame setup block so
   // generateAssemblyBody binds it at the block's start.
@@ -1627,10 +1641,29 @@ void NativeGenerator::generatePrologueBlocks(lir::BasicBlock* frameSetupBlock) {
         lir_func_.get(), func_->return_type, generic_entry, env_.wrapper_exit);
   }
 
+  // PEP 523-only mode: send calls back through a foreign frame evaluator
+  // before setting up the frame.
+  Label func_entry = generic_entry;
+  if (needsFrameEvaluatorCheck()) {
+    JIT_CHECK(
+        !func_entry.isValid(),
+        "Boxed-return wrapper and frame evaluator check are exclusive");
+    func_entry = as_->newLabel();
+    _PyFrameEvalFunction own_eval_frame = nullptr;
+#ifdef ENABLE_INTERPRETER_LOOP
+    own_eval_frame = Ci_EvalFrame;
+#endif
+    lir::GenerateFrameEvaluatorCheckBlock(
+        lir_func_.get(),
+        &CiInterpPre(ThreadedCompileContext::interpreter())->eval_frame,
+        own_eval_frame,
+        func_entry);
+  }
+
   // Function entry prologue (push rbp / mov rbp, rsp).
   lir::GenerateFunctionEntryBlock(lir_func_.get());
-  if (generic_entry.isValid()) {
-    env_.block_label_map[lir_func_->basicBlocks().back()] = generic_entry;
+  if (func_entry.isValid()) {
+    env_.block_label_map[lir_func_->basicBlocks().back()] = func_entry;
   }
 
   // Argcount check or primitive-args prologue. The correct-args path

@@ -518,6 +518,16 @@ static inline TRetType invokeStaticReentry(
 // this fall back to a heap allocation, which is rare.
 constexpr int kMaxStackDefaultedArgs = 24;
 
+PyObject* callThroughFrameEvaluator(
+    PyObject* func,
+    PyObject* const* args,
+    size_t nargsf,
+    PyObject* kwnames) {
+  auto interp_vectorcall =
+      getInterpretedVectorcall(reinterpret_cast<PyFunctionObject*>(func));
+  return interp_vectorcall(func, args, nargsf, kwnames);
+}
+
 StaticCallFPReturn callWithIncorrectArgcountFPReturn(
     PyFunctionObject* func,
     PyObject** args,

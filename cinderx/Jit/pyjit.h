@@ -120,6 +120,15 @@ void scheduleRecompile(
     BorrowedRef<CompiledFunction> expected);
 
 /*
+ * If func is JIT-compiled (or becomes JIT-compiled by this call), return
+ * its compiled entry point.  Returns nullptr when the function should be
+ * interpreted; PyErr_Occurred() distinguishes a compilation error (fail the
+ * frame) from a plain miss.  Intended to be called from the frame evaluator
+ * for functions that never pass through their vectorcall.
+ */
+vectorcallfunc checkCompileFunction(PyFunctionObject* func);
+
+/*
  * Preload a function, along with any functions that it calls that we might want
  * to compile afterwards as well.  This is to support inlining and faster
  * invokes for Static Python functions.

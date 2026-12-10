@@ -1256,6 +1256,47 @@ void GenerateArgcountCheckBlocks(
   }
 }
 
+void GenerateFrameEvaluatorCheckBlock(
+    Function* lir_func,
+    _PyFrameEvalFunction* eval_frame_slot,
+    _PyFrameEvalFunction own_eval_frame,
+    asmjit::Label not_hooked) {
+  auto* block = lir_func->allocateBasicBlock();
+  emitAnnotation(block, "Frame evaluator check");
+
+  // Neither register carries a vectorcall argument; those must reach the tail
+  // call intact.
+  auto eval_frame = codegen::arch::reg_scratch_0_loc;
+  auto scratch = codegen::INITIAL_TSTATE_REG;
+
+  block->allocateInstr(
+      Opcode::kMove,
+      nullptr,
+      OutPhyReg{eval_frame},
+      Imm{reinterpret_cast<uint64_t>(eval_frame_slot)});
+  block->allocateInstr(
+      Opcode::kLoad, nullptr, OutPhyReg{eval_frame}, Ind(eval_frame));
+
+  // We only check for own eval frame here. We always hook it when the JIT
+  // is enabled so it's either ours or someone elses.
+  block->allocateInstr(
+      Opcode::kMove,
+      nullptr,
+      OutPhyReg{scratch},
+      Imm{reinterpret_cast<uint64_t>(own_eval_frame)});
+  block->allocateInstr(
+      Opcode::kCmp, nullptr, PhyReg{eval_frame}, PhyReg{scratch});
+  block->allocateInstr(
+      Opcode::kBranchCC, nullptr, Condition::kEqual, AsmLbl{not_hooked});
+
+  block->allocateInstr(
+      Opcode::kMove,
+      nullptr,
+      OutPhyReg{scratch},
+      Imm{reinterpret_cast<uint64_t>(rt::callThroughFrameEvaluator)});
+  block->allocateInstr(Opcode::kBranch, nullptr, PhyReg{scratch});
+}
+
 void GenerateFunctionEntryBlock(Function* lir_func) {
   auto* block = lir_func->allocateBasicBlock();
 

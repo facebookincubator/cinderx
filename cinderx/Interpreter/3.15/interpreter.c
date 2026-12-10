@@ -8,6 +8,7 @@
 #include "cinderx/Interpreter/cinder_opcode.h"
 
 #include "cinderx/module_c_state.h"
+#include "cinderx/Interpreter/interpreter.h"
 
 #include "cinderx/Common/code.h"
 
@@ -655,6 +656,11 @@ void **opcode_targets = opcode_targets_table;
 #else
         goto error;
 #endif
+    } else if (Ci_GetPep523Only()) {
+        PyObject *jit_result = NULL;
+        if (Ci_JitFrameEntry(tstate, frame, entry.frame.previous, &jit_result)) {
+            return jit_result;
+        }
     }
 
     #if defined(_Py_TIER2) && !defined(_Py_JIT)

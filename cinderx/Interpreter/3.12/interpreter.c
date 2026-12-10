@@ -5,6 +5,7 @@
 #define CINDERX_INTERPRETER
 
 #include "cinderx/Common/code.h"
+#include "cinderx/Interpreter/interpreter.h"
 #include "cinderx/Interpreter/interpreter_macros.h"
 
 // Must come after pycore_opcode, we want to get the exported ones.
@@ -554,6 +555,14 @@ Ci_EvalFrame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
         monitor_throw(tstate, frame, frame->prev_instr);
         /* TO DO -- Monitor throw entry. */
         goto resume_with_error;
+    } else if (Ci_GetPep523Only()) {
+        PyObject *jit_result = NULL;
+        if (Ci_JitFrameEntry(
+                tstate, frame, entry_frame.previous, &jit_result)) {
+            tstate->cframe = cframe.previous;
+            tstate->c_recursion_remaining += PY_EVAL_C_STACK_UNITS;
+            return jit_result;
+        }
     }
 
     /* Local "register" variables.

@@ -766,6 +766,60 @@ class CmdLineTest(unittest.TestCase):
                 check,
             )
 
+    @passIf(sys.platform == "win32", "Requres _testinternalcapi")
+    def test_pep523_only(self) -> None:
+        # In PEP 523-only mode the function's vectorcall is still replaced
+        # with the compiled entry point, but that entry point sends calls
+        # through another frame evaluator once one is installed, so the
+        # evaluator sees the frame. Background compilation is off so the
+        # compile is synchronous.
+        source = textwrap.dedent(
+            f"""\
+            import _testinternalcapi
+            import cinderx.jit as jit
+
+
+            def sample(x):
+                return x + 1
+
+
+            jit.enable()
+            jit.compile_after_n_calls(0)
+            for _ in range(10):
+                assert sample(1) == 2
+            assert jit.is_jit_compiled(sample)
+
+            seen = []
+            _testinternalcapi.set_eval_frame_record(seen)
+            try:
+                assert sample(1) == 2
+            finally:
+                _testinternalcapi.set_eval_frame_default()
+            print("HOOKED" if "sample" in seen else "BYPASSED")
+            print({_OK!r})
+            """
+        )
+        env_extra = {
+            "CINDERX_JIT_BACKGROUND_COMPILE": "0",
+            "CINDERX_JIT_DUMP_HIR": "1",
+        }
+
+        def check(proc: subprocess.CompletedProcess[str]) -> None:
+            self._assert_ok(proc)
+            self.assertIn("HOOKED", proc.stdout)
+            self.assertIn("Initial HIR for __main__:sample", proc.stderr)
+
+        with self.subTest(form="-X cinderx-pep523-only"):
+            check(self._run(["-X", "cinderx-pep523-only", "-c", source], env_extra))
+
+        with self.subTest(form="$CINDERX_PEP523_ONLY"):
+            check(
+                self._run(
+                    ["-c", source],
+                    {"CINDERX_PEP523_ONLY": "1", **env_extra},
+                )
+            )
+
     # Help.
 
     def test_help(self) -> None:

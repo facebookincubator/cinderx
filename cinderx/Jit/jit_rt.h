@@ -81,6 +81,18 @@ void decrefFrame(PyFrameObject* frame);
 void unlinkFrame(PyThreadState* tstate);
 
 /*
+ * Calls func through the interpreter so that a PEP 523 frame evaluator
+ * installed by something other than CinderX (for example Dynamo's shim) sees
+ * its frame.  In PEP 523-only mode a compiled function's vectorcall entry
+ * point tail-calls this while such an evaluator is installed.
+ */
+PyObject* callThroughFrameEvaluator(
+    PyObject* func,
+    PyObject* const* args,
+    size_t nargsf,
+    PyObject* kwnames);
+
+/*
  * Handles a call that includes kw arguments where the target function has
  * *args, **kwargs, or keyword only args.
  */

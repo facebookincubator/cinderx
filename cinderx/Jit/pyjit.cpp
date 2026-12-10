@@ -626,6 +626,15 @@ FlagProcessor initFlagProcessor() {
       "JIT-compiled functions (disabled under the prefork model)");
 
   flag_processor.addOption(
+      "cinderx-pep523-only",
+      "CINDERX_PEP523_ONLY",
+      getMutableConfig().pep523_only,
+      "Make JIT-compiled functions send calls through another PEP 523 "
+      "frame evaluator while one is installed, and look up JIT-compiled "
+      "functions on frame entry. Use when another PEP 523 frame evaluator "
+      "hook may be installed");
+
+  flag_processor.addOption(
       "cinderx-jit-enable-jit-list-wildcards",
       "CINDERX_JIT_ENABLE_JIT_LIST_WILDCARDS",
       getMutableConfig().allow_jit_list_wildcards,
@@ -4641,10 +4650,10 @@ void ensureForkHandlersRegistered() {}
 
 #endif
 
-// Remember on the code object that a background compile of it failed, so that
-// neither the function that triggered it nor any other function sharing the
-// code (e.g. new instances of a nested function) queues up the same failing
-// compile again.  Must be called while attached.
+// Remember on the code object that a compile of it failed, so that neither the
+// function that triggered it nor any other function sharing the code (e.g. new
+// instances of a nested function) attempts the same failing compile again.
+// Must be called while attached.
 void recordCompileFailure(BorrowedRef<PyCodeObject> code) {
   if (CodeExtra* extra = codeExtra(code)) {
     Ci_code_extra_set_compile_failed(extra);
@@ -5208,6 +5217,7 @@ int initialize(BorrowedRef<> cinderx_module) {
   }
 
   setJitState(State::kRunning);
+  Ci_SetJitFrameEntryCompile(checkCompileFunction);
 #ifdef ENABLE_PREFORK_MODEL
   Ci_code_counters_frozen = false;
 #endif
@@ -5459,6 +5469,7 @@ void finalize(ModuleState& mod_state) {
   restoreSysMonitoringRegisterCallback(mod_state);
   restoreSysSetProfileAndSetTrace(mod_state);
 
+  Ci_SetJitFrameEntryCompile(nullptr);
   setJitState(State::kNotInitialized);
 }
 
@@ -5497,6 +5508,13 @@ inline std::optional<bool> scheduleNestedFunction(
     if (runtime == nullptr || runtime->globals() != func->func_globals ||
         runtime->builtins() != func->func_builtins) {
       return std::nullopt;
+    }
+
+    // Already attached to this compile (for example, scheduled again by
+    // a later threshold walk); adding it again would trip the
+    // no-duplicates check in addFunction().
+    if (func->vectorcall == compiled->vectorcallEntry()) {
+      return true;
     }
 
     // Takes the reference and publishes the entry point together, so the
@@ -5602,6 +5620,105 @@ bool scheduleJitCompile(
   }
 
   return true;
+}
+
+namespace {
+
+// Entry point of the compile registered for func's code, builtins and
+// globals, or nullptr if there is none. func->vectorcall can't be trusted to
+// identify the compile: it can be copied from another function, as Dynamo's
+// _PyFunction_CopyWithNewCode() does when giving a function new code.
+vectorcallfunc lookupCompiledEntry(BorrowedRef<PyFunctionObject> func) {
+  FreeThreadedJITEntrypointGuard guard;
+
+  CompilerContext<Compiler>* ctx = jitCtx();
+  if (ctx == nullptr) {
+    return nullptr;
+  }
+  BorrowedRef<CompiledFunction> compiled =
+      ctx->lookupCode(func->func_code, func->func_builtins, func->func_globals);
+  return compiled != nullptr ? compiled->vectorcallEntry() : nullptr;
+}
+
+} // namespace
+
+// Frame-evaluator counterpart of jitVectorcall(): func was reached through
+// Ci_EvalFrame rather than through its vectorcall, so no call-count check
+// has run for it yet. Returns the compiled entry point, or nullptr when the
+// frame should be interpreted (PyErr_Occurred() distinguishes a compilation
+// error, in which case the caller fails the frame). Compiling here leaves
+// func->vectorcall on the compiled entry point, which in PEP 523-only mode
+// sends calls back through a foreign frame evaluator itself.
+vectorcallfunc checkCompileFunction(PyFunctionObject* raw_func) {
+  BorrowedRef<PyFunctionObject> func{raw_func};
+  if (!isJitUsable() || isInstrumentationActive()) {
+    return nullptr;
+  }
+  BorrowedRef<PyCodeObject> code{func->func_code};
+  if (code->co_flags & CI_CO_STATICALLY_COMPILED) {
+    return nullptr;
+  }
+  // Also finds compiles func isn't attached to (for example, it was deopted
+  // and parked, or the code was compiled as a nested callee of another
+  // function). Running the entry directly avoids re-finalizing, which would
+  // register the same function twice.
+  if (vectorcallfunc entry = lookupCompiledEntry(func)) {
+    return entry;
+  }
+  if (hasCompileFailed(code)) {
+    return nullptr;
+  }
+
+  auto const call_limit = getConfig().compile_after_n_calls;
+  auto const bytecode_limit = getConfig().compile_after_n_bytecodes;
+  bool is_hot = call_limit.has_value() && codeCallCount(code) >= *call_limit;
+  is_hot = is_hot ||
+      (bytecode_limit.has_value() &&
+       codeInterpretedBytecodeCount(code) >= *bytecode_limit);
+  if (!is_hot) {
+    return nullptr;
+  }
+
+  if (getConfig().background_compile) {
+    bool background_attempted = false;
+    try {
+      auto owner = retainModuleOwner();
+      if (owner != nullptr) {
+        scheduleBackgroundCompile(*cinderx::getModuleState(owner.get()), func);
+      }
+      background_attempted = true;
+    } catch (CAPIError&) {
+      return nullptr;
+    } catch (std::exception& exn) {
+      JIT_DLOG("{}", exn.what());
+    }
+    if (background_attempted) {
+      return nullptr;
+    }
+  }
+
+  Result result;
+  try {
+    auto owner = retainModuleOwner();
+    ModuleState* state =
+        owner != nullptr ? cinderx::getModuleState(owner.get()) : nullptr;
+    result = state != nullptr ? compileFunction(*state, func)
+                              : Result::NOT_INITIALIZED;
+  } catch (CAPIError&) {
+    return nullptr;
+  } catch (const std::exception& exn) {
+    JIT_DLOG("{}", exn.what());
+    result = Result::UNKNOWN_ERROR;
+  }
+  if (result == Result::PYTHON_EXCEPTION && PyErr_Occurred()) {
+    return nullptr;
+  }
+  // Only failures caused by the code itself; the others (the JIT being paused
+  // or out of code space, a missing preloader, ...) can succeed later.
+  if (result == Result::CANNOT_SPECIALIZE || result == Result::UNKNOWN_ERROR) {
+    recordCompileFailure(code);
+  }
+  return lookupCompiledEntry(func);
 }
 
 // Preload a function and its dependencies, then compile them all.

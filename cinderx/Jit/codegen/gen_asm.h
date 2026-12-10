@@ -133,6 +133,9 @@ class NativeGenerator {
   // JIT-to-JIT calling convention is enabled, for ordinary functions a compiled
   // caller could dispatch to directly.
   bool hasRegisterEntry() const;
+  // Whether the vectorcall entry must check for a foreign PEP 523 frame
+  // evaluator before running the compiled code.
+  bool needsFrameEvaluatorCheck() const;
   int calcInlineStackSize(const hir::Function* func);
   void generatePrologueBlocks(lir::BasicBlock* frameSetupBlock);
   void generateCode(asmjit::CodeHolder& code, lir::BasicBlock* frameSetupBlock);

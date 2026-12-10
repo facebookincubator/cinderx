@@ -113,6 +113,18 @@ PyObject** Ci_GetDictCache(PyObject* dict, PyObject* key);
 
 void Ci_free_jit_list_gen(PyGenObject* obj);
 
+// Whether the JIT runs in PEP 523-only mode (see CINDERX_PEP523_ONLY).
+bool Ci_GetPep523Only(void);
+
+// Compiles (if needed) the function behind a fresh interpreter frame and
+// returns its JIT entry point, for use in PEP 523-only mode.  The JIT registers
+// this when it initializes, which keeps the interpreter from having a link-time
+// dependency on the JIT.  NULL while the JIT isn't initialized.  See
+// cinderx::jit::checkCompileFunction.
+typedef vectorcallfunc (*Ci_JitFrameEntryCompileFunc)(PyFunctionObject* func);
+Ci_JitFrameEntryCompileFunc Ci_GetJitFrameEntryCompile(void);
+void Ci_SetJitFrameEntryCompile(Ci_JitFrameEntryCompileFunc func);
+
 // Adaptive interpreter configuration.
 bool Ci_GetDelayAdaptiveCode(void);
 void Ci_SetDelayAdaptiveCode(bool delay);

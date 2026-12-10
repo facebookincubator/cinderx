@@ -314,6 +314,14 @@ struct Config {
   // no effect under the prefork model (see useJitToJitCallingConvention).
   // Enabled by default; disable with CINDERX_JIT_TO_JIT_CALLS=0.
   bool use_jit_to_jit_calling_convention{true};
+
+  // Keep calls to JIT-compiled functions visible to another PEP 523 frame
+  // evaluator. Compiled vectorcall entry points check whether such an
+  // evaluator is installed and if so send the call through the interpreter,
+  // whose frame-entry check runs the compiled code. JIT-to-JIT direct calls
+  // are disabled since they skip that check. Enable with
+  // CINDERX_PEP523_ONLY=1 when another frame evaluator hook may be installed.
+  bool pep523_only{false};
 };
 
 // The JIT's config object. The accessors defined below are used in very hot
@@ -341,7 +349,8 @@ inline bool useJitToJitCallingConvention() {
   return false;
 #else
   const Config& config = getConfig();
-  return config.use_jit_to_jit_calling_convention && !kPreforkModel;
+  return config.use_jit_to_jit_calling_convention && !config.pep523_only &&
+      !kPreforkModel;
 #endif
 }
 

@@ -265,6 +265,24 @@ void Ci_free_jit_list_gen(PyGenObject* obj) {
       reinterpret_cast<PyObject*>(obj));
 }
 
+bool Ci_GetPep523Only(void) {
+  return cinderx::jit::getConfig().pep523_only;
+}
+
+Ci_JitFrameEntryCompileFunc Ci_GetJitFrameEntryCompile(void) {
+  auto state = cinderx::getModuleState();
+  return state != nullptr
+      ? state->jit_frame_entry_compile.load(std::memory_order_acquire)
+      : nullptr;
+}
+
+void Ci_SetJitFrameEntryCompile(Ci_JitFrameEntryCompileFunc func) {
+  auto state = cinderx::getModuleState();
+  if (state != nullptr) {
+    state->jit_frame_entry_compile.store(func, std::memory_order_release);
+  }
+}
+
 bool Ci_GetDelayAdaptiveCode(void) {
   return cinderx::jit::getConfig().delay_adaptive_code;
 }

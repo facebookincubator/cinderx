@@ -36,8 +36,8 @@ typedef struct CodeExtra {
   void* jit_nested_compile_data;
 #endif
 
-  // Nonzero once a background JIT compile of this code object has failed, so
-  // that the JIT stops scheduling the same failing compile for it.
+  // Nonzero once a JIT compile of this code object has failed, so that the JIT
+  // stops attempting the same failing compile for it.
   int jit_compile_failed;
 } CodeExtra;
 
