@@ -43,3 +43,7 @@ test_cinderx.test_compiler.test_static.test_binop.BinopTests.test_int_division_b
 # Force-compiles fresh Static Python functions in every repetition, which
 # prefork immortalizes.
 test_cinderx.test_compiler.test_static.test_primitives.JITPrimitiveConversionTests.*
+
+# Each repetition compiles functions with fresh globals; prefork keeps those
+# compiles alive for the lifetime of the process.
+test.test_call.TestFunctionWithManyArgs.test_function_with_many_args
