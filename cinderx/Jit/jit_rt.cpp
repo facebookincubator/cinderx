@@ -4,6 +4,7 @@
 
 #include "internal/pycore_call.h"
 #include "internal/pycore_ceval.h"
+#include "internal/pycore_interp.h"
 #include "internal/pycore_object.h"
 #include "internal/pycore_pyerrors.h"
 #include "internal/pycore_pystate.h"
@@ -21,6 +22,7 @@
 #include "cinderx/Jit/frame.h"
 #include "cinderx/Jit/generators_rt.h"
 #include "cinderx/Jit/lir/interpframe.h"
+#include "cinderx/Jit/threaded_compile.h"
 // NOLINTNEXTLINE(facebook-unused-include-check)
 #include "cinderx/Immortalize/immortalize.h"
 #include "cinderx/StaticPython/checked_dict.h"
@@ -2704,6 +2706,18 @@ PyObject* listSubscript(
   return PyList_GetItemRef(list, i);
 #else
   JIT_ABORT("listSubscript is only used in free-threaded builds");
+#endif
+}
+
+const void* evalFrameFuncSlot() {
+  return &CiInterpPre(ThreadedCompileContext::interpreter())->eval_frame;
+}
+
+void* unhookedEvalFrameFunc() {
+#if PY_VERSION_HEX >= 0x030D0000 && defined(ENABLE_INTERPRETER_LOOP)
+  return reinterpret_cast<void*>(Ci_EvalFrame);
+#else
+  return nullptr;
 #endif
 }
 

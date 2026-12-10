@@ -116,6 +116,7 @@ namespace cinderx::jit::hir {
   V(LoadFunctionIndirect)          \
   V(LoadGlobalCached)              \
   V(LoadGlobal)                    \
+  V(LoadInd)                       \
   V(LoadMethod)                    \
   V(LoadModuleAttrCached)          \
   V(LoadModuleMethodCached)        \
@@ -332,6 +333,7 @@ constexpr size_t numOutputs(Opcode op) {
     case Opcode::kLoadFunctionIndirect:
     case Opcode::kLoadGlobal:
     case Opcode::kLoadGlobalCached:
+    case Opcode::kLoadInd:
     case Opcode::kLoadModuleAttrCached:
     case Opcode::kLoadRecompileCounterAddr:
     case Opcode::kLoadSplitDictItem:

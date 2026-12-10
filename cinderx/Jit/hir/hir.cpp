@@ -723,6 +723,7 @@ bool Instr::isReplayable() const {
     case Opcode::kDictMerge:
     case Opcode::kDictSubscr:
     case Opcode::kLoadMappingArg:
+    case Opcode::kLoadInd:
     case Opcode::kDictUpdate:
     case Opcode::kEagerImportName:
     case Opcode::kEndGeneratorFrame:
@@ -1054,6 +1055,7 @@ bool isPassthrough(const Instr& instr) {
     case Opcode::kLoadFunctionIndirect:
     case Opcode::kLoadGlobal:
     case Opcode::kLoadGlobalCached:
+    case Opcode::kLoadInd:
     case Opcode::kLoadMethod:
     case Opcode::kLoadMethodSuper:
     case Opcode::kLoadSpecial:

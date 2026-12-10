@@ -20,6 +20,7 @@
 #include "cinderx/Jit/hir/refcount_insertion.h"
 #include "cinderx/Jit/hir/simplify.h"
 #include "cinderx/Jit/hir/ssa.h"
+#include "cinderx/Jit/jit_rt.h"
 #include "cinderx/Jit/pyjit.h"
 #include "cinderx/Jit/threaded_compile.h"
 #include "cinderx/RuntimeTests/fixtures.h"
@@ -1974,6 +1975,116 @@ def f():
   auto call_result2 =
       Ref<>::steal(PyObject_Call(pyfunc, empty_tuple, /*kwargs=*/nullptr));
   EXPECT_TRUE(isIntEquals(call_result2, 2));
+}
+
+class Pep523InlinerTest : public CppInlinerTest {
+ public:
+  void SetUp() override {
+    CppInlinerTest::SetUp();
+    saved_config_ = getConfig();
+  }
+
+  void TearDown() override {
+    getMutableConfig() = saved_config_;
+    CppInlinerTest::TearDown();
+  }
+
+ private:
+  Config saved_config_;
+};
+
+TEST_F(Pep523InlinerTest, InlinedCallIsGuardedOnEvalFrameHook) {
+  if constexpr (kPreforkModel) {
+    SKIP(
+        "Prefork builds cannot preload the callee on demand, so nothing "
+        "is inlined");
+  }
+
+  const char* pycode = R"(
+def callee(x):
+  return x + 1
+
+def test(x):
+  return callee(x)
+)";
+
+  for (bool pep523_only : {false, true}) {
+    getMutableConfig().pep523_only = pep523_only;
+
+    Ref<PyFunctionObject> pyfunc(compileAndGet(pycode, "test"));
+    ASSERT_NE(pyfunc, nullptr) << "Failed compiling func";
+    std::unique_ptr<Function> irfunc(buildHIR(pyfunc));
+    ASSERT_NE(irfunc, nullptr);
+
+    Compiler::runPasses(*irfunc, PassConfig::kAll);
+
+    ASSERT_EQ(irfunc->inline_function_stats.num_inlined_functions, 1);
+
+    const LoadInd* guard_load = nullptr;
+    const PrimitiveCompare* guard_compare = nullptr;
+    const CondBranch* guard_branch = nullptr;
+    const VectorCall* preserved_call = nullptr;
+    size_t phi_count = 0;
+    for (const BasicBlock& block : irfunc->cfg.blocks) {
+      for (const Instr& instr : block) {
+        if (instr.isLoadInd()) {
+          const auto& load = static_cast<const LoadInd&>(instr);
+          if (load.addr() == rt::evalFrameFuncSlot()) {
+            EXPECT_EQ(guard_load, nullptr);
+            guard_load = &load;
+            EXPECT_EQ(load.type(), TCPtr);
+          }
+        } else if (instr.isPrimitiveCompare()) {
+          const auto& compare = static_cast<const PrimitiveCompare&>(instr);
+          if (guard_load != nullptr &&
+              compare.op() == PrimitiveCompareOp::kNotEqual &&
+              compare.left() == guard_load->output()) {
+            EXPECT_EQ(guard_compare, nullptr);
+            guard_compare = &compare;
+            const Instr* rhs_def = compare.right()->instr();
+            ASSERT_NE(rhs_def, nullptr);
+            ASSERT_TRUE(rhs_def->isLoadConst());
+            EXPECT_EQ(
+                static_cast<const LoadConst*>(rhs_def)->type(),
+                Type::fromCPtr(rt::unhookedEvalFrameFunc()));
+          }
+        } else if (instr.isCondBranch()) {
+          const auto& branch = static_cast<const CondBranch&>(instr);
+          if (guard_compare != nullptr &&
+              branch.getOperand(0) == guard_compare->output()) {
+            EXPECT_EQ(guard_branch, nullptr);
+            guard_branch = &branch;
+          }
+        } else if (instr.isVectorCall()) {
+          EXPECT_EQ(preserved_call, nullptr);
+          preserved_call = static_cast<const VectorCall*>(&instr);
+        } else if (instr.isPhi()) {
+          phi_count++;
+        }
+      }
+    }
+
+    if (pep523_only) {
+      ASSERT_NE(guard_load, nullptr)
+          << "PEP 523-only mode should check the eval frame hook";
+      ASSERT_NE(guard_compare, nullptr);
+      ASSERT_NE(guard_branch, nullptr);
+      ASSERT_NE(preserved_call, nullptr)
+          << "The original call should be kept for the hooked path";
+      EXPECT_GE(phi_count, 1u);
+      // The hooked (true) branch must execute the original call, not the
+      // inlined body.
+      bool slow_branch_calls = false;
+      for (const Instr& instr : *guard_branch->true_bb()) {
+        slow_branch_calls |= instr.isVectorCall();
+      }
+      EXPECT_TRUE(slow_branch_calls);
+    } else {
+      EXPECT_EQ(guard_load, nullptr);
+      EXPECT_EQ(preserved_call, nullptr)
+          << "Without PEP 523-only mode the call should be fully inlined";
+    }
+  }
 }
 
 class LoadGlobalGuardTest : public RuntimeTest {

@@ -675,6 +675,24 @@ void materializeFrameLocals(
  */
 void clearFrameLocals(_PyInterpreterFrame* frame, std::size_t nlocals);
 
+/*
+ * Address of the frame evaluator function pointer for the interpreter
+ * JIT-compiled code is associated with. The inliner in PEP 523-only mode
+ * reads it with a LoadInd at run time to decide whether an inlined call
+ * must instead go through the original call, so a hook (for example
+ * Dynamo's shim) can observe the callee frame.
+ */
+const void* evalFrameFuncSlot();
+
+/*
+ * The frame evaluator value that means no foreign hook is installed:
+ * nullptr on Python < 3.13, where the slot holds nullptr when no PEP 523
+ * evaluator is set, and without the interpreter loop, where CinderX's
+ * evaluator can never be installed; CinderX's own evaluator otherwise.
+ * A slot value different from this means a hook is installed.
+ */
+void* unhookedEvalFrameFunc();
+
 } // namespace cinderx::jit::rt
 
 #if PY_VERSION_HEX >= 0x030D0000

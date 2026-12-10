@@ -5273,6 +5273,18 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         break;
       }
 
+      case hir::Opcode::kLoadInd: {
+        auto instr = &i.as<LoadInd>();
+        hir::Register* dest = instr->output();
+        bbb.appendInstr(
+            dest,
+            Opcode::kLoad,
+            MemImm{
+                const_cast<void*>(instr->addr()),
+                hirTypeToDataType(dest->type())});
+        break;
+      }
+
       case hir::Opcode::kLoadFieldAddress: {
         auto instr = &i.as<LoadFieldAddress>();
         hir::Register* dest = instr->output();

@@ -14,8 +14,14 @@ from cinderx.test_support import (
     FREE_THREADING_BUILD,
     passIf,
     passUnless,
+    run_in_fresh_process,
     skip_test_if_oss,
 )
+
+try:
+    import _testinternalcapi
+except ImportError:
+    _testinternalcapi = None
 
 INLINER: bool = cinderx.jit.is_hir_inliner_enabled()
 
@@ -1474,6 +1480,84 @@ class InlinedFunctionTests(unittest.TestCase):
         # Second call to double
         self.assertEqual(stacks[1][-1].lineno, firstlineno(get_stack) + 3)
         self.assertEqual(stacks[1][-2].lineno, firstlineno(get_stack_twice) + 4)
+
+
+def pep523_leaf(x: int) -> int:
+    return x + 1
+
+
+def pep523_caller(x: int) -> int:
+    return pep523_leaf(x) + 1
+
+
+def pep523_get_caller_frame() -> types.FrameType:
+    return sys._getframe(1)
+
+
+def pep523_frame_of_caller_with_cell() -> types.FrameType:
+    x = 1
+    frame = pep523_get_caller_frame()
+
+    def use_cell() -> int:
+        return x
+
+    return frame
+
+
+def run_with_pep523_only(
+    func: typing.Callable[..., None],
+) -> typing.Callable[..., None]:
+    return run_in_fresh_process(
+        func,
+        additional_env={"CINDERX_PEP523_ONLY": "1"},
+    )
+
+
+@passUnless(INLINER, "Testing the inliner")
+class Pep523OnlyInlinerTests(unittest.TestCase):
+    @run_with_pep523_only
+    def test_guarded_inline_runs_inlined_body_without_hook(self) -> None:
+        # No frame evaluator hook is installed, so the guard takes the
+        # inlined path and the merged result is the inlined body's.
+        cinderx.jit.enable()
+        cinderx.jit.force_compile(pep523_caller)
+        self.assertGreaterEqual(cinderx.jit.get_num_inlined_functions(pep523_caller), 1)
+        for x in range(100):
+            self.assertEqual(pep523_caller(x), x + 2)
+
+    @run_with_pep523_only
+    def test_guarded_inline_keeps_caller_frame_visible(self) -> None:
+        # The cell variable gives the caller a MAKE_CELL prologue; its frame is
+        # skipped by sys._getframe() while its instruction pointer is inside it.
+        cinderx.jit.enable()
+        cinderx.jit.force_compile(pep523_frame_of_caller_with_cell)
+        self.assertGreaterEqual(
+            cinderx.jit.get_num_inlined_functions(pep523_frame_of_caller_with_cell),
+            1,
+        )
+        frame = pep523_frame_of_caller_with_cell()
+        self.assertIs(frame.f_code, pep523_frame_of_caller_with_cell.__code__)
+
+    @passUnless(
+        hasattr(_testinternalcapi, "set_eval_frame_record"),
+        "Requires _testinternalcapi.set_eval_frame_record",
+    )
+    @run_with_pep523_only
+    def test_guarded_inline_runs_original_call_with_hook(self) -> None:
+        assert _testinternalcapi is not None
+        # With a frame evaluator hook installed, the guard takes the slow
+        # path and executes the original call, so the hook observes the
+        # callee frame.
+        cinderx.jit.enable()
+        cinderx.jit.force_compile(pep523_caller)
+        self.assertGreaterEqual(cinderx.jit.get_num_inlined_functions(pep523_caller), 1)
+        seen: list[str] = []
+        _testinternalcapi.set_eval_frame_record(seen)
+        try:
+            self.assertEqual(pep523_caller(1), 3)
+        finally:
+            _testinternalcapi.set_eval_frame_default()
+        self.assertIn("pep523_leaf", seen)
 
 
 if __name__ == "__main__":

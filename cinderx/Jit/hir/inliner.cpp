@@ -14,6 +14,7 @@
 #include "cinderx/Jit/hir/copy_propagation.h"
 #include "cinderx/Jit/hir/instr_effects.h"
 #include "cinderx/Jit/hir/preload.h"
+#include "cinderx/Jit/jit_rt.h"
 #include "cinderx/Jit/profile.h"
 #include "cinderx/Jit/threaded_compile.h"
 
@@ -23,6 +24,7 @@
 #include <functional>
 #include <optional>
 #include <queue>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -611,6 +613,21 @@ std::optional<InlineResult> inlineFunctionCall(
     pre_call_state.stack.push(call_instr.instr->getOperand(i));
   }
 
+  // In PEP 523-only mode the call site is split (below) and the fixup
+  // instructions emitted next, which all insert themselves before the call,
+  // move with the inlined path. Remember the instruction preceding them so
+  // the range can be found again after they are emitted.
+  const bool guarded_inline = getConfig().pep523_only;
+  BasicBlock* head_block = call_instr.instr->block();
+  Instr* fixup_before = nullptr;
+  if (guarded_inline) {
+    auto call_it = head_block->iterator_to(*call_instr.instr);
+    if (call_it != head_block->begin()) {
+      --call_it;
+      fixup_before = &*call_it;
+    }
+  }
+
   if (has_freevars && call_instr.target != nullptr) {
     // The inlined body reads cells from the baked-in callee object. A
     // dynamic target may be rebound to a different closure sharing the
@@ -684,22 +701,128 @@ std::optional<InlineResult> inlineFunctionCall(
   begin_inlined_function->setExecutableImmortal(
       preloader.executableIsImmortal());
   auto callee_branch = Branch::create(result.entry);
+
+  // Guard against __code__ being swapped out after the function was inlined.
+  // Only dynamic calls need it: a static call's callee cannot change.
+  DeoptPatchpoint* patchpoint = nullptr;
   if (call_instr.target != nullptr) {
-    // Not a static call. Guard against __code__ being swapped out after the
-    // function was inlined with a patchpoint
     caller.env.addReference(callee_code);
     auto patcher =
         caller.allocateCodePatcher<FuncCodeDeoptPatcher>(callee, callee_code);
-    auto patchpoint = DeoptPatchpoint::create(patcher);
+    patchpoint = DeoptPatchpoint::create(patcher);
     patchpoint->setFrameState(pre_call_state);
     patchpoint->setGuiltyReg(call_instr.target);
     patchpoint->setDescr(DeoptDescr::kFuncCodeSwap);
+  }
+
+  // Blocks and values used only by the guarded form below. end_block is the
+  // block holding EndInlinedFunction; rest_block holds the caller's code
+  // after the inlined region.
+  BasicBlock* slow_block = nullptr;
+  BasicBlock* inline_block = nullptr;
+  BasicBlock* end_block = tail;
+  BasicBlock* rest_block = nullptr;
+  Register* call_output = call_instr.instr->output();
+
+  if (guarded_inline) {
+    // Split the call site so a hooked frame evaluator still observes the
+    // callee: when the installed frame evaluator differs from the
+    // unhooked value, execute the original call; otherwise run the
+    // inlined body. The original call's result and the inlined body's
+    // result are merged by a Phi in rest_block (below).
+    slow_block = caller.cfg.allocateBlock();
+    inline_block = caller.cfg.allocateBlock();
+
+    // Move the fixup instructions emitted above (they inserted themselves
+    // before the call) into the inlined path; they prepare the callee's
+    // arguments and must not run on the slow path. The call operands
+    // themselves were computed before the fixups and stay in the head block,
+    // where both paths can use them.
+    std::vector<Instr*> fixups;
+    auto fixup_it = fixup_before == nullptr
+        ? head_block->begin()
+        : std::next(head_block->iterator_to(*fixup_before));
+    for (; fixup_it != head_block->end(); ++fixup_it) {
+      if (&*fixup_it == call_instr.instr) {
+        break;
+      }
+      fixups.push_back(&*fixup_it);
+    }
+    for (Instr* fixup : fixups) {
+      fixup->unlink();
+      inline_block->append(fixup);
+    }
+
+    // The original call becomes the slow path. It keeps its output register;
+    // the Phi below maps it to the merged result. Give it a dominating
+    // snapshot: later passes may emit guards next to the call (for
+    // example Simplify materializing defaults), and bindGuards requires
+    // every guard's dominating snapshot to be in the same block.
+    call_instr.instr->unlink();
+    slow_block->append(call_instr.instr);
+    auto slow_snapshot = Snapshot::create(pre_call_state);
+    slow_snapshot->insertBefore(*call_instr.instr);
+
+    // The code-swap patchpoint stays in the head block, where the snapshot
+    // dominating the call site lives: bindGuards requires a guard's
+    // dominating snapshot to be in the same block, and the inlined block
+    // has none before it. It also guards the slow path, deopting to the
+    // interpreter to re-execute the call with the swapped code.
+    if (patchpoint != nullptr) {
+      head_block->append(Snapshot::create(pre_call_state));
+      head_block->append(patchpoint);
+    }
+
+    Register* eval_frame_reg = caller.env.allocateRegister();
+    eval_frame_reg->setType(TCPtr);
+    head_block->append(
+        LoadInd::create(
+            eval_frame_reg, cinderx::jit::rt::evalFrameFuncSlot(), TCPtr));
+
+    Register* unhooked_reg = caller.env.allocateRegister();
+    unhooked_reg->setType(TCPtr);
+    head_block->append(
+        LoadConst::create(
+            unhooked_reg,
+            Type::fromCPtr(cinderx::jit::rt::unhookedEvalFrameFunc())));
+
+    Register* hooked_reg = caller.env.allocateRegister();
+    hooked_reg->setType(TCBool);
+    head_block->append(
+        PrimitiveCompare::create(
+            hooked_reg,
+            PrimitiveCompareOp::kNotEqual,
+            eval_frame_reg,
+            unhooked_reg));
+    head_block->append(
+        CondBranch::create(hooked_reg, slow_block, inline_block));
+
+    // inline_block may be empty, so these can't inherit the call's bytecode
+    // offset from a neighbor.
+    begin_inlined_function->setBytecodeOffset(
+        call_instr.instr->bytecodeOffset());
+    callee_branch->setBytecodeOffset(call_instr.instr->bytecodeOffset());
+    inline_block->append(begin_inlined_function);
+    inline_block->append(callee_branch);
+  } else if (patchpoint != nullptr) {
     call_instr.instr->expandInto(
         {patchpoint, begin_inlined_function, callee_branch});
   } else {
     call_instr.instr->expandInto({begin_inlined_function, callee_branch});
   }
-  tail->push_front(EndInlinedFunction::create(begin_inlined_function));
+
+  auto end_inlined_function =
+      EndInlinedFunction::create(begin_inlined_function);
+  tail->push_front(end_inlined_function);
+  if (guarded_inline) {
+    // The slow path must not execute EndInlinedFunction, which tears down a
+    // frame the inlined path set up. Split the caller's remaining code into
+    // rest_block, reached from the slow path directly and from the inlined
+    // path through the EndInlinedFunction block.
+    rest_block = caller.cfg.splitAfter(*end_inlined_function);
+    tail->append(Branch::create(rest_block));
+    slow_block->append(Branch::create(rest_block));
+  }
 
   // Transform LoadArg into Assign.  They'll only be in the entry block.
   for (auto it = result.entry->begin(); it != result.entry->end();) {
@@ -733,13 +856,41 @@ std::optional<InlineResult> inlineFunctionCall(
   JIT_CHECK(
       return_instr->isReturn(),
       "terminator from inlined function should be Return");
-  auto assign =
-      Assign::create(call_instr.instr->output(), return_instr->getOperand(0));
-  auto return_branch = Branch::create(tail);
-  return_instr->expandInto({assign, return_branch});
-  delete return_instr;
+  if (guarded_inline) {
+    // The inlined body's result goes into a fresh register; the Phi in
+    // rest_block merges it with the original call's result, and every use
+    // of the call's result below is rewritten to the merged value.
+    Register* inline_result = caller.env.allocateRegister();
+    inline_result->setType(return_instr->getOperand(0)->type());
+    auto assign = Assign::create(inline_result, return_instr->getOperand(0));
+    auto return_branch = Branch::create(end_block);
+    return_instr->expandInto({assign, return_branch});
+    delete return_instr;
 
-  delete call_instr.instr;
+    Register* merged = caller.env.allocateRegister();
+    merged->setType(call_output->type() | inline_result->type());
+    auto phi = Phi::create(
+        merged,
+        std::unordered_map<BasicBlock*, Register*>{
+            {end_block, inline_result}, {slow_block, call_output}});
+    rest_block->push_front(phi);
+    for (auto& block : caller.cfg.blocks) {
+      for (auto& instr : block) {
+        if (&instr == phi) {
+          continue;
+        }
+        instr.replaceUsesOf(call_output, merged);
+      }
+    }
+  } else {
+    auto assign =
+        Assign::create(call_instr.instr->output(), return_instr->getOperand(0));
+    auto return_branch = Branch::create(tail);
+    return_instr->expandInto({assign, return_branch});
+    delete return_instr;
+
+    delete call_instr.instr;
+  }
   caller.inline_function_stats.num_inlined_functions++;
   return result;
 }

@@ -285,6 +285,8 @@ Type outputType(
       return TOptObject;
     case Opcode::kLoadField:
       return static_cast<const LoadField&>(instr).type();
+    case Opcode::kLoadInd:
+      return static_cast<const LoadInd&>(instr).type();
     case Opcode::kLoadFieldAddress:
       return TCPtr;
     case Opcode::kCallStatic: {

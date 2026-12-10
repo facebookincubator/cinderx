@@ -48,6 +48,7 @@ MemoryEffects memoryEffects(const Instr& inst) {
     case Opcode::kIsCompactLong:
     case Opcode::kIsNegativeAndErrOccurred:
     case Opcode::kLoadEvalBreaker:
+    case Opcode::kLoadInd:
     case Opcode::kLoadRecompileCounterAddr:
     case Opcode::kLoadVarObjectSize:
     case Opcode::kLongCompare:
@@ -547,6 +548,7 @@ bool hasArbitraryExecution(const Instr& inst) {
     case Opcode::kLoadFieldAddress:
     case Opcode::kLoadFunctionIndirect:
     case Opcode::kLoadGlobalCached:
+    case Opcode::kLoadInd:
     case Opcode::kLoadSplitDictItem:
     case Opcode::kLoadTupleItem:
     case Opcode::kLoadTypeAttrCacheEntryType:

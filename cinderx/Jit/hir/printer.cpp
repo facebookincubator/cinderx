@@ -513,6 +513,10 @@ static std::string format_immediates(
           lf.type().toString(pointers),
           lf.borrowed() ? "borrowed" : "owned");
     }
+    case Opcode::kLoadInd: {
+      const auto& load = static_cast<const LoadInd&>(instr);
+      return fmt::format("{}, {}", load.addr(), load.type().toString(pointers));
+    }
     case Opcode::kStoreField: {
       const auto& sf = static_cast<const StoreField&>(instr);
       return fmt::format("{}@{}", sf.name(), sf.offset());

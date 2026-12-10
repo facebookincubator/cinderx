@@ -1645,6 +1645,31 @@ class INSTR_CLASS(LoadField, (TOptObject | TCPtr), Operands<1>) {
   bool borrowed_;
 };
 
+// Load the value of type `type` stored at the absolute address `addr`.
+// Unlike LoadField, the address is a compile-time constant rather than
+// derived from a register, so the load can read memory the JIT does not
+// own (for example a runtime-global slot). The loaded value carries no
+// reference, so `type` must not be a PyObject* type unless the result
+// is treated as borrowed by the caller.
+class INSTR_CLASS(LoadInd, (), Operands<0>) {
+ public:
+  LoadInd(Register* dst, const void* addr, Type type)
+      : InstrT(dst), addr_(addr), type_(type) {}
+
+  // Absolute address the value is loaded from.
+  const void* addr() const {
+    return addr_;
+  }
+
+  Type type() const {
+    return type_;
+  }
+
+ private:
+  const void* addr_;
+  Type type_;
+};
+
 class INSTR_CLASS(
     StoreField,
     (TObject | TCPtr, TTop, TOptObject),
