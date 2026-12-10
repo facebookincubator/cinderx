@@ -10,9 +10,6 @@ namespace cinderx::jit {
 namespace {
 
 #ifdef ENABLE_CODE_OBJECT_GC
-#if PY_VERSION_HEX < 0x03100000
-#error "Code-object JIT ownership requires Python 3.16 or newer"
-#endif
 
 const traverseproc original_code_traverse = PyCode_Type.tp_traverse;
 const inquiry original_code_clear = PyCode_Type.tp_clear;
