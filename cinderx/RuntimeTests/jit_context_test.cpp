@@ -146,6 +146,16 @@ class JITContextTest : public RuntimeTest {
   std::unique_ptr<CompilerContext<Compiler>> jit_ctx_;
 };
 
+TEST_F(JITContextTest, FirstBuiltinLookupDuringDetachedCompilation) {
+  bool found;
+  {
+    ThreadedCompileContext compile;
+    compile.releaseGil();
+    found = jit_ctx_->builtins().find("len").has_value();
+  }
+  EXPECT_TRUE(found);
+}
+
 std::vector<const hir::PreloadedImport*> importRecords(
     const hir::Preloader& preloader) {
   std::vector<const hir::PreloadedImport*> records;

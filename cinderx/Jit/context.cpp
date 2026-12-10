@@ -127,6 +127,7 @@ PyObject* yieldFromValue(
 }
 
 void Builtins::init() {
+  ThreadedCompileGILHolder gil;
   auto guard = std::lock_guard{mtx_};
   if (is_initialized_) {
     return;
