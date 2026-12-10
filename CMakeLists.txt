@@ -48,7 +48,12 @@ if (WINDOWS)
   set(SHARED_FLAGS "-DPy_BUILD_CORE -DPy_BUILD_CORE_MODULE")
   set(CXX_FLAGS "")
 else()
-  set(SHARED_FLAGS "-DPy_BUILD_CORE -DPy_BUILD_CORE_MODULE -fPIC -fvisibility=hidden -Wall -Wextra -Wno-attributes -Wno-c99-designator -Wno-c++11-narrowing -Wno-cast-function-type -Wno-cast-function-type-mismatch -Wno-comment -Wno-deprecated-declarations -Wno-missing-field-initializers -Wno-null-pointer-subtraction -Wno-parentheses -Wno-sign-compare -Wno-unknown-pragmas -Wno-unused-function -Wno-unused-parameter")
+  set(COMMON_NOWARN "-Wno-attributes -Wno-cast-function-type -Wno-comment -Wno-deprecated-declarations -Wno-missing-field-initializers -Wno-parentheses -Wno-sign-compare -Wno-unknown-pragmas -Wno-unused-function -Wno-unused-parameter")
+  set(CLANG_NOWARN "-Wno-c99-designator -Wno-c++11-narrowing -Wno-cast-function-type-mismatch -Wno-null-pointer-subtraction")
+  set(SHARED_FLAGS "-DPy_BUILD_CORE -DPy_BUILD_CORE_MODULE -fPIC -fvisibility=hidden -Wall -Wextra ${COMMON_NOWARN}")
+  if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(SHARED_FLAGS "${SHARED_FLAGS} ${CLANG_NOWARN}")
+  endif()
   set(CXX_FLAGS "-fvisibility-inlines-hidden")
 endif()
 
@@ -259,7 +264,7 @@ set(Python_INCLUDE_DIRS ${Python_INCLUDE_DIRS} "${Python_INCLUDE_DIRS}/internal"
 set(ASMJIT_STATIC TRUE)
 set(ASMJIT_NO_CUSTOM_FLAGS TRUE)
 add_subdirectory(${PROJECT_SOURCE_DIR}/ThirdParty/asmjit asmjit)
-if (NOT WINDOWS)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
     target_compile_options(asmjit PRIVATE -Wno-class-memaccess)
 endif()
 
@@ -415,6 +420,8 @@ target_include_directories(
   PUBLIC
   ${PROJECT_SOURCE_DIR}/Interpreter/${PY_VERSION}/Includes
 )
+# interpreter_base.cpp needs asmjit and fmt headers.
+target_link_libraries(interpreter PRIVATE asmjit::asmjit fmt::fmt)
 
 ########################################
 # Immortalize/
@@ -436,7 +443,9 @@ target_link_libraries(static-python PRIVATE fmt::fmt asmjit::asmjit common borro
 file(GLOB_RECURSE JIT_SOURCES ${PROJECT_SOURCE_DIR}/Jit/*.cpp ${PROJECT_SOURCE_DIR}/Jit/*.c)
 
 add_library(jit ${JIT_SOURCES})
-target_compile_options(jit PRIVATE -Wno-free-nonheap-object)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+  target_compile_options(jit PRIVATE -Wno-free-nonheap-object)
+endif()
 target_link_libraries(jit PRIVATE asmjit::asmjit interpreter fmt::fmt)
 if (${ENABLE_DISASSEMBLER})
   target_link_libraries(jit PRIVATE capstone_static)
