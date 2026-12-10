@@ -3384,7 +3384,8 @@ class FunctionContainer(Object[Class]):
         visitor: TypeBinder,
     ) -> None:
         cur_scope = visitor.scope
-        if isinstance(cur_scope, ClassDef) and node.args.args:
+        self_arg = first_positional_arg(node.args)
+        if isinstance(cur_scope, ClassDef) and self_arg is not None:
             # Handle type of "self"
             self_type = visitor.type_env.DYNAMIC
             if node.name in ("__new__", "__init_subclass__"):
@@ -3398,7 +3399,7 @@ class FunctionContainer(Object[Class]):
                     # is always inexact.
                     self_type = klass.inexact_type().instance
 
-            visitor.set_param(node.args.args[0], self_type, scope)
+            visitor.set_param(self_arg, self_type, scope)
 
     def emit_function(
         self,
@@ -3846,6 +3847,19 @@ RICH_COMPARISON_METHODS = frozenset(
 )
 
 
+def first_positional_arg(args: ast.arguments) -> ast.arg | None:
+    """The function's first positional parameter, if it has one.
+
+    A positional-only parameter (before `/`) lives in `posonlyargs`, and a
+    function whose parameters are all keyword-only has neither.
+    """
+    if args.posonlyargs:
+        return args.posonlyargs[0]
+    if args.args:
+        return args.args[0]
+    return None
+
+
 class Function(Callable[Class], FunctionContainer):
     # pyrefly: ignore [bad-override]
     args: list[Parameter]
@@ -4180,7 +4194,12 @@ class InitSubclassFunction(Function):
     ) -> CodeGenerator:
         gen = code_gen.make_func_codegen(node, node.args, node.name, first_lineno)
 
-        gen.emit("LOAD_FAST", node.args.args[0].arg)
+        cls_arg = first_positional_arg(node.args)
+        if cls_arg is None:
+            raise TypedSyntaxError(
+                "__init_subclass__ must take a positional class parameter"
+            )
+        gen.emit("LOAD_FAST", cls_arg.arg)
         gen.emit("INVOKE_FUNCTION", ((("_static",), "init_subclass"), 1))
         gen.emit("POP_TOP")
 
@@ -4367,8 +4386,9 @@ class UnknownDecoratedMethod(DecoratedMethod):
         scope: BindingScope,
         visitor: TypeBinder,
     ) -> None:
-        if node.args.args:
-            visitor.set_param(node.args.args[0], visitor.type_env.DYNAMIC, scope)
+        self_arg = first_positional_arg(node.args)
+        if self_arg is not None:
+            visitor.set_param(self_arg, visitor.type_env.DYNAMIC, scope)
 
     def emit_function(
         self,
@@ -4539,12 +4559,13 @@ class ClassMethod(DecoratedMethod):
         scope: BindingScope,
         visitor: TypeBinder,
     ) -> None:
-        if node.args.args:
+        self_arg = first_positional_arg(node.args)
+        if self_arg is not None:
             klass = visitor.maybe_get_current_class()
             if klass is not None:
-                visitor.set_param(node.args.args[0], klass.inexact_type(), scope)
+                visitor.set_param(self_arg, klass.inexact_type(), scope)
             else:
-                visitor.set_param(node.args.args[0], visitor.type_env.DYNAMIC, scope)
+                visitor.set_param(self_arg, visitor.type_env.DYNAMIC, scope)
 
     def resolve_descr_get(
         self,
@@ -4878,11 +4899,12 @@ class StaticMethodDecorator(Class):
             return None
 
         func = fn.real_function if isinstance(fn, DecoratedMethod) else fn
-        args = func.args
-        if args:
-            if not func.node.args.args[0].annotation:
-                func.args[0].type_ref = ResolvedTypeRef(self.type_env.dynamic)
-                fn = fn.replace_function(func)
+        # Only a positional first parameter is the implicit `self` the
+        # decorator drops; a method with keyword-only parameters has none.
+        self_arg = first_positional_arg(func.node.args)
+        if self_arg is not None and not self_arg.annotation:
+            func.args[0].type_ref = ResolvedTypeRef(self.type_env.dynamic)
+            fn = fn.replace_function(func)
 
         return StaticMethod(fn, decorator)
 
@@ -10302,8 +10324,11 @@ class ContextDecoratedMethod(DecoratedMethod):
         dec_name = ContextDecoratedMethod.get_temp_name(fn, decorator)
 
         if klass is not None:
-            if ContextDecoratedMethod.can_load_from_class(klass, fn):
-                load_name = ast.Name(node.args.args[0].arg, ast.Load())
+            self_arg = first_positional_arg(node.args)
+            if ContextDecoratedMethod.can_load_from_class(klass, fn) and (
+                self_arg is not None
+            ):
+                load_name = ast.Name(self_arg.arg, ast.Load())
             else:
                 load_name = ast.Name(klass.type_name.qualname, ast.Load())
             decorator_var = ast.Attribute(load_name, dec_name, ast.Load())

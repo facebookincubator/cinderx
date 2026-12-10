@@ -1213,6 +1213,49 @@ class InvokeTests(StaticTestBase):
             self.assertEqual(mod.x(c), 42)
             self.assertEqual(mod.x(c), 42)
 
+    def test_staticmethod_with_only_keyword_only_args(self) -> None:
+        codestr = """
+            from __static__ import box, int64
+
+            class C:
+                @staticmethod
+                def m(*, a: int64) -> int64:
+                    return a
+
+            def f() -> object:
+                return box(C.m(a=3))
+        """
+        with self.in_module(codestr) as mod:
+            self.assertEqual(mod.f(), 3)
+
+    def test_staticmethod_with_positional_only_args(self) -> None:
+        codestr = """
+            class C:
+                @staticmethod
+                def m(a, /) -> int:
+                    return a
+
+            def f() -> int:
+                return C.m(3)
+        """
+        with self.in_module(codestr) as mod:
+            self.assertEqual(mod.f(), 3)
+
+    def test_positional_only_cls_in_init_subclass(self) -> None:
+        codestr = """
+            class C:
+                def __init_subclass__(cls, /) -> None:
+                    pass
+
+            class D(C):
+                pass
+
+            def f() -> object:
+                return D()
+        """
+        with self.in_module(codestr) as mod:
+            self.assertIsInstance(mod.f(), mod.D)
+
     def test_invoke_classmethod_to_staticmethod_args(self) -> None:
         codestr = """
             class C:
