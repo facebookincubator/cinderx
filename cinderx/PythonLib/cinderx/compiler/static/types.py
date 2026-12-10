@@ -3078,6 +3078,7 @@ class ArgMapping:
     def emit(self, code_gen: StaticCodeGenBase, extra_self: bool = False) -> None:
         if self.dynamic_call:
             code_gen.defaultVisit(self.call)
+            self.emit_unbox_dynamic_result(code_gen)
             return
 
         code_gen.set_pos(self.call)
@@ -3109,6 +3110,16 @@ class ArgMapping:
         else:
             descr = self.descr_override or self.callable.type_descr
             code_gen.emit_invoke_function(descr, len(func_args))
+
+    def emit_unbox_dynamic_result(self, code_gen: StaticCodeGenBase) -> None:
+        """Unbox the result of a call that had to be emitted dynamically.
+
+        The call site is still typed by the callee's declared return type, so
+        a primitive return type needs the object the call produced unboxed.
+        """
+        ret_type = code_gen.get_type(self.call)
+        if isinstance(ret_type, CInstance):
+            ret_type.emit_unbox_from_stack(self.visitor.type_env.dynamic, code_gen)
 
     def infer_return_type(self, ret_type: Class) -> Value:
         # There's still more to do here in the case where the return
@@ -3149,6 +3160,7 @@ class ClassMethodArgMapping(ArgMapping):
     def emit(self, code_gen: StaticCodeGenBase, extra_self: bool = False) -> None:
         if self.dynamic_call:
             code_gen.defaultVisit(self.call)
+            self.emit_unbox_dynamic_result(code_gen)
             return
 
         self_arg = self.self_arg
@@ -9349,6 +9361,9 @@ class CInstance(Value, Generic[TClass]):
         return True
 
     def get_op_id(self, op: AST) -> int:
+        raise NotImplementedError("Must be implemented in the subclass")
+
+    def emit_unbox_from_stack(self, src: Class, code_gen: StaticCodeGenBase) -> None:
         raise NotImplementedError("Must be implemented in the subclass")
 
     def emit_binop(self, node: ast.BinOp, code_gen: StaticCodeGenBase) -> None:

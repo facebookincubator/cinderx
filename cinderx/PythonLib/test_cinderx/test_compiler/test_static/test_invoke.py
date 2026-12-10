@@ -1392,6 +1392,139 @@ class InvokeTests(StaticTestBase):
             at="f(x=1)",
         )
 
+    def test_dynamic_call_with_primitive_return_type(self) -> None:
+        # A call the compiler cannot make statically (keyword-only argument,
+        # non-constant default, *args) is emitted as a plain Python call, so
+        # its result is an object; the call site is still typed by the
+        # callee's primitive return type and has to unbox it.
+        cases = [
+            (
+                "kwonly",
+                """
+                    from __static__ import box, int64
+
+                    class C:
+                        def f(self, *, a: int64) -> int64:
+                            return a
+
+                    def call_f(c: C) -> object:
+                        x: int64 = c.f(a=3)
+                        return box(x + 1)
+                """,
+                4,
+            ),
+            (
+                "nonconst_default",
+                """
+                    from __static__ import box, int64
+
+                    class C:
+                        def f(self, a: int = int("1")) -> int64:
+                            return 7
+
+                    def call_f(c: C) -> object:
+                        x: int64 = c.f()
+                        return box(x + 1)
+                """,
+                8,
+            ),
+            (
+                "varargs",
+                """
+                    from __static__ import box, int64
+
+                    class C:
+                        def f(self, *args) -> int64:
+                            return 7
+
+                    def call_f(c: C) -> object:
+                        x: int64 = c.f(1, 2)
+                        return box(x + 1)
+                """,
+                8,
+            ),
+            (
+                "classmethod_kwonly",
+                """
+                    from __static__ import box, int64
+
+                    class C:
+                        @classmethod
+                        def f(cls, *, a: int) -> int64:
+                            return 3
+
+                    def call_f(c: C) -> object:
+                        x: int64 = c.f(a=3)
+                        return box(x + 1)
+                """,
+                4,
+            ),
+            (
+                "classmethod_kwonly_on_type",
+                """
+                    from __static__ import box, int64
+
+                    class C:
+                        @classmethod
+                        def f(cls, *, a: int) -> int64:
+                            return 3
+
+                    def call_f(c: C) -> object:
+                        x: int64 = C.f(a=3)
+                        return box(x + 1)
+                """,
+                4,
+            ),
+        ]
+        for name, codestr, expected in cases:
+            with self.subTest(callee=name):
+                with self.in_module(codestr) as mod:
+                    call_f = mod.call_f
+                    self.assertEqual(call_f(mod.C()), expected)
+                    if cinderx.jit.is_enabled():
+                        # Compiling the function is what aborts without the
+                        # unbox: the JIT sees an object where the call site
+                        # promises a primitive.
+                        cinderx.jit.force_compile(call_f)
+                        self.assertTrue(cinderx.jit.is_jit_compiled(call_f))
+                        self.assertEqual(call_f(mod.C()), expected)
+                    self.assertInBytecode(call_f, "PRIMITIVE_UNBOX")
+
+    def test_dynamic_call_primitive_return_overflowing_override(self) -> None:
+        # The unboxed result goes through the normal checked unbox, so an
+        # override returning a value that does not fit raises OverflowError
+        # instead of corrupting the primitive. (The loop form of this shape
+        # needs the JIT error-path fix in D134216067.)
+        codestr = """
+            from __static__ import box, int64
+
+            class C:
+                def f(self, *, a: int) -> int64:
+                    return 3
+
+            def call_f(c: C) -> object:
+                x: int64 = c.f(a=3)
+                return box(x + 1)
+        """
+        with self.in_module(codestr) as mod:
+            call_f = mod.call_f
+
+            class D(mod.C):
+                def f(self, *, a: int) -> int:
+                    return 10**30
+
+            self.assertEqual(call_f(mod.C()), 4)
+            with self.assertRaises(OverflowError):
+                call_f(D())
+            if cinderx.jit.is_enabled():
+                cinderx.jit.force_compile(call_f)
+                self.assertTrue(cinderx.jit.is_jit_compiled(call_f))
+                self.assertEqual(call_f(mod.C()), 4)
+                # The JIT's OverflowError message differs from the
+                # interpreter's; both raise OverflowError (pre-existing).
+                with self.assertRaises(OverflowError):
+                    call_f(D())
+
     def test_invoke_super_final(self) -> None:
         """tests invoke against a function which has a free var which
         gets introduced due to the super() call"""
