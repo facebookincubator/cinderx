@@ -1,0 +1,4 @@
+# Only for prefork JIT-all refleak runs. Package discovery creates fresh
+# immortalized compiles each round, even with all test bodies filtered out.
+# Skip the module before discovery; a test-ID filter is too late.
+test_importlib
