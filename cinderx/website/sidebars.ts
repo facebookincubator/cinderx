@@ -12,6 +12,7 @@ const sidebars: SidebarsConfig = {
       link: {type: 'doc', id: 'Jit/index'},
       items: [
         'Jit/preloading',
+        'Jit/profilers',
         {
           type: 'category',
           label: 'Internals',

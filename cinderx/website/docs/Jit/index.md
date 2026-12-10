@@ -137,3 +137,6 @@ Some useful environment variables and CLI options include:
 
 - **`cinderx.jit.jit_unsuppress(func)`**: Allow function `func`, previously
   suppressed by `cinderx.jit.jit_suppress(func)`, to be compilable by the JIT.
+
+The JIT also pauses itself automatically while a profiler, debugger or coverage
+tool is hooked in.  See [Profilers and Debuggers](./profilers.md) for details.
