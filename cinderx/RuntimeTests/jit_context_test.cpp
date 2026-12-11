@@ -129,6 +129,26 @@ TEST_F(JITModuleTest, CompilationQueryUsesReceiverContext) {
   EXPECT_EQ(PyLong_AsLong(result), ctx->totalCompileTime().count());
 }
 
+TEST_F(JITModuleTest, FrameEntryIgnoresEntryPointOfAnotherCode) {
+  const char* src = R"(
+def compiled(x):
+  return x + 1
+
+def copy(x):
+  y = x * 2
+  return y - x
+)";
+  Ref<PyFunctionObject> compiled(compileAndGet(src, "compiled"));
+  Ref<PyFunctionObject> copy(compileAndGet(src, "copy"));
+  ASSERT_EQ(compileFunction(*moduleState(), compiled), Result::OK);
+  ASSERT_TRUE(isJitCompiled(compiled));
+  EXPECT_EQ(checkCompileFunction(compiled), compiled->vectorcall);
+
+  // As Dynamo's _PyFunction_CopyWithNewCode does.
+  copy->vectorcall = compiled->vectorcall;
+  EXPECT_NE(checkCompileFunction(copy), compiled->vectorcall);
+}
+
 class JITContextTest : public RuntimeTest {
  public:
   void SetUp() override {
