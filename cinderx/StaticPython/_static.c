@@ -393,7 +393,9 @@ static PyObject* ctxmgrwrp_exit(
     PyObject* ret;
     PyObject *exc, *val, *tb;
     PyFrameObject* f = PyEval_GetFrame();
-    PyTraceBack_Here(f);
+    if (f != NULL) {
+      PyTraceBack_Here(f);
+    }
     PyErr_Fetch(&exc, &val, &tb);
     PyErr_NormalizeException(&exc, &val, &tb);
     if (tb == NULL) {

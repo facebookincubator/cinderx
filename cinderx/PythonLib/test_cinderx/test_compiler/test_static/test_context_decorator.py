@@ -4,11 +4,13 @@
 
 from __static__ import ContextDecorator
 
+import _thread
 import asyncio
 import gc
 import inspect
 import sys
 import warnings
+from unittest.mock import patch
 
 import cinderx.jit
 
@@ -825,6 +827,67 @@ class ContextDecoratorTests(StaticTestBase):
             raise Exception()
 
         self.assertEqual(f(), None)
+
+    def test_nonstatic_raise_without_python_caller(self) -> None:
+        exc_types: list[object] = []
+        done = _thread.allocate_lock()
+        done.acquire()
+
+        class C(ContextDecorator):
+            def _recreate_cm(self):
+                return self
+
+            def __enter__(self):
+                return self
+
+            # pyrefly: ignore [bad-override]
+            def __exit__(self, *args):
+                exc_types.append(args[0])
+                done.release()
+                return True
+
+        @C()
+        def f() -> None:
+            raise ValueError()
+
+        # The new thread calls f from C, with no Python frame on its stack.
+        _thread.start_new_thread(f, ())
+        self.assertTrue(done.acquire(timeout=60))
+        self.assertEqual(exc_types, [ValueError])
+
+    def test_nonstatic_async_raise_without_python_caller(self) -> None:
+        exc_types: list[object] = []
+        unraisable_types: list[object] = []
+        done = _thread.allocate_lock()
+        done.acquire()
+
+        class C(ContextDecorator):
+            def _recreate_cm(self):
+                return self
+
+            def __enter__(self):
+                return self
+
+            # pyrefly: ignore [bad-override]
+            def __exit__(self, *args):
+                exc_types.append(args[0])
+                return True
+
+        @C()
+        async def f() -> None:
+            raise ValueError()
+
+        def hook(unraisable: "sys.UnraisableHookArgs") -> None:
+            unraisable_types.append(unraisable.exc_type)
+            done.release()
+
+        # The new thread resumes the coroutine from C, with no Python frame on
+        # its stack; finishing it raises StopIteration in that thread.
+        with patch.object(sys, "unraisablehook", hook):
+            _thread.start_new_thread(f().send, (None,))
+            self.assertTrue(done.acquire(timeout=60))
+        self.assertEqual(exc_types, [ValueError])
+        self.assertEqual(unraisable_types, [StopIteration])
 
     def test_nonstatic_suppress_on_throw(self) -> None:
         class C(ContextDecorator):
