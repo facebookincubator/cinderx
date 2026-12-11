@@ -4,9 +4,13 @@
 #include "cinderx/Common/ref.h"
 #include "cinderx/Jit/context.h"
 #include "cinderx/Jit/frame.h"
+#include "cinderx/Jit/frame_header.h"
 #include "cinderx/Jit/generators_rt.h"
 #include "cinderx/Jit/pyjit.h"
 #include "cinderx/RuntimeTests/fixtures.h"
+
+#include <cstdint>
+#include <vector>
 
 namespace cinderx {
 
@@ -131,6 +135,55 @@ def func():
   EXPECT_EQ(PyIter_Next(gen), nullptr);
   EXPECT_FALSE(PyErr_Occurred());
 }
+
+#if PY_VERSION_HEX < 0x030E0000
+TEST_F(FrameRuntimeTest, DeoptAllSkipsEntryFrameOverStaleJitFrame) {
+  if constexpr (kBuildArch != Arch::kX86_64) {
+    SKIP("The return address slot is only at a fixed offset on x86-64");
+  }
+  runCode(R"(
+def func():
+    return 42
+)");
+  Ref<CompiledFunction> compiled = compile("func");
+  ASSERT_NE(compiled, nullptr);
+  CodeRuntime* runtime = compiled->runtime();
+  Ref<PyFunctionObject> func{getGlobal("func")};
+  auto code = reinterpret_cast<PyCodeObject*>(func->func_code);
+
+  // The interpreter's entry frame lives on the C stack and leaves `f_funcobj`
+  // and the words around it uninitialized, so it can sit on what a JIT frame of
+  // `func` left behind: a header naming `func`'s runtime, the reifier, and a
+  // return address that has a deopt exit.
+  constexpr uintptr_t kReturnAddr = 0x1000;
+  constexpr uintptr_t kDeoptExit = 0x2000;
+  runtime->addCallsiteDeoptExit(kReturnAddr, kDeoptExit);
+  size_t frame_words = sizeof(_PyInterpreterFrame) / sizeof(uintptr_t) + 1;
+  size_t header_words = sizeof(FrameHeader) / sizeof(uintptr_t);
+  size_t below = runtime->frameSize() / sizeof(uintptr_t) + header_words + 8;
+  std::vector<uintptr_t> stack(below + code->co_framesize + frame_words);
+  auto frame = reinterpret_cast<_PyInterpreterFrame*>(&stack[below]);
+  auto header = reinterpret_cast<FrameHeader*>(frame) - 1;
+  header->code_runtime = runtime;
+  header->frame_status = JIT_FRAME_INITIALIZED | JIT_FRAME_DEOPT_PATCHED;
+  frame->f_code = code;
+  frame->f_funcobj = getModuleState()->frame_reifier.get();
+  frame->owner = FRAME_OWNED_BY_CSTACK;
+  auto ip_slot = reinterpret_cast<uintptr_t*>(
+      reinterpret_cast<uintptr_t>(frame) +
+      code->co_framesize * sizeof(PyObject*) - runtime->frameSize() -
+      sizeof(uintptr_t));
+  *ip_slot = kReturnAddr;
+
+  PyThreadState* tstate = PyThreadState_Get();
+  frame->previous = currentFrame(tstate);
+  setCurrentFrame(tstate, frame);
+  deoptAllJitFramesOnStack();
+  setCurrentFrame(tstate, frame->previous);
+
+  EXPECT_EQ(*ip_slot, kReturnAddr);
+}
+#endif
 #endif
 
 } // namespace cinderx

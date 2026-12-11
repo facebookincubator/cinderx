@@ -73,7 +73,11 @@ bool isJitFrame(_PyInterpreterFrame* frame) {
   return PyUnstable_JITExecutable_Check(code) &&
       ((PyUnstable_PyJitExecutable*)code)->je_reifier == &reifyRunningFrame;
 #else
-  return frameFunction(frame) == cinderx::getModuleState()->frame_reifier;
+  // The interpreter's entry frame lives on the C stack and never sets
+  // `f_funcobj`, which can still hold the reifier left by a JIT frame that
+  // used the same stack memory.
+  return frame->owner != FRAME_OWNED_BY_CSTACK &&
+      frameFunction(frame) == cinderx::getModuleState()->frame_reifier;
 #endif
 
 #else
