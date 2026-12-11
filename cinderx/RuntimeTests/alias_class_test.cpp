@@ -20,6 +20,12 @@ TEST(AliasClassTest, Subsets) {
 
   EXPECT_FALSE(ACellItem < AOther);
   EXPECT_FALSE(AAny <= AListItem);
+
+  const AliasClass cell_and_global = ACellItem | AGlobal;
+  EXPECT_TRUE(cell_and_global <= cell_and_global);
+  EXPECT_FALSE(cell_and_global < cell_and_global);
+  EXPECT_TRUE(ACellItem < cell_and_global);
+  EXPECT_FALSE(cell_and_global <= (ACellItem | AListItem));
 }
 
 TEST(AliasClassTest, Combine) {
