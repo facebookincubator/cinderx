@@ -369,6 +369,81 @@ class DisableEnableTests(unittest.TestCase):
         # detection.
         force_uncompile(foo)
 
+    def _run_with_background_compile_in_flight(self, body: str) -> None:
+        """
+        Run `body` right after a background compile of `inc` has been
+        scheduled but before it is published.  The huge switch interval keeps
+        the worker from taking the GIL to publish the compile until `body`
+        calls wait_for_background_compiles().
+        """
+        prelude = textwrap.dedent("""
+            import sys
+            import cinderx.jit
+
+            cinderx.jit.compile_after_n_calls(2)
+            cinderx.jit.background_compile(True)
+
+            def inc(x):
+                return x + 1
+
+            sys.setswitchinterval(1000)
+            for i in range(3):
+                inc(i)
+            assert not cinderx.jit.is_jit_compiled(inc)
+        """)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            test_file = Path(tmp_dir) / "mod.py"
+            test_file.write_text(prelude + textwrap.dedent(body))
+            # Keep handoff deterministic even when testing a free-threaded build.
+            gil_args = ["-X", "gil=1"] if hasattr(sys, "_is_gil_enabled") else []
+            subprocess.run(
+                [sys.executable, *gil_args, str(test_file)],
+                check=True,
+                env=subprocess_env(),
+                timeout=60,
+            )
+
+    def test_background_compile_finishing_while_disabled(self) -> None:
+        self._run_with_background_compile_in_flight("""
+            cinderx.jit.disable()
+            cinderx.jit.wait_for_background_compiles()
+            assert not cinderx.jit.is_jit_compiled(inc)
+            assert inc(3) == 4
+
+            cinderx.jit.enable()
+            assert cinderx.jit.is_jit_compiled(inc)
+        """)
+
+    def test_background_compile_finishing_while_paused(self) -> None:
+        self._run_with_background_compile_in_flight("""
+            with cinderx.jit.pause(deopt_all=True):
+                cinderx.jit.wait_for_background_compiles()
+                assert not cinderx.jit.is_jit_compiled(inc)
+                assert inc(3) == 4
+
+            assert cinderx.jit.is_jit_compiled(inc)
+            assert inc(4) == 5
+        """)
+
+    def test_background_compile_finishing_while_profiling(self) -> None:
+        self._run_with_background_compile_in_flight("""
+            calls = []
+
+            def profile(frame, event, arg):
+                if event == "call" and frame.f_code is inc.__code__:
+                    calls.append(frame.f_code.co_name)
+
+            sys.setprofile(profile)
+            cinderx.jit.wait_for_background_compiles()
+            assert not cinderx.jit.is_jit_compiled(inc)
+            assert inc(3) == 4
+            sys.setprofile(None)
+            assert calls == ["inc"], calls
+
+            assert cinderx.jit.is_jit_compiled(inc)
+            assert inc(4) == 5
+        """)
+
     def test_compile_no_config(self) -> None:
         """
         Test how code behaves when it forces compilation without any other

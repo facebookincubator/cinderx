@@ -214,13 +214,12 @@ class Context : public IJitContext, public CompiledFunctionOwner {
       const CompilationKey& key,
       CompiledFunctionData&& compiled_func);
 
-  /*
-   * Record per-function metadata for a newly compiled function and set the
-   * function's entrypoint.
-   */
+  // Attach an existing compile, or park it if publishing work that completed
+  // after the JIT was paused.
   void finalizeFunc(
       BorrowedRef<PyFunctionObject> func,
-      BorrowedRef<CompiledFunction> compiled);
+      BorrowedRef<CompiledFunction> compiled,
+      bool park_if_paused = false);
 
   /*
    * Remove the specified code object from the known compiled codes.

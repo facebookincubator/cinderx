@@ -885,7 +885,7 @@ void Context::finalizePendingCompiles() {
       auto it = compiled_codes_.find(key);
       if (it != compiled_codes_.end() && CompilationKey{func} == key &&
           !isJitCompiled(func)) {
-        finalizeFunc(func, it->second);
+        finalizeFunc(func, it->second, /*park_if_paused=*/true);
       }
     }
 
@@ -963,13 +963,20 @@ void Context::adoptRecompile(
 
 void Context::finalizeFunc(
     BorrowedRef<PyFunctionObject> func,
-    BorrowedRef<CompiledFunction> compiled) {
+    BorrowedRef<CompiledFunction> compiled,
+    bool park_if_paused) {
   JIT_DCHECK(
       !isJitCompiled(func), "should never finalize an already compiled func");
 
-  // Add the function to the CompiledFunction's set of functions and set it
-  // to be compiled.
-  compiled->addFunction(func);
+  const bool paused = isJitPaused();
+  if (paused && deoptedCompile(func) != nullptr) {
+    return;
+  }
+  const bool parked = park_if_paused && paused;
+  compiled->addFunction(func, parked);
+  if (parked) {
+    addDeoptedFunc(func, compiled);
+  }
 
 #ifndef ENABLE_CODE_OBJECT_GC
   // Cached regardless of whether `func` still carries its code object's name;
@@ -1568,7 +1575,7 @@ Ref<CompiledFunction> Context::makeCompiledFunction(
   // The function can change while a batch/background worker compiles its
   // snapshot. Preserve the replacement's entrypoint in that case.
   if (func != nullptr && CompilationKey{func} == key && !isJitCompiled(func)) {
-    finalizeFunc(func, compiled);
+    finalizeFunc(func, compiled, /*park_if_paused=*/true);
   }
 
 #ifndef ENABLE_CODE_OBJECT_GC
@@ -1595,7 +1602,7 @@ Ref<CompiledFunction> Context::makeCompiledFunction(
     for (auto& [deferred_func, deferred_key] : deferred_finalizations_) {
       if (deferred_key == key && CompilationKey{deferred_func} == key &&
           !isJitCompiled(deferred_func)) {
-        finalizeFunc(deferred_func, compiled);
+        finalizeFunc(deferred_func, compiled, /*park_if_paused=*/true);
       }
     }
   }

@@ -2028,12 +2028,9 @@ void disable_jit_impl(Context* ctx, bool deopt_all) {
   }
 
   std::vector<Ref<PyFunctionObject>> funcs;
-  if (deopt_all) {
-    funcs = getCompiledFunctions();
-  }
-
   FreeThreadedJITEntrypointGuard guard;
   if (deopt_all) {
+    funcs = getCompiledFunctions();
     size_t success = 0;
     for (auto& func : funcs) {
       if (deoptFuncForDisable(*ctx, func)) {

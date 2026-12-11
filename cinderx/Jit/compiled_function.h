@@ -401,9 +401,9 @@ class CompiledFunction {
   // when there is no collector, as there is nothing left to drop.
   bool isProfileEntryRemoved(const ProfileLocation& location) const;
 
-  // Associate a function with this CompiledFunction and set its vectorcall
-  // entry point. Ownership is separate under CODE_OBJECT_GC.
-  void addFunction(BorrowedRef<PyFunctionObject> func);
+  // Register a function without publishing the compiled entry point if parked.
+  // Ownership is separate under CODE_OBJECT_GC.
+  void addFunction(BorrowedRef<PyFunctionObject> func, bool parked = false);
 
   // Undo addFunction().  Put the function back on the interpreter entry point
   // and return a reference, or null if it was not registered.

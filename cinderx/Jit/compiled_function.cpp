@@ -566,9 +566,9 @@ void CompiledFunction::patchRegisterEntryForDeopt() {
   data_->jit_to_jit_entry_diverted = true;
 }
 
-void CompiledFunction::addFunction(BorrowedRef<PyFunctionObject> func) {
-  // The vectorcall entry point is the marker that this function is
-  // currently this compiled function.
+void CompiledFunction::addFunction(
+    BorrowedRef<PyFunctionObject> func,
+    bool parked) {
 #if Py_DEBUG || defined(ENABLE_CODE_OBJECT_GC)
   JIT_DCHECK(!functions_.contains(func), "no duplicates");
   functions_.insert(func.get());
@@ -577,7 +577,11 @@ void CompiledFunction::addFunction(BorrowedRef<PyFunctionObject> func) {
   if constexpr (!kCodeObjectGC) {
     Py_INCREF(this);
   }
-  setVectorcall(func, vectorcallEntry());
+  if (parked) {
+    deoptFunction(func);
+  } else {
+    setVectorcall(func, vectorcallEntry());
+  }
 }
 
 Ref<CompiledFunction> CompiledFunction::stealFunction(
