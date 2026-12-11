@@ -30,14 +30,22 @@ TEST_F(JITTimeLogTest, CheckFuncListInclusionWildCardStar) {
   testWithCompilationTimes("__main__:*", []() {
     EXPECT_TRUE(captureCompilationTimeFor("__main__:foo"));
     EXPECT_TRUE(captureCompilationTimeFor("__main__:bar"));
+    EXPECT_FALSE(captureCompilationTimeFor("other:foo"));
+  });
+  testWithCompilationTimes("__main__:f*o", []() {
+    EXPECT_TRUE(captureCompilationTimeFor("__main__:fo"));
+    EXPECT_TRUE(captureCompilationTimeFor("__main__:fizzbo"));
+    EXPECT_FALSE(captureCompilationTimeFor("__main__:foo_suffix"));
   });
 }
 
 TEST_F(JITTimeLogTest, CheckFuncListInclusionWildCardQM) {
   testWithCompilationTimes("__main__:f?o", []() {
     EXPECT_TRUE(captureCompilationTimeFor("__main__:foo"));
+    EXPECT_TRUE(captureCompilationTimeFor("__main__:fao"));
     EXPECT_FALSE(captureCompilationTimeFor("__main__:fo"));
     EXPECT_FALSE(captureCompilationTimeFor("__main__:fp"));
+    EXPECT_FALSE(captureCompilationTimeFor("__main__:fabo"));
   });
 }
 
