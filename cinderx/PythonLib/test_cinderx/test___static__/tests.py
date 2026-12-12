@@ -37,8 +37,14 @@ from __static__ import (
     unbox,
 )
 
+import os
+import subprocess
+import sys
 import unittest
+from textwrap import dedent
 from typing import Dict, Generic, Optional, TypeVar, Union
+
+from cinderx.test_support import ENCODING, subprocess_env
 
 try:
     from cinderx import static
@@ -146,6 +152,52 @@ class StaticTests(unittest.TestCase):
         self.assertEqual(type(RAND_MAX), int)
         self.assertLessEqual(rand(), RAND_MAX)
         self.assertGreaterEqual(rand(), 0)
+
+
+class StaticStringFirstUseTest(unittest.TestCase):
+    def test_concurrent_first_use(self) -> None:
+        # A fresh process, so that every thread meets the static strings
+        # behind a checked list iterator's `__reduce__` for the first time at
+        # once. A wrong result fails it everywhere; the race itself is reported
+        # only under TSAN.
+        source = """
+            import sys
+            import threading
+            from __static__ import chklist
+
+            items = chklist[int]([1, 2, 3])
+            barrier = threading.Barrier(8, timeout=60)
+            errors = []
+
+            def reduce_iterator():
+                try:
+                    it = iter(items)
+                    barrier.wait()
+                    reduced = it.__reduce__()
+                    if reduced[1][0] != items:
+                        raise AssertionError(repr(reduced))
+                except BaseException as e:
+                    errors.append(e)
+
+            threads = [threading.Thread(target=reduce_iterator) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            sys.exit(repr(errors) if errors else 0)
+        """
+        env = subprocess_env()
+        # Windows cannot start the child without SYSTEMROOT.
+        if "SYSTEMROOT" in os.environ:
+            env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        result = subprocess.run(
+            [sys.executable, "-c", dedent(source)],
+            capture_output=True,
+            encoding=ENCODING,
+            env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("ThreadSanitizer", result.stderr)
 
 
 if __name__ == "__main__":

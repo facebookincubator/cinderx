@@ -1,6 +1,7 @@
 // Copyright (c) Meta Platforms, Inc. and affiliates.
 #include <gtest/gtest.h>
 
+#include "cinderx/Common/string.h"
 #include "cinderx/Common/util.h"
 #include "cinderx/Jit/symbolizer.h"
 #include "cinderx/RuntimeTests/fixtures.h"
@@ -75,6 +76,24 @@ TEST(UtilTestNoFixture, ParseNumberRequiresFullConsumption) {
   EXPECT_FALSE(parseNumber<double>("1.5x").has_value());
   EXPECT_FALSE(parseNumber<int>("").has_value());
   EXPECT_FALSE(parseNumber<int>("x").has_value());
+}
+
+using StaticStringTest = RuntimeTest;
+
+TEST_F(StaticStringTest, LeavesSharedStringsAlone) {
+  // Empty and one-character names give the runtime's shared strings.
+  for (const char* name : {"", "a"}) {
+    auto shared = Ref<>::steal(PyUnicode_FromString(name));
+    ASSERT_NE(shared, nullptr);
+    ASSERT_TRUE(_Py_IsImmortal(shared));
+    const auto state = _PyASCIIObject_CAST(shared.get())->state;
+
+    EXPECT_EQ(Ci_InitStaticStringImpl(name), shared);
+    EXPECT_TRUE(_Py_IsImmortal(shared));
+    EXPECT_EQ(
+        _PyASCIIObject_CAST(shared.get())->state.statically_allocated,
+        state.statically_allocated);
+  }
 }
 
 TEST(UtilTest, CombineHash) {
