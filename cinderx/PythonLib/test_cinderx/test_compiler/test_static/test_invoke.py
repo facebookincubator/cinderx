@@ -5,10 +5,12 @@
 import asyncio
 import platform
 from collections.abc import Sequence
+from typing import cast
 
+import cinderx
 import cinderx.jit
 from cinderx import cached_property
-from cinderx.test_support import passIf, skip_unless_jit
+from cinderx.test_support import passIf, run_in_fork, skip_if_ft, skip_unless_jit
 
 from .common import StaticTestBase
 
@@ -1717,3 +1719,42 @@ class InvokeTests(StaticTestBase):
                 RuntimeError, "unable to resolve v-table slot 'p'"
             ):
                 callp(mod.Outer.Inner(), True)
+
+    @skip_if_ft("Free threading doesn't support heap immortalization")
+    @run_in_fork
+    def test_invoke_function_immortal_module_non_str_key(self) -> None:
+        codestr = """
+            def f() -> int:
+                return 42
+
+            def g() -> int:
+                return f()
+        """
+        with self.in_module(codestr) as mod:
+            self.assertInBytecode(mod.g, "INVOKE_FUNCTION")
+            # A non-str key stops the class loader from caching an indirect
+            # pointer into the module's dict.
+            cast(dict[object, object], mod.__dict__)[0] = 0
+            cinderx.immortalize_heap()
+            for _ in range(100):
+                self.assertEqual(mod.g(), 42)
+
+    @skip_if_ft("Free threading doesn't support heap immortalization")
+    @run_in_fork
+    def test_invoke_function_immortal_module_callee_raises(self) -> None:
+        codestr = """
+            import sys
+
+            def f() -> int:
+                # The class loader can no longer resolve f after this.
+                del sys.modules[__name__].__dict__["f"]
+                raise ValueError("boom")
+
+            def g() -> int:
+                return f()
+        """
+        with self.in_module(codestr) as mod:
+            self.assertInBytecode(mod.g, "INVOKE_FUNCTION")
+            cinderx.immortalize_heap()
+            with self.assertRaisesRegex(ValueError, "boom"):
+                mod.g()

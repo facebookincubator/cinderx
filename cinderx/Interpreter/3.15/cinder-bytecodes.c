@@ -658,11 +658,15 @@ pop_1_error:
             /* frozen type, we don't need to worry about indirecting */
             specialize_with_value(
                 next_instr, func, INVOKE_FUNCTION_CACHED, 0, 0);
-          } else {
+          } else if (res != NULL) {
             PyObject** funcptr = _PyClassLoader_ResolveIndirectPtr(target);
-            PyObject*** cache = (PyObject***)next_instr;
-            *cache = funcptr;
-            _Ci_specialize(next_instr, INVOKE_INDIRECT_CACHED);
+            if (funcptr != NULL) {
+              PyObject*** cache = (PyObject***)next_instr;
+              *cache = funcptr;
+              _Ci_specialize(next_instr, INVOKE_INDIRECT_CACHED);
+            } else {
+              PyErr_Clear();
+            }
           }
         }
 #endif

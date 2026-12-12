@@ -5647,25 +5647,29 @@
                         *cache = index;
                         _Ci_specialize(next_instr, INVOKE_FUNCTION_CACHED);
                     }
-                } else if (_Py_IsImmortal(container)) {
+                } else if (res != NULL && _Py_IsImmortal(container)) {
                     // We can only grab a cached pointer if the container is immortal as we have no way
                     // to invalidate if the container is freed.
                     PyObject** funcptr = _PyClassLoader_ResolveIndirectPtr(target);
-                    PyObject ***cache = (PyObject ***)next_instr;
-                    *cache = funcptr;
-                    _Ci_specialize(next_instr, INVOKE_INDIRECT_CACHED);
+                    if (funcptr != NULL) {
+                        PyObject ***cache = (PyObject ***)next_instr;
+                        *cache = funcptr;
+                        _Ci_specialize(next_instr, INVOKE_INDIRECT_CACHED);
+                    } else {
+                        PyErr_Clear();
+                    }
                 }
             }
 #endif
             Py_DECREF(func);
             Py_DECREF(container);
-            #line 5662 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5666 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             for (int _i = invoke_function_args(frame->f_code->co_consts, oparg); --_i >= 0;) {
                 Py_DECREF(args[_i]);
             }
-            #line 983 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 987 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             if (res == NULL) { STACK_SHRINK((invoke_function_args(frame->f_code->co_consts, oparg))); goto error; }
-            #line 5668 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5672 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_SHRINK((invoke_function_args(frame->f_code->co_consts, oparg)));
             STACK_GROW(1);
             stack_pointer[-1] = res;
@@ -5677,7 +5681,7 @@
             PyObject **args = (stack_pointer - ((invoke_function_args(frame->f_code->co_consts, oparg))));
             PyObject *res;
             PyObject *cache = read_obj(&next_instr[0].cache);
-            #line 987 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 991 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             // It's assumed a 64-bit value is a pointer, but we want 64-bits for the indirect
             // version and just use an int for this cached version.
             PyObject* func = _PyClassLoader_GetCachedValue((int32_t)(intptr_t)cache);
@@ -5688,13 +5692,13 @@
             res = _PyObject_Vectorcall(func, args, nargs, NULL);
             Py_DECREF(func);
 
-            #line 5691 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5695 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             for (int _i = invoke_function_args(frame->f_code->co_consts, oparg); --_i >= 0;) {
                 Py_DECREF(args[_i]);
             }
-            #line 998 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1002 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             if (res == NULL) { STACK_SHRINK((invoke_function_args(frame->f_code->co_consts, oparg))); goto error; }
-            #line 5697 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5701 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_SHRINK((invoke_function_args(frame->f_code->co_consts, oparg)));
             STACK_GROW(1);
             stack_pointer[-1] = res;
@@ -5706,7 +5710,7 @@
             PyObject **args = (stack_pointer - ((invoke_function_args(frame->f_code->co_consts, oparg))));
             PyObject *res;
             PyObject *cache = read_obj(&next_instr[0].cache);
-            #line 1002 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1006 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             PyObject** funcref = (PyObject**)cache;
             int nargs = invoke_function_args(frame->f_code->co_consts, oparg);
 
@@ -5718,13 +5722,13 @@
 
             res = _PyObject_Vectorcall(func, args, nargs, NULL);
 
-            #line 5721 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5725 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             for (int _i = invoke_function_args(frame->f_code->co_consts, oparg); --_i >= 0;) {
                 Py_DECREF(args[_i]);
             }
-            #line 1014 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1018 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             if (res == NULL) { STACK_SHRINK((invoke_function_args(frame->f_code->co_consts, oparg))); goto error; }
-            #line 5727 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5731 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_SHRINK((invoke_function_args(frame->f_code->co_consts, oparg)));
             STACK_GROW(1);
             stack_pointer[-1] = res;
@@ -5735,7 +5739,7 @@
         TARGET(LOAD_METHOD_STATIC) {
             PyObject *self = stack_pointer[-1];
             PyObject *func;
-            #line 1018 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1022 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             PyObject* value = GETITEM(frame->f_code->co_consts, oparg);
             PyObject* target = PyTuple_GET_ITEM(value, 0);
             int is_classmethod = _PyClassLoader_IsClassMethodDescr(value);
@@ -5776,7 +5780,7 @@
             }
 
             func = res.lmr_func;
-            #line 5779 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5783 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_GROW(1);
             stack_pointer[-1] = self;
             stack_pointer[-2] = func;
@@ -5788,7 +5792,7 @@
             PyObject *self = stack_pointer[-1];
             PyObject *func;
             uint32_t cache = read_u32(&next_instr[0].cache);
-            #line 1061 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1065 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             bool is_classmethod =
                 load_method_static_cached_oparg_is_classmethod(cache);
             Py_ssize_t slot = load_method_static_cached_oparg_slot(cache);
@@ -5808,7 +5812,7 @@
             }
 
             func = res.lmr_func;
-            #line 5811 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5815 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_GROW(1);
             stack_pointer[-1] = self;
             stack_pointer[-2] = func;
@@ -5820,21 +5824,21 @@
             PyObject **args = (stack_pointer - ((invoke_function_args(frame->f_code->co_consts, oparg) + 1)));
             PyObject *target = stack_pointer[-(1 + (invoke_function_args(frame->f_code->co_consts, oparg) + 1))];
             PyObject *res;
-            #line 1083 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1087 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             Py_ssize_t nargs = invoke_function_args(frame->f_code->co_consts, oparg) + 1;
 
             assert(!PyErr_Occurred());
 
             res = PyObject_Vectorcall(target, args, nargs, NULL);
 
-            #line 5830 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5834 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             Py_DECREF(target);
             for (int _i = invoke_function_args(frame->f_code->co_consts, oparg) + 1; --_i >= 0;) {
                 Py_DECREF(args[_i]);
             }
-            #line 1090 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1094 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             if (res == NULL) { STACK_SHRINK((invoke_function_args(frame->f_code->co_consts, oparg) + 1)); goto pop_1_error; }
-            #line 5837 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5841 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_SHRINK((invoke_function_args(frame->f_code->co_consts, oparg) + 1));
             stack_pointer[-1] = res;
             DISPATCH();
@@ -5843,7 +5847,7 @@
         TARGET(INVOKE_NATIVE) {
             PyObject **args = (stack_pointer - ((invoke_native_args(frame->f_code->co_consts, oparg))));
             PyObject *res;
-            #line 1094 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1098 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             PyObject* value = GETITEM(frame->f_code->co_consts, oparg);
             assert(PyTuple_CheckExact(value));
             Py_ssize_t nargs = invoke_native_args(frame->f_code->co_consts, oparg);
@@ -5855,13 +5859,13 @@
 
             res = _PyClassloader_InvokeNativeFunction(
                 name, symbol, signature, args, nargs);
-            #line 5858 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5862 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             for (int _i = invoke_native_args(frame->f_code->co_consts, oparg); --_i >= 0;) {
                 Py_DECREF(args[_i]);
             }
-            #line 1106 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1110 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             if (res == NULL) { STACK_SHRINK((invoke_native_args(frame->f_code->co_consts, oparg))); goto error; }
-            #line 5864 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5868 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_SHRINK((invoke_native_args(frame->f_code->co_consts, oparg)));
             STACK_GROW(1);
             stack_pointer[-1] = res;
@@ -5872,7 +5876,7 @@
             PREDICTED(BUILD_CHECKED_LIST);
             PyObject **list_items = (stack_pointer - ((build_checked_obj_size(frame->f_code->co_consts, oparg))));
             PyObject *list;
-            #line 1115 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1119 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             PyObject* list_info = GETITEM(frame->f_code->co_consts, oparg);
             PyObject* list_type = PyTuple_GET_ITEM(list_info, 0);
             Py_ssize_t list_size = PyLong_AsLong(PyTuple_GET_ITEM(list_info, 1));
@@ -5907,7 +5911,7 @@
             for (Py_ssize_t i = 0; i < list_size; i++) {
                 Ci_ListOrCheckedList_SET_ITEM(list, i, list_items[i]);
             }
-            #line 5910 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5914 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_SHRINK((build_checked_obj_size(frame->f_code->co_consts, oparg)));
             STACK_GROW(1);
             stack_pointer[-1] = list;
@@ -5919,7 +5923,7 @@
             PyObject **list_items = (stack_pointer - ((build_checked_obj_size(frame->f_code->co_consts, oparg))));
             PyObject *list;
             uint32_t cache = read_u32(&next_instr[0].cache);
-            #line 1152 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1156 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             PyTypeObject *type = (PyTypeObject *)_PyClassLoader_GetCachedValue(cache);
             DEOPT_IF(type == NULL, BUILD_CHECKED_LIST);
 
@@ -5935,7 +5939,7 @@
             for (Py_ssize_t i = 0; i < list_size; i++) {
                 Ci_ListOrCheckedList_SET_ITEM(list, i, list_items[i]);
             }
-            #line 5938 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5942 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_SHRINK((build_checked_obj_size(frame->f_code->co_consts, oparg)));
             STACK_GROW(1);
             stack_pointer[-1] = list;
@@ -5948,7 +5952,7 @@
             static_assert(INLINE_CACHE_ENTRIES_BUILD_CHECKED_MAP == 2, "incorrect cache size");
             PyObject **map_items = (stack_pointer - ((build_checked_obj_size(frame->f_code->co_consts, oparg) * 2)));
             PyObject *map;
-            #line 1175 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1179 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             PyObject* map_info = GETITEM(frame->f_code->co_consts, oparg);
             PyObject* map_type = PyTuple_GET_ITEM(map_info, 0);
             Py_ssize_t map_size = PyLong_AsLong(PyTuple_GET_ITEM(map_info, 1));
@@ -5983,13 +5987,13 @@
                 Py_DECREF(map);
                 map = NULL;
             }
-            #line 5986 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5990 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             for (int _i = build_checked_obj_size(frame->f_code->co_consts, oparg) * 2; --_i >= 0;) {
                 Py_DECREF(map_items[_i]);
             }
-            #line 1210 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1214 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             if (map == NULL) { STACK_SHRINK((build_checked_obj_size(frame->f_code->co_consts, oparg) * 2)); goto error; }
-            #line 5992 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 5996 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_SHRINK((build_checked_obj_size(frame->f_code->co_consts, oparg) * 2));
             STACK_GROW(1);
             stack_pointer[-1] = map;
@@ -6001,7 +6005,7 @@
             PyObject **map_items = (stack_pointer - ((build_checked_obj_size(frame->f_code->co_consts, oparg) * 2)));
             PyObject *map;
             uint32_t cache = read_u32(&next_instr[0].cache);
-            #line 1214 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1218 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             PyTypeObject *type = (PyTypeObject *)_PyClassLoader_GetCachedValue(cache);
             DEOPT_IF(type == NULL, BUILD_CHECKED_MAP);
 
@@ -6018,13 +6022,13 @@
                 Py_DECREF(map);
                 map = NULL;
             }
-            #line 6021 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 6025 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             for (int _i = build_checked_obj_size(frame->f_code->co_consts, oparg) * 2; --_i >= 0;) {
                 Py_DECREF(map_items[_i]);
             }
-            #line 1231 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1235 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             if (map == NULL) { STACK_SHRINK((build_checked_obj_size(frame->f_code->co_consts, oparg) * 2)); goto error; }
-            #line 6027 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 6031 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
             STACK_SHRINK((build_checked_obj_size(frame->f_code->co_consts, oparg) * 2));
             STACK_GROW(1);
             stack_pointer[-1] = map;
@@ -6035,7 +6039,7 @@
         // Override
         TARGET(RETURN_VALUE) {
             PyObject *retval = stack_pointer[-1];
-            #line 1237 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1241 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             STACK_SHRINK(1);
             assert(EMPTY());
             _PyFrame_SetStackPointer(frame, stack_pointer);
@@ -6051,13 +6055,13 @@
             CI_SET_ADAPTIVE_INTERPRETER_ENABLED_STATE
 
             goto resume_frame;
-            #line 6054 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 6058 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
         }
 
         // Override
         TARGET(INSTRUMENTED_RETURN_VALUE) {
             PyObject *retval = stack_pointer[-1];
-            #line 1255 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1259 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             int err = _Py_call_instrumentation_arg(
                     tstate, PY_MONITORING_EVENT_PY_RETURN,
                     frame, next_instr-1, retval);
@@ -6077,12 +6081,12 @@
             CI_SET_ADAPTIVE_INTERPRETER_ENABLED_STATE
 
             goto resume_frame;
-            #line 6080 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 6084 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
         }
 
         // Override
         TARGET(RETURN_CONST) {
-            #line 1277 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1281 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             PyObject *retval = GETITEM(frame->f_code->co_consts, oparg);
             Py_INCREF(retval);
             assert(EMPTY());
@@ -6099,12 +6103,12 @@
             CI_SET_ADAPTIVE_INTERPRETER_ENABLED_STATE
 
             goto resume_frame;
-            #line 6102 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 6106 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
         }
 
         // Override
         TARGET(INSTRUMENTED_RETURN_CONST) {
-            #line 1296 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1300 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             PyObject *retval = GETITEM(frame->f_code->co_consts, oparg);
             int err = _Py_call_instrumentation_arg(
                     tstate, PY_MONITORING_EVENT_PY_RETURN,
@@ -6125,13 +6129,13 @@
             CI_SET_ADAPTIVE_INTERPRETER_ENABLED_STATE
 
             goto resume_frame;
-            #line 6128 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 6132 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
         }
 
         // Override
         TARGET(INSTRUMENTED_YIELD_VALUE) {
             PyObject *retval = stack_pointer[-1];
-            #line 1319 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1323 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             assert(frame != &entry_frame);
             PyGenObject *gen = _PyFrame_GetGenerator(frame);
             gen->gi_frame_state = FRAME_SUSPENDED;
@@ -6151,13 +6155,13 @@
             CI_SET_ADAPTIVE_INTERPRETER_ENABLED_STATE
 
             goto resume_frame;
-            #line 6154 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 6158 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
         }
 
         // Override
         TARGET(YIELD_VALUE) {
             PyObject *retval = stack_pointer[-1];
-            #line 1341 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1345 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             // NOTE: It's important that YIELD_VALUE never raises an exception!
             // The compiler treats any exception raised here as a failed close()
             // or throw() call.
@@ -6176,12 +6180,12 @@
             CI_SET_ADAPTIVE_INTERPRETER_ENABLED_STATE
 
             goto resume_frame;
-            #line 6179 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 6183 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
         }
 
         // Override
         TARGET(RETURN_GENERATOR) {
-            #line 1362 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
+            #line 1366 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
             assert(PyFunction_Check(frame->f_funcobj));
             PyFunctionObject *func = (PyFunctionObject *)frame->f_funcobj;
             PyGenObject *gen = (PyGenObject *)_Py_MakeCoro(func);
@@ -6205,5 +6209,5 @@
             CI_SET_ADAPTIVE_INTERPRETER_ENABLED_STATE
 
             goto resume_frame;
-            #line 6208 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            #line 6212 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
         }

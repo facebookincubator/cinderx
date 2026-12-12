@@ -6457,15 +6457,21 @@
                         _PyFrame_SetStackPointer(frame, stack_pointer);
                         specialize_with_value(next_instr, func, INVOKE_FUNCTION_CACHED, 0, 0);
                         stack_pointer = _PyFrame_GetStackPointer(frame);
-                    } else if (_Py_IsImmortal(container)) {
+                    } else if (res != NULL && _Py_IsImmortal(container)) {
                         _PyFrame_SetStackPointer(frame, stack_pointer);
                         PyObject** funcptr = _PyClassLoader_ResolveIndirectPtr(target);
                         stack_pointer = _PyFrame_GetStackPointer(frame);
-                        PyObject ***cache = (PyObject ***)next_instr;
-                        *cache = funcptr;
-                        _PyFrame_SetStackPointer(frame, stack_pointer);
-                        _Ci_specialize(next_instr, INVOKE_INDIRECT_CACHED);
-                        stack_pointer = _PyFrame_GetStackPointer(frame);
+                        if (funcptr != NULL) {
+                            PyObject ***cache = (PyObject ***)next_instr;
+                            *cache = funcptr;
+                            _PyFrame_SetStackPointer(frame, stack_pointer);
+                            _Ci_specialize(next_instr, INVOKE_INDIRECT_CACHED);
+                            stack_pointer = _PyFrame_GetStackPointer(frame);
+                        } else {
+                            _PyFrame_SetStackPointer(frame, stack_pointer);
+                            PyErr_Clear();
+                            stack_pointer = _PyFrame_GetStackPointer(frame);
+                        }
                     }
                 }
                 #endif

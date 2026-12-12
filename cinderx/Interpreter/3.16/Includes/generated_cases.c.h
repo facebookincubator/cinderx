@@ -7103,17 +7103,24 @@
                         specialize_with_value(
                                   next_instr, func, INVOKE_FUNCTION_CACHED, 0, 0);
                         _PyFrame_StackPointerInvalidate(frame);
-                    } else {
+                    } else if (res != NULL) {
                         assert(stack_pointer == _PyFrame_GetStackPointer(frame));
                         _PyFrame_StackPointerValidate(frame);
                         PyObject** funcptr = _PyClassLoader_ResolveIndirectPtr(target);
                         _PyFrame_StackPointerInvalidate(frame);
-                        PyObject*** cache = (PyObject***)next_instr;
-                        *cache = funcptr;
-                        assert(stack_pointer == _PyFrame_GetStackPointer(frame));
-                        _PyFrame_StackPointerValidate(frame);
-                        _Ci_specialize(next_instr, INVOKE_INDIRECT_CACHED);
-                        _PyFrame_StackPointerInvalidate(frame);
+                        if (funcptr != NULL) {
+                            PyObject*** cache = (PyObject***)next_instr;
+                            *cache = funcptr;
+                            assert(stack_pointer == _PyFrame_GetStackPointer(frame));
+                            _PyFrame_StackPointerValidate(frame);
+                            _Ci_specialize(next_instr, INVOKE_INDIRECT_CACHED);
+                            _PyFrame_StackPointerInvalidate(frame);
+                        } else {
+                            assert(stack_pointer == _PyFrame_GetStackPointer(frame));
+                            _PyFrame_StackPointerValidate(frame);
+                            PyErr_Clear();
+                            _PyFrame_StackPointerInvalidate(frame);
+                        }
                     }
                 }
                 #endif
