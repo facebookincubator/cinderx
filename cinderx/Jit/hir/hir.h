@@ -2802,9 +2802,9 @@ DEFINE_SIMPLE_INSTR(
 bool isLoadMethodBase(const Instr& instr);
 
 // Return true if the given register holds the callable loaded by a subclass of
-// LoadMethodBase, or by a Phi joining the callables loaded by a
-// FillTypeMethodCache and a LoadTypeMethodCacheEntryValue.  Only the primary
-// output of those instructions holds the callable.
+// LoadMethodBase or by LoadMethodSuper, or by a Phi joining the callables
+// loaded by a FillTypeMethodCache and a LoadTypeMethodCacheEntryValue.  Only
+// the primary output of those instructions holds the callable.
 bool isAnyLoadMethod(const Register& reg);
 
 class LoadSuperBase : public DeoptBaseWithNameIdx {

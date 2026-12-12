@@ -949,7 +949,7 @@ bool isAnyLoadMethod(const Register& reg) {
   if (instr == nullptr) {
     return false;
   }
-  if (isLoadMethodBase(*instr)) {
+  if (isLoadMethodBase(*instr) || instr->isLoadMethodSuper()) {
     return true;
   }
   if (!instr->isPhi() || instr->numOperands() != 2) {

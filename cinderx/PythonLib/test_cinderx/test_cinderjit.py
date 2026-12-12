@@ -4154,6 +4154,107 @@ class SuperAccessTest(unittest.TestCase):
         self.assertEqual(ClassB().x_2arg, 42)
 
 
+class MethodCallDeoptTests(unittest.TestCase):
+    """A guard failure while a method call's arguments are evaluated resumes
+    the call in the interpreter with the loaded callable on the stack."""
+
+    def _compile_then_deopt(
+        self, method: Callable[..., object], receiver: object
+    ) -> object:
+        # Warm up `arg + 1` on ints so the compiled method guards that `arg` is
+        # an int, then pass a float to fail that guard in the middle of the
+        # super() call's arguments.
+        jit_suppress(method)
+        for _ in range(100):
+            self.assertEqual(method(receiver, 1), 3)
+        jit_unsuppress(method)
+        self.assertTrue(force_compile(method))
+        cinderx.jit.clear_runtime_stats()
+        result = method(receiver, 1.5)
+        deopts = cast(
+            list[dict[str, dict[str, Any]]],
+            cinderx.jit.get_and_clear_runtime_stats().get("deopt") or (),
+        )
+        self.assertTrue(
+            any(
+                event["normal"]["func_qualname"] == method.__qualname__
+                and event["normal"]["reason"] == "GuardFailure"
+                for event in deopts
+            )
+        )
+        return result
+
+    def test_super_staticmethod(self) -> None:
+        result = self._compile_then_deopt(SuperCallee.static_method, SuperCallee())
+        self.assertEqual(result, 3.5)
+
+    def test_super_classmethod(self) -> None:
+        result = self._compile_then_deopt(SuperCallee.class_method, SuperCallee())
+        self.assertEqual(result, 3.5)
+
+    def test_super_method_with_getattr(self) -> None:
+        # A custom __getattr__ makes super() load a bound method rather than
+        # the function and self.
+        result = self._compile_then_deopt(
+            SuperCalleeWithGetattr.method, SuperCalleeWithGetattr()
+        )
+        self.assertEqual(result, 3.5)
+
+    @run_in_fork
+    def test_none_attribute_call_raises(self) -> None:
+        def call(holder: Holder, arg: Any) -> object:
+            # pyrefly: ignore [not-callable]
+            return holder.fn(1, arg + 1)
+
+        add = Holder(lambda a, b: a + b)
+        jit_suppress(call)
+        for _ in range(100):
+            self.assertEqual(call(add, 1), 3)
+        jit_unsuppress(call)
+        self.assertTrue(force_compile(call))
+        with self.assertRaisesRegex(TypeError, "'NoneType' object is not callable"):
+            call(Holder(None), 1.5)
+
+
+class Holder:
+    __slots__ = ("fn",)
+
+    def __init__(self, fn: Callable[[int, int], int] | None) -> None:
+        self.fn = fn
+
+
+class SuperCalleeBase:
+    @staticmethod
+    def static_method(a: int, b: int) -> int:
+        return a + b
+
+    @classmethod
+    def class_method(cls, a: int, b: int) -> int:
+        return a + b
+
+    def method(self, a: int, b: int) -> int:
+        return a + b
+
+
+class SuperCallee(SuperCalleeBase):
+    # pyrefly: ignore [bad-override]
+    def static_method(self, arg: Any) -> int:
+        return super().static_method(1, arg + 1)
+
+    # pyrefly: ignore [bad-override]
+    def class_method(self, arg: Any) -> int:
+        return super().class_method(1, arg + 1)
+
+
+class SuperCalleeWithGetattr(SuperCalleeBase):
+    def __getattr__(self, name: str) -> NoReturn:
+        raise AttributeError(name)
+
+    # pyrefly: ignore [bad-override]
+    def method(self, arg: Any) -> int:
+        return super().method(1, arg + 1)
+
+
 # pyrefly: ignore [bad-argument-type]
 @skip_test_if_oss("xxclassloader")
 class RegressionTests(StaticTestBase):

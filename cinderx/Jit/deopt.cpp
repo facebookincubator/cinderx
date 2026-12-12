@@ -184,13 +184,12 @@ void reifyStack(
     const auto& value = meta.getStackValue(i, frame_meta);
     Ref<> obj = mem.readOwned(value);
 
-    // When we are deoptimizing a JIT-compiled function that contains an
-    // optimizable LoadMethod, we need to be able to know whether or not the
-    // LoadMethod returned a bound method object in order to properly
-    // reconstruct the stack for the interpreter. We use Py_None as the
-    // LoadMethodResult to indicate that it was a non-method like object, which
-    // we need to replace with nullptr to match the interpreter semantics.
-    if (value.isLoadMethodResult() && obj == Py_None) {
+    // Before 3.14 a JIT method load returns Py_None as its callable to mark a
+    // non-method result (see LoadMethodResult), where the interpreter has
+    // NULL.  From 3.14 LoadMethodResult already matches the interpreter, so a
+    // None there is the real callable.
+    if (PY_VERSION_HEX < 0x030E0000 && value.isLoadMethodResult() &&
+        obj == Py_None) {
       *stack_top = Ci_STACK_NULL;
     } else {
       *stack_top = Ci_STACK_STEAL(obj.release());
