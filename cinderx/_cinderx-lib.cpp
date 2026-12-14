@@ -2,6 +2,8 @@
 
 #include "cinderx/_cinderx-lib.h"
 
+#include "internal/pycore_object.h"
+#include "internal/pycore_pymem.h"
 #include "internal/pycore_pystate.h"
 
 #include "cinderx/CachedProperties/cached_properties.h"
@@ -729,11 +731,15 @@ int cinderx_func_watcher(
         // check JIT-list eligibility using the new qualname now.
         Py_INCREF(new_value);
 #ifdef Py_GIL_DISABLED
-        PyInterpreterState* interp = _PyInterpreterState_GET();
-        _PyEval_StopTheWorld(interp);
-        PyObject* old_qualname = std::exchange(func->func_qualname, new_value);
-        _PyEval_StartTheWorld(interp);
-        Py_XDECREF(old_qualname);
+        // Same as func_set_qualname: readers load func_qualname atomically,
+        // so swap it under the function's critical section and free the old
+        // name after a QSBR grace period rather than stopping the world.
+        // Spelled out because Windows doesn't export _PyObject_XSetRefDelayed.
+        Py_BEGIN_CRITICAL_SECTION(func);
+        PyObject* old_qualname = func->func_qualname;
+        FT_ATOMIC_STORE_PTR_RELEASE(func->func_qualname, new_value);
+        _PyObject_XDecRefDelayed(old_qualname);
+        Py_END_CRITICAL_SECTION();
 #else
         Py_XSETREF(func->func_qualname, new_value);
 #endif
