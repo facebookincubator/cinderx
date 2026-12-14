@@ -55,12 +55,20 @@ TEST(LIRVerifyTest, TestAllSuccessorsChecked) {
   first->addSuccessor(third);
   second->addSuccessor(third);
 
-  std::ostringstream errors;
-  EXPECT_FALSE(verifyPostRegAllocInvariants(&function, errors));
-  EXPECT_EQ(
-      errors.str(),
-      "ERROR: Basic block 0 does not contain a jump to non-immediate successor "
-      "2.\n");
+  const auto expect_missing_branch = [&function] {
+    std::ostringstream errors;
+    EXPECT_FALSE(verifyPostRegAllocInvariants(&function, errors));
+    EXPECT_EQ(
+        errors.str(),
+        "ERROR: Basic block 0 does not contain a jump to non-immediate "
+        "successor 2.\n");
+  };
+  expect_missing_branch();
+
+  SCOPED_TRACE("Conditional branch to the wrong successor");
+  first->allocateInstr(
+      Opcode::kBranchCC, nullptr, Condition::kZero, Lbl{second});
+  expect_missing_branch();
 }
 
 TEST(LIRVerifyTest, TestExplicitBranchOK) {
