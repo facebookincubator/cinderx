@@ -167,6 +167,7 @@ SKIPPED_TESTS: frozenset[str] = frozenset(
         #   Did not reproduce in the run this list was last derived from, but has
         #   failed in others -- these families rotate between sibling tests.
         "test.test_asyncio.test_runners.RunTests.test_asyncio_run_without_uncancel",
+        "test.test_asyncio.test_runners.RunnerTests.test_interrupt_after_main_task_done",
         "test.test_asyncio.test_runners.RunnerTests.test_interrupt_call_soon",
         "test.test_asyncio.test_runners.RunnerTests.test_interrupt_wait",
         "test.test_audit.AuditTest.test_assert_unicode",
