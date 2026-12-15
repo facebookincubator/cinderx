@@ -855,6 +855,33 @@ def nested_cell_caller():
     return nested_cell_middle(1)
 
 
+def make_free_var_reader():
+    y = 41
+
+    @failUnlessJITCompiled
+    def free_var_reader():
+        return (y, _FREE_VAR_READER_GLOBAL)
+
+    return free_var_reader
+
+
+_FREE_VAR_READER_GLOBAL = 2
+free_var_reader = make_free_var_reader()
+_LAZY_AROUND_FREE_VAR_GLOBAL = [1]
+
+
+# Inlines free_var_reader, which keeps its frame for its free variable, into a
+# region that only deopts.
+@failUnlessJITCompiled
+def calls_free_var_reader():
+    return (free_var_reader(), _LAZY_AROUND_FREE_VAR_GLOBAL)
+
+
+@failUnlessJITCompiled
+def calls_free_var_reader_caller():
+    return calls_free_var_reader()
+
+
 @passUnless(INLINER, "Testing the inliner")
 class InlinedFunctionTests(unittest.TestCase):
     def assert_method_rewritten(self, func, *, vector_calls: int = 0) -> None:
@@ -1465,6 +1492,42 @@ class InlinedFunctionTests(unittest.TestCase):
         finally:
             nested_cell_leaf = original
         self.assertEqual(nested_cell_caller(), 1)
+
+    @jit_suppress
+    def test_frame_kept_around_inlined_function_with_free_variable(self) -> None:
+        # The innermost inlined function keeps its frame, which links to the
+        # frame of the function it's inlined into, so that frame is set up
+        # too even though its region only deopts.
+        self.assertEqual(calls_free_var_reader_caller(), ((41, 2), [1]))
+        self.assertEqual(
+            cinderx.jit.get_num_inlined_functions(calls_free_var_reader_caller), 2
+        )
+        global _FREE_VAR_READER_GLOBAL
+        old = _FREE_VAR_READER_GLOBAL
+        try:
+            del globals()["_FREE_VAR_READER_GLOBAL"]
+            try:
+                calls_free_var_reader_caller()
+            except NameError as exc:
+                tb = exc.__traceback__
+            else:
+                self.fail("expected NameError")
+        finally:
+            _FREE_VAR_READER_GLOBAL = old
+        frames = []
+        while tb is not None:
+            frames.append(tb.tb_frame)
+            tb = tb.tb_next
+        self.assertEqual(
+            [frame.f_code.co_name for frame in frames[-3:]],
+            [
+                "calls_free_var_reader_caller",
+                "calls_free_var_reader",
+                "free_var_reader",
+            ],
+        )
+        self.assertIs(frames[-1].f_back, frames[-2])
+        self.assertIs(frames[-2].f_back, frames[-3])
 
     @jit_suppress
     def test_line_numbers_with_multiple_inlined_calls(self) -> None:
