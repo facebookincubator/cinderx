@@ -1027,10 +1027,34 @@ bool ownsCells(BorrowedRef<PyCodeObject> code) {
   return numCellvars(code) > 0 || numFreevars(code) > 0;
 }
 
+// The inlined regions of a function, found by their ends. Inlining a function
+// that can't return leaves its EndInlinedFunction in unreachable code that is
+// then removed, so such a region has no end and its frame is always set up.
+struct InlinedRegions {
+  std::vector<EndInlinedFunction*> ends;
+  std::unordered_set<const BeginInlinedFunction*> ended;
+};
+
+InlinedRegions collectInlinedRegions(Function& irfunc) {
+  InlinedRegions regions;
+  for (auto& block : irfunc.cfg.blocks) {
+    for (auto& instr : block) {
+      if (instr.isEndInlinedFunction()) {
+        auto end = static_cast<EndInlinedFunction*>(&instr);
+        regions.ends.push_back(end);
+        regions.ended.insert(end->matchingBegin());
+      }
+    }
+  }
+  return regions;
+}
+
 // Optimize the frame management. If the function is simple enough we can
 // just remove it. If the function can deopt then we will lazily create the
 // frame. If we have arbitrary code execution we need to setup the frame.
-bool optimizeFrame(EndInlinedFunction* end) {
+bool optimizeFrame(
+    EndInlinedFunction* end,
+    const std::unordered_set<const BeginInlinedFunction*>& ended) {
   BeginInlinedFunction* begin = end->matchingBegin();
   if (ownsCells(begin->code())) {
     return false;
@@ -1056,9 +1080,11 @@ bool optimizeFrame(EndInlinedFunction* end) {
         break;
       }
       // A nested frame that is kept links to this one, so keep this one too.
-      if (instr->isBeginInlinedFunction() &&
-          ownsCells(static_cast<BeginInlinedFunction*>(instr)->code())) {
-        return false;
+      if (instr->isBeginInlinedFunction()) {
+        auto nested = static_cast<BeginInlinedFunction*>(instr);
+        if (ownsCells(nested->code()) || !ended.contains(nested)) {
+          return false;
+        }
       }
       // Snapshots reference the FrameState owned by BeginInlinedFunction and,
       // if not removed, will contain bad pointers.
@@ -1306,17 +1332,10 @@ bool InlineFunctionCalls::run(Function& irfunc) {
   // wins on its own states. Lazy frames work without lightweight frames too:
   // codegen still skips everything but f_funcobj and the deopt path
   // materializes the frame from metadata either way.
-  std::vector<EndInlinedFunction*> ends;
-  for (auto& block : irfunc.cfg.blocks) {
-    for (auto& instr : block) {
-      if (instr.isEndInlinedFunction()) {
-        ends.push_back(static_cast<EndInlinedFunction*>(&instr));
-      }
-    }
-  }
-  std::ranges::sort(ends, {}, &EndInlinedFunction::inlineDepth);
-  for (EndInlinedFunction* end : ends) {
-    optimizeFrame(end);
+  InlinedRegions regions = collectInlinedRegions(irfunc);
+  std::ranges::sort(regions.ends, {}, &EndInlinedFunction::inlineDepth);
+  for (EndInlinedFunction* end : regions.ends) {
+    optimizeFrame(end, regions.ended);
   }
 
   return true;
@@ -1327,19 +1346,10 @@ bool BeginInlinedFunctionElimination::run(Function& irfunc) {
   // eliminable after simplification, and re-checks lazy regions (eliminating
   // any whose deopts all folded away). Regions eliminated by the first sweep
   // are already gone.
-  std::vector<EndInlinedFunction*> ends;
-  for (auto& block : irfunc.cfg.blocks) {
-    for (auto& instr : block) {
-      if (!instr.isEndInlinedFunction()) {
-        continue;
-      }
-      ends.push_back(static_cast<EndInlinedFunction*>(&instr));
-    }
-  }
-
+  InlinedRegions regions = collectInlinedRegions(irfunc);
   bool changed = false;
-  for (EndInlinedFunction* end : ends) {
-    changed |= optimizeFrame(end);
+  for (EndInlinedFunction* end : regions.ends) {
+    changed |= optimizeFrame(end, regions.ended);
   }
   return changed;
 }

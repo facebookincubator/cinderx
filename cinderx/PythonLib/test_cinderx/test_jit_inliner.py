@@ -882,6 +882,28 @@ def calls_free_var_reader_caller():
     return calls_free_var_reader()
 
 
+_NEVER_RETURNS_ERROR = ValueError("never returns")
+
+
+# Raises without running other code, so its inlined region has no end.
+@failUnlessJITCompiled
+def never_returns():
+    raise _NEVER_RETURNS_ERROR
+
+
+# Inlines never_returns into a region that only deopts.
+@failUnlessJITCompiled
+def calls_never_returns(arg):
+    if arg is not None:
+        never_returns()
+    return arg
+
+
+@failUnlessJITCompiled
+def calls_never_returns_caller(arg):
+    return calls_never_returns(arg)
+
+
 @passUnless(INLINER, "Testing the inliner")
 class InlinedFunctionTests(unittest.TestCase):
     def assert_method_rewritten(self, func, *, vector_calls: int = 0) -> None:
@@ -1525,6 +1547,35 @@ class InlinedFunctionTests(unittest.TestCase):
                 "calls_free_var_reader",
                 "free_var_reader",
             ],
+        )
+        self.assertIs(frames[-1].f_back, frames[-2])
+        self.assertIs(frames[-2].f_back, frames[-3])
+
+    @jit_suppress
+    def test_frame_kept_around_inlined_function_that_never_returns(self) -> None:
+        # The innermost inlined function can't return, so its region has no
+        # end and its frame is set up, linked to the frame of the function
+        # it's inlined into. That frame is set up too even though its region
+        # only deopts.
+        self.assertIsNone(calls_never_returns_caller(None))
+        self.assertEqual(
+            cinderx.jit.get_num_inlined_functions(calls_never_returns_caller), 2
+        )
+        _NEVER_RETURNS_ERROR.__traceback__ = None
+        try:
+            calls_never_returns_caller(1)
+        except ValueError as exc:
+            self.assertIs(exc, _NEVER_RETURNS_ERROR)
+            tb = exc.__traceback__
+        else:
+            self.fail("expected ValueError")
+        frames = []
+        while tb is not None:
+            frames.append(tb.tb_frame)
+            tb = tb.tb_next
+        self.assertEqual(
+            [frame.f_code.co_name for frame in frames[-3:]],
+            ["calls_never_returns_caller", "calls_never_returns", "never_returns"],
         )
         self.assertIs(frames[-1].f_back, frames[-2])
         self.assertIs(frames[-2].f_back, frames[-3])
