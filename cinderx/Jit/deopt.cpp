@@ -785,6 +785,7 @@ DeoptMetadata DeoptMetadata::fromInstr(const jit::hir::DeoptBase& instr) {
     frame_meta.setNextInstrIdx(next_instr_idx);
     frame_meta.setCode(code);
     frame_meta.setLazyFrame(frame->lazy_frame);
+    frame_meta.func = frame->func;
   }
 
   if (hir::Register* guilty_reg = instr.guiltyReg()) {

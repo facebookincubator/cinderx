@@ -5904,6 +5904,15 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         PyObject* func = instr->func();
         env_->addReference(func);
 
+        if (instr->lazyFrames()) {
+          // Lazy frames are never observed except through a deopt, which
+          // materializes them entirely from metadata, so nothing is stored.
+          // The frames stay unlinked until reification links them, and
+          // EndInlinedFunction is a nop for them.
+          bbb.annotateNext("Inlined function");
+          break;
+        }
+
         // The caller frame for the `previous` field.  `frameOffsetBefore` lands
         // on the start of the caller's frame slot.  The non-inlined root
         // frame's interpreter frame sits kFrameHeaderOverhead into its slot, so
@@ -5922,35 +5931,6 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
 
         // There is already an interpreter frame for the caller function.
         Instruction* callee_frame = getInlinedFrame(bbb, instr);
-
-        if (instr->lazyFrames()) {
-          // Lazy frames are never observed except through a deopt, which
-          // locates their slots from the frame pointer plus compile-time
-          // offsets and materializes them from metadata. Only store f_funcobj
-          // (read back by the deopt path to recover the function); the frames
-          // stay unlinked until reification links them. The reference above
-          // keeps func alive, so no incref is needed and EndInlinedFunction
-          // is a nop for lazy frames.
-          auto fieldOffset = [](FrameFieldKind kind) {
-            for (size_t f = 0; f < kFrameInitTable.num_fields; f++) {
-              const auto& field = kFrameInitTable.fields[f];
-              if (field.kind == kind) {
-                return std::pair(field.offset, field.data_type);
-              }
-            }
-            JIT_ABORT("Frame init table has no field of kind {}", (int)kind);
-          };
-          Instruction* funcobj_reg =
-              bbb.appendInstr(OutVReg{}, Opcode::kMove, func);
-          auto [funcobj_off, funcobj_dt] = fieldOffset(kFuncObjKind);
-          bbb.annotateNext("Store lazy funcobj");
-          bbb.appendInstr(
-              OutInd{callee_frame, funcobj_off, funcobj_dt},
-              Opcode::kStore,
-              funcobj_reg);
-          bbb.annotateNext("Inlined function");
-          break;
-        }
 
         // Resolve executable and funcobj values based on version.
 #if PY_VERSION_HEX >= 0x030E0000 && defined(ENABLE_LIGHTWEIGHT_FRAMES)
@@ -6448,6 +6428,11 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         auto prev_instr = i.as<UpdatePrevInstr>();
         [[maybe_unused]] Instruction* frame;
         if (prev_instr.parent() != nullptr) {
+          if (prev_instr.parent()->lazyFrames()) {
+            // A lazy frame stays uninitialized; deopt sets its instr_ptr from
+            // metadata when it materializes the frame.
+            break;
+          }
           prev_instr_ptr = i.bytecodeOffset().asIndex().value() +
               reinterpret_cast<_Py_CODEUNIT*>(
                                prev_instr.parent()->code()->co_code_adaptive);

@@ -73,19 +73,19 @@ struct FrameState {
     return cur_instr_offs;
   }
 
-  bool visitUses(const std::function<bool(Register*&)>& func) {
+  bool visitUses(const std::function<bool(Register*&)>& visitor) {
     for (auto& reg : stack) {
-      if (!func(reg)) {
+      if (!visitor(reg)) {
         return false;
       }
     }
     for (auto& reg : localsplus) {
-      if (reg != nullptr && !func(reg)) {
+      if (reg != nullptr && !visitor(reg)) {
         return false;
       }
     }
     if (parent != nullptr) {
-      return parent->visitUses(func);
+      return parent->visitUses(visitor);
     }
     return true;
   }
@@ -104,10 +104,9 @@ struct FrameState {
   int nlocals{0};
 
   // Whether this state belongs to a lazy inlined frame: the frame can deopt
-  // but never runs arbitrary code, so codegen leaves it mostly
-  // uninitialized (only f_funcobj is set) and it is fully materialized only
-  // if a deopt fires. Set by the inliner for states in a lazy region;
-  // propagated by value into DeoptFrameMetadata.
+  // but never runs arbitrary code, so codegen leaves it uninitialized and it
+  // is fully materialized only if a deopt fires. Set by the inliner for states
+  // in a lazy region; propagated by value into DeoptFrameMetadata.
   bool lazy_frame{false};
 
   OperandStack stack;
@@ -115,6 +114,12 @@ struct FrameState {
   BorrowedRef<PyCodeObject> code;
   BorrowedRef<PyDictObject> globals;
   BorrowedRef<PyDictObject> builtins;
+
+  // The function this frame executes, if it is fixed at compile time. Set for
+  // inlined frames, whose callee is a known constant kept alive by the
+  // compiled code. Null for the root frame, whose function can differ between
+  // calls that share the same compiled code.
+  BorrowedRef<PyFunctionObject> func;
 
   // Points to the FrameState, if any, into which this was inlined. Used to
   // construct the metadata needed to reify PyFrameObjects for inlined

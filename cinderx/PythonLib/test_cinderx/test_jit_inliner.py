@@ -925,6 +925,22 @@ def count_to_caller(n):
     return count_to(n)
 
 
+# A callee whose globals differ from its caller's, so a frame materialized for
+# it can be told apart from one built from the caller's function.
+_LAZY_OTHER_GLOBALS: dict[str, typing.Any] = {"__name__": "lazy_other_globals"}
+exec(
+    "def lazy_other_globals_callee():\n    return _LAZY_OTHER_VALUE\n",
+    _LAZY_OTHER_GLOBALS,
+)
+lazy_other_globals_callee = _LAZY_OTHER_GLOBALS["lazy_other_globals_callee"]
+
+
+# The compiled function that lazy_other_globals_callee is lazily inlined into.
+@failUnlessJITCompiled
+def lazy_other_globals_caller():
+    return lazy_other_globals_callee()
+
+
 @passUnless(INLINER, "Testing the inliner")
 class InlinedFunctionTests(unittest.TestCase):
     def assert_method_rewritten(self, func, *, vector_calls: int = 0) -> None:
@@ -1637,6 +1653,35 @@ class InlinedFunctionTests(unittest.TestCase):
             ["count_to_caller", "count_to", "handler"],
         )
         self.assertIs(frames[-2].f_back, frames[-3])
+
+    @jit_suppress
+    def test_lazy_frame_materializes_callee_function(self) -> None:
+        # Removing the callee's global fails its inlined guard inside a lazy
+        # frame. The interpreter then raises NameError from the materialized
+        # callee frame, which must have been built from the callee's function
+        # (and so its globals), not the caller's.
+        _LAZY_OTHER_GLOBALS["_LAZY_OTHER_VALUE"] = 1
+        self.assertEqual(lazy_other_globals_caller(), 1)
+        self.assertGreater(
+            cinderx.jit.get_num_inlined_functions(lazy_other_globals_caller), 0
+        )
+        del _LAZY_OTHER_GLOBALS["_LAZY_OTHER_VALUE"]
+        tb: types.TracebackType | None = None
+        try:
+            lazy_other_globals_caller()
+        except NameError as exc:
+            tb = exc.__traceback__
+        finally:
+            _LAZY_OTHER_GLOBALS["_LAZY_OTHER_VALUE"] = 1
+        assert tb is not None, "expected NameError"
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        frame = tb.tb_frame
+        self.assertIs(frame.f_code, lazy_other_globals_callee.__code__)
+        self.assertIs(frame.f_globals, _LAZY_OTHER_GLOBALS)
+        caller = frame.f_back
+        assert caller is not None
+        self.assertIs(caller.f_globals, globals())
 
     @jit_suppress
     def test_line_numbers_with_multiple_inlined_calls(self) -> None:

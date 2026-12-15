@@ -650,8 +650,7 @@ class HIRBuilder {
   // Tracks the function for compilations that require it.
   Register* func_{nullptr};
 
-  // Set to the function when we're inlining. Only set if the function object is
-  // necessary because we have free vars.
+  // Set to the function when we're inlining.
   BorrowedRef<PyFunctionObject> inlined_;
 
   // Tracks the most recent constant read from a KW_NAMES opcode.

@@ -203,7 +203,9 @@ _PyInterpreterFrame* materializeDeoptFrame(
     if (new_frame == nullptr) {
       return nullptr;
     }
-    BorrowedRef<PyFunctionObject> func{frameFunction(src)};
+    BorrowedRef<PyFunctionObject> func = frame_meta.func;
+    JIT_CHECK(
+        func != nullptr, "Lazy frame for {} has no function", codeName(code));
     jitFrameInit(
         tstate, new_frame, func, code, 0, FRAME_OWNED_BY_THREAD, nullptr);
 #if CINDER_FRAME_HAS_JIT_MARKER

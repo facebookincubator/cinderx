@@ -824,6 +824,7 @@ BasicBlock* HIRBuilder::buildHIRImpl(
           preloader_.globals(),
           preloader_.builtins(),
           /*parent=*/frame_state}};
+  entry_tc.frame.func = inlined_;
   allocateLocalsplus(&irfunc->env, entry_tc.frame);
 
   addLoadArgs(entry_tc, preloader_.numArgs());
@@ -831,7 +832,7 @@ BasicBlock* HIRBuilder::buildHIRImpl(
   if (is_root_function) {
     func_ = allocateTemp();
     entry_tc.emit<LoadCurrentFunc>(func_);
-  } else if (inlined_ != nullptr) {
+  } else if (inlined_ != nullptr && numFreevars(code_) > 0) {
     // Inlined callee with free variables: provide the function for
     // COPY_FREE_VARS. The constant is defined in the callee region so its
     // uses rename correctly.

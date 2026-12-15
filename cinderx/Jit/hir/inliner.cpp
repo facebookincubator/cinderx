@@ -567,10 +567,7 @@ std::optional<InlineResult> inlineFunctionCall(
 
   InlineResult result;
   try {
-    result = hir_builder.inlineHIR(
-        &caller,
-        caller_frame_state.get(),
-        numFreevars(preloader.code()) > 0 ? callee.get() : nullptr);
+    result = hir_builder.inlineHIR(&caller, caller_frame_state.get(), callee);
   } catch (const std::exception& exn) {
     LOG_INLINER(
         "Tried to inline {} into {}, but failed with {}",
@@ -1331,8 +1328,8 @@ bool InlineFunctionCalls::run(Function& irfunc) {
   // Decide every inlined region's fate now that all (nested) inlining is done
   // and regions are final. Outermost pairs first so a nested pair's decision
   // wins on its own states. Lazy frames work without lightweight frames too:
-  // codegen still skips everything but f_funcobj and the deopt path
-  // materializes the frame from metadata either way.
+  // codegen still skips them entirely and the deopt path materializes the
+  // frame from metadata either way.
   InlinedRegions regions = collectInlinedRegions(irfunc);
   std::ranges::sort(regions.ends, {}, &EndInlinedFunction::inlineDepth);
   for (EndInlinedFunction* end : regions.ends) {

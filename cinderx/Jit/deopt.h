@@ -121,6 +121,10 @@ struct DeoptFrameMetadata {
   // Index into live_values for each entry in the operand stack.
   FrozenList<int> stack;
 
+  // The function this frame executes, if it is fixed at compile time (see
+  // hir::FrameState::func). Kept alive by the compiled code's references.
+  BorrowedRef<PyFunctionObject> func;
+
   // Code object associated with the JIT-compiled inlined function from which
   // this was generated.
   PyCodeObject* code() const {
@@ -135,8 +139,8 @@ struct DeoptFrameMetadata {
     tagged_code_ = (tagged_code_ & kTagMask) | bits;
   }
 
-  // Whether this frame is lazy: codegen left it mostly uninitialized (only
-  // f_funcobj is set) because it can deopt but never runs arbitrary code.
+  // Whether this frame is lazy: codegen left it uninitialized because it can
+  // deopt but never runs arbitrary code.
   // Reification must fully materialize it (via a fresh heap frame) instead
   // of converting the stack frame in place.
   bool lazyFrame() const {
