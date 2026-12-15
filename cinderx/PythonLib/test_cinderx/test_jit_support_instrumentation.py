@@ -14,9 +14,11 @@ from typing import Callable, Generator
 
 from cinderx.jit import (
     _has_lightweight_frames,
+    compile_after_n_calls,
     force_compile,
     is_jit_compiled,
     jit_suppress,
+    wait_for_background_compiles,
 )
 from cinderx.test_support import (
     can_read_cross_thread_frames,
@@ -26,6 +28,7 @@ from cinderx.test_support import (
     passUnless,
     run_in_fresh_process,
     skip_if_ft,
+    skip_if_prefork,
     skip_test_if_oss,
     subprocess_env,
 )
@@ -751,6 +754,73 @@ class JitSetTraceIntegrationTest(unittest.TestCase):
         self.assertIn(
             "new_function", calls_seen, "Trace callback should have been invoked"
         )
+
+    @skip_if_prefork("Prefork builds don't count calls while the JIT is paused")
+    @run_with_instrumentation
+    def test_function_hot_while_traced_compiled_after_tracer_cleared(self) -> None:
+        compile_after_n_calls(3)
+
+        def hot(a: int) -> int:
+            return a + 1
+
+        def trace_func(frame: FrameType, event: str, arg: object):
+            return trace_func
+
+        sys.settrace(trace_func)
+        for i in range(10):
+            hot(i)
+        self.assertFalse(is_jit_compiled(hot))
+        sys.settrace(None)
+
+        self.assertEqual(hot(1), 2)
+        wait_for_background_compiles()
+        self.assertTrue(
+            is_jit_compiled(hot),
+            "A function that got hot while traced should compile after tracing",
+        )
+        self.assertEqual(hot(2), 3)
+
+    @skip_if_prefork("Prefork builds don't count calls while the JIT is paused")
+    @run_with_instrumentation
+    def test_function_hot_under_line_events_compiled_after_tool_freed(
+        self,
+    ) -> None:
+        compile_after_n_calls(3)
+
+        def hot(a: int) -> int:
+            return a + 1
+
+        lines: list[int] = []
+
+        def line_callback(code: CodeType, line: int) -> object:
+            if code is hot.__code__:
+                lines.append(line)
+            return None
+
+        tool = sys.monitoring.DEBUGGER_ID
+        sys.monitoring.use_tool_id(tool, "line_tool")
+        sys.monitoring.register_callback(
+            tool, sys.monitoring.events.LINE, line_callback
+        )
+        sys.monitoring.set_events(tool, sys.monitoring.events.LINE)
+        try:
+            for i in range(10):
+                hot(i)
+        finally:
+            sys.monitoring.set_events(tool, 0)
+            sys.monitoring.free_tool_id(tool)
+        self.assertEqual(len(lines), 10)
+        self.assertFalse(is_jit_compiled(hot))
+
+        self.assertEqual(hot(1), 2)
+        wait_for_background_compiles()
+        self.assertTrue(
+            is_jit_compiled(hot),
+            "A function that got hot under line events should compile after "
+            "the tool is freed",
+        )
+        self.assertEqual(hot(2), 3)
+        self.assertEqual(len(lines), 10)
 
 
 class JitAllThreadsTracingIntegrationTest(unittest.TestCase):

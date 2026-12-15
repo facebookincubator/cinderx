@@ -48,6 +48,7 @@
 #include "cinderx/Jit/perf_jitdump.h"
 #include "cinderx/Jit/threaded_compile.h"
 #include "cinderx/Jit/threaded_compile_queue.h"
+#include "cinderx/UpstreamBorrow/borrowed.h"
 #include "cinderx/module_c_state.h"
 #include "cinderx/module_state.h"
 
@@ -1325,6 +1326,8 @@ hir::Preloader* findPreloader(const hir::PreloadUnit& unit) {
   return hir::preloaderManager().find(unit);
 }
 
+bool isInstrumentationActive();
+
 // Preloading may execute Python and forwards any exception to the caller.
 hir::Preloader* preload(const hir::PreloadUnit& unit) {
   if (isJitFinalizing()) {
@@ -1337,6 +1340,16 @@ hir::Preloader* preload(const hir::PreloadUnit& unit) {
 
   if (unit.key.builtins == nullptr || unit.key.globals == nullptr) {
     PyErr_SetString(PyExc_RuntimeError, "Missing compilation environment");
+    return nullptr;
+  }
+
+  // Code that last ran while a tracer or monitoring tool was attached keeps its
+  // line and instruction instrumentation until the interpreter next runs it,
+  // and the JIT can't read that bytecode.  Once no tool is attached, remove
+  // the instrumentation now, as the interpreter would on entry.
+  BorrowedRef<PyCodeObject> code{unit.key.code};
+  if (!isInstrumentationActive() &&
+      _Py_Instrument(code, PyInterpreterState_Get()) < 0) {
     return nullptr;
   }
 
