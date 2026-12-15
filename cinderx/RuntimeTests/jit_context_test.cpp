@@ -1193,4 +1193,114 @@ TEST_F(CodeLifetimeRuntimeTest, DestroyedCodeCanResurrectAndCompileAgain) {
 }
 #endif
 
+// A notification can patch the patcher of a deferred watch while the compile
+// waits for the GIL. Here a __class__ assignment reaches the module's JIT
+// context through its audit hook. Patching clears the state the validator
+// reads, so finalizing must drop the watch rather than validate it.
+TEST_F(JITContextTest, PendingTypeWatchDroppedAfterClassAssignment) {
+  runCode(R"(
+class Base:
+    x = 1
+
+class Other(Base):
+    pass
+
+obj = Base()
+)");
+  Ref<> base_obj = getGlobal("Base");
+  ASSERT_TRUE(PyType_Check(base_obj.get()));
+  BorrowedRef<PyTypeObject> base{base_obj.get()};
+  Ref<> name_obj{Ref<>::steal(PyUnicode_InternFromString("x"))};
+  ASSERT_NE(name_obj, nullptr);
+  BorrowedRef<PyUnicodeObject> name{name_obj.get()};
+  Ref<> target{Ref<>::steal(PyObject_GetAttr(base_obj.get(), name_obj.get()))};
+  ASSERT_NE(target, nullptr);
+
+  TypeAttrDeoptPatcher patcher{base, name, target};
+  alignas(8) std::array<uint8_t, 8> scratch{};
+  patcher.linkJump(
+      reinterpret_cast<uintptr_t>(scratch.data()),
+      reinterpret_cast<uintptr_t>(scratch.data()));
+
+  Context* ctx = getContext();
+  {
+    ThreadedCompileContext compile;
+    ctx->watchType(
+        base, &patcher, [&patcher] { return patcher.assumptionsStillValid(); });
+  }
+  runCode("obj.__class__ = Other\n");
+  ASSERT_TRUE(patcher.isPatched());
+  {
+    ThreadedCompileContext compile;
+    ctx->watchPendingTypes();
+  }
+  EXPECT_TRUE(patcher.isPatched());
+}
+
+// As above, but a later compile has deferred another watch on the same type
+// before finalization. The patched patcher's watch is dropped; the other one
+// is still validated and installed.
+TEST_F(JITContextTest, PendingTypeWatchDroppedAlongsideLiveWatch) {
+  runCode(R"(
+class Base:
+    y = 2
+
+    def __init__(self):
+        self.x = 1
+
+class Other(Base):
+    pass
+
+obj = Base()
+obj2 = Base()
+)");
+  Ref<> base_obj = getGlobal("Base");
+  ASSERT_TRUE(PyType_Check(base_obj.get()));
+  BorrowedRef<PyTypeObject> base{base_obj.get()};
+  Ref<> x_obj{Ref<>::steal(PyUnicode_InternFromString("x"))};
+  ASSERT_NE(x_obj, nullptr);
+  Ref<> y_obj{Ref<>::steal(PyUnicode_InternFromString("y"))};
+  ASSERT_NE(y_obj, nullptr);
+  Ref<> y_target{Ref<>::steal(PyObject_GetAttr(base_obj.get(), y_obj.get()))};
+  ASSERT_NE(y_target, nullptr);
+
+  SplitDictDeoptPatcher stale{
+      base,
+      BorrowedRef<PyUnicodeObject>{x_obj.get()},
+      reinterpret_cast<PyHeapTypeObject*>(base.get())->ht_cached_keys};
+  TypeAttrDeoptPatcher live{
+      base, BorrowedRef<PyUnicodeObject>{y_obj.get()}, y_target};
+  alignas(8) std::array<uint8_t, 8> stale_scratch{};
+  stale.linkJump(
+      reinterpret_cast<uintptr_t>(stale_scratch.data()),
+      reinterpret_cast<uintptr_t>(stale_scratch.data()));
+  alignas(8) std::array<uint8_t, 8> live_scratch{};
+  live.linkJump(
+      reinterpret_cast<uintptr_t>(live_scratch.data()),
+      reinterpret_cast<uintptr_t>(live_scratch.data()));
+
+  Context* ctx = getContext();
+  {
+    ThreadedCompileContext compile;
+    ctx->watchType(
+        base, &stale, [&stale] { return stale.assumptionsStillValid(); });
+  }
+  runCode("obj.__class__ = Other\n");
+  ASSERT_TRUE(stale.isPatched());
+  ASSERT_EQ(base->tp_watched, 0);
+  {
+    ThreadedCompileContext compile;
+    ctx->watchType(
+        base, &live, [&live] { return live.assumptionsStillValid(); });
+    ctx->watchPendingTypes();
+  }
+  EXPECT_TRUE(stale.isPatched());
+  EXPECT_FALSE(live.isPatched());
+  EXPECT_NE(base->tp_watched, 0);
+  // The live patcher is still registered, so the next notification patches it.
+  runCode("obj2.__class__ = Other\n");
+  EXPECT_TRUE(live.isPatched());
+  ctx->unwatch(&live);
+}
+
 } // namespace cinderx

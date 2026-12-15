@@ -709,7 +709,17 @@ void Context::watchPendingTypes() {
   JITCompilationLock lock;
   for (auto& [type, watches] : pending_watches_) {
     auto it = type_deopt_patchers_.find(type);
+    if (it == type_deopt_patchers_.end()) {
+      continue;
+    }
+    std::unordered_set<TypeDeoptPatcher*>& patchers = it->second;
     for (auto& watch : watches) {
+      // notifyTypeModified() drops a patcher once it patches it, and patching
+      // clears state the validator would read, so only patchers still
+      // registered are validated.
+      if (!patchers.contains(watch.patcher)) {
+        continue;
+      }
       // The type may have been modified after the compile checked its
       // assumptions but before the watch could be installed, in which case
       // the watch would never fire for that change. Eagerly deopt instead.
@@ -717,17 +727,11 @@ void Context::watchPendingTypes() {
         if (watch.patcher->isLinked() && !watch.patcher->isPatched()) {
           watch.patcher->patch();
         }
-        if (it != type_deopt_patchers_.end()) {
-          it->second.erase(watch.patcher);
-        }
+        patchers.erase(watch.patcher);
       }
     }
-    bool still_watched =
-        it != type_deopt_patchers_.end() && !it->second.empty();
-    if (it != type_deopt_patchers_.end() && it->second.empty()) {
+    if (patchers.empty()) {
       type_deopt_patchers_.erase(it);
-    }
-    if (!still_watched) {
       continue;
     }
     JIT_CHECK(
