@@ -17,6 +17,17 @@ Workloads:
 * ``leaf-raise``: the callee raises and handles ZeroDivisionError once every 64
   calls, so a fraction of calls deopt.
 
+The remaining workloads make one call that isn't inlined, so the callee can run
+arbitrary code while the function being measured is active. Python callees
+contain an import statement that never runs, which keeps the inliner from
+inlining them:
+
+* ``call-python``: calls a Python function.
+* ``call-builtin``: calls a builtin function.
+* ``call-method``: calls a method on an instance.
+* ``call-property``: reads a property.
+* ``call-module-attr``: calls a builtin function through a module attribute.
+
 Results are median nanoseconds per callee call.
 """
 
@@ -57,7 +68,8 @@ class Workload:
     name: str
     description: str
     source: str
-    # Functions to compile in addition to `leaf` and `driver`.
+    # Functions to compile in addition to `leaf` and `driver`, as dotted paths
+    # from the workload's namespace.
     helpers: tuple[str, ...] = ()
 
 
@@ -127,8 +139,85 @@ def leaf(a, b):
         return b + 1
 """,
         ),
+        Workload(
+            "call-python",
+            "calls a Python function",
+            """
+def helper(x):
+    if x is None:
+        import sys
+    return x + 1
+
+def leaf(a, b):
+    return helper(b) & 0x7F
+""",
+            helpers=("helper",),
+        ),
+        Workload(
+            "call-builtin",
+            "calls a builtin function",
+            """
+def leaf(a, b):
+    return max(a, b) & 0x7F
+""",
+        ),
+        Workload(
+            "call-method",
+            "calls a method on an instance",
+            """
+class C:
+    def method(self, x):
+        if x is None:
+            import sys
+        return x + 1
+
+obj = C()
+
+def leaf(a, b):
+    return obj.method(b) & 0x7F
+""",
+            helpers=("C.method",),
+        ),
+        Workload(
+            "call-property",
+            "reads a property",
+            """
+class C:
+    @property
+    def value(self):
+        if self is None:
+            import sys
+        return 1
+
+obj = C()
+
+def leaf(a, b):
+    return (obj.value + b) & 0x7F
+""",
+            helpers=("C.value",),
+        ),
+        Workload(
+            "call-module-attr",
+            "calls a builtin function through a module attribute",
+            """
+import operator
+
+def leaf(a, b):
+    return operator.add(a, b) & 0x7F
+""",
+        ),
     )
 }
+
+
+def _resolve(namespace: dict[str, object], path: str) -> Callable[..., object]:
+    head, *rest = path.split(".")
+    obj = namespace[head]
+    for name in rest:
+        obj = getattr(obj, name)
+    if isinstance(obj, property):
+        obj = obj.fget
+    return cast(Callable[..., object], obj)
 
 
 @dataclass(frozen=True)
@@ -161,7 +250,7 @@ def build_benchmark(workload: Workload, warmup_loops: int) -> Benchmark:
     if cinderx.jit.is_enabled():
         names = ("driver", "leaf", *workload.helpers)
         for name in names:
-            fn = cast(Callable[..., object], namespace[name])
+            fn = _resolve(namespace, name)
             if not cinderx.jit.force_compile(fn):
                 raise RuntimeError(f"JIT refused to compile {name}")
     return Benchmark(workload, driver, leaf, initial)
