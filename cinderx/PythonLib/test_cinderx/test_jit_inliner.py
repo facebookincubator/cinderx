@@ -1,5 +1,6 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
+import signal
 import sys
 import traceback
 import types
@@ -904,6 +905,26 @@ def calls_never_returns_caller(arg):
     return calls_never_returns(arg)
 
 
+class _PendingWorkError(Exception):
+    pass
+
+
+# Specialized on ints, its inlined region only deopts. The loop adds a
+# periodic check to the one on entry. Both start suppressed, so that the
+# interpreter specializes them before they are compiled.
+@jit_suppress
+def count_to(n):
+    i = 0
+    while i < n:
+        i += 1
+    return i
+
+
+@jit_suppress
+def count_to_caller(n):
+    return count_to(n)
+
+
 @passUnless(INLINER, "Testing the inliner")
 class InlinedFunctionTests(unittest.TestCase):
     def assert_method_rewritten(self, func, *, vector_calls: int = 0) -> None:
@@ -1578,6 +1599,43 @@ class InlinedFunctionTests(unittest.TestCase):
             ["calls_never_returns_caller", "calls_never_returns", "never_returns"],
         )
         self.assertIs(frames[-1].f_back, frames[-2])
+        self.assertIs(frames[-2].f_back, frames[-3])
+
+    @jit_suppress
+    @unittest.skipUnless(hasattr(signal, "setitimer"), "needs signal.setitimer")
+    def test_pending_work_raises_in_inlined_loop(self) -> None:
+        # A signal handler that raises runs at the periodic check of the
+        # inlined loop, whose frame is built from deopt metadata.
+        for _ in range(10):
+            self.assertEqual(count_to_caller(1000), 1000)
+        cinderx.jit.jit_unsuppress(count_to)
+        cinderx.jit.jit_unsuppress(count_to_caller)
+        self.assertTrue(cinderx.jit.force_compile(count_to_caller))
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(count_to_caller), 1)
+
+        def handler(signum, frame):
+            raise _PendingWorkError
+
+        old_handler = signal.signal(signal.SIGALRM, handler)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, 0.01)
+            # The largest bound that stays a compact int.
+            count_to_caller((1 << 30) - 1)
+        except _PendingWorkError as exc:
+            tb = exc.__traceback__
+        else:
+            self.fail("expected _PendingWorkError")
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old_handler)
+        frames = []
+        while tb is not None:
+            frames.append(tb.tb_frame)
+            tb = tb.tb_next
+        self.assertEqual(
+            [frame.f_code.co_name for frame in frames[-3:]],
+            ["count_to_caller", "count_to", "handler"],
+        )
         self.assertIs(frames[-2].f_back, frames[-3])
 
     @jit_suppress

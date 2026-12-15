@@ -1101,6 +1101,7 @@ bool optimizeFrame(
       if (instr->isRunPeriodicTasks()) {
         if (saw_periodic_tasks) {
           has_deopt = true;
+          states.push_back(instr->asDeoptBase()->frameState());
           continue;
         }
         saw_periodic_tasks = true;
