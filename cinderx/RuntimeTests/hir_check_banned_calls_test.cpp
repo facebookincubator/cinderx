@@ -58,6 +58,72 @@ def test():
   EXPECT_EQ(PyLong_AsLong(result), 42);
 }
 
+TEST_F(CheckBannedCallsTest, EvalWithNoneGlobalsAndLocalsCompiled) {
+  // eval() reads the calling frame's locals when globals and locals are None.
+  const char* src = R"(
+def test():
+  x = 40
+  return eval("x + 2", None, None)
+)";
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
+}
+
+TEST_F(CheckBannedCallsTest, EvalWithMaybeNoneGlobalsAndLocalsCompiled) {
+  const char* src = R"(
+def test(g=None, l=None):
+  x = 40
+  return eval("x + 2", g, l)
+)";
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
+}
+
+TEST_F(CheckBannedCallsTest, EvalWithMaybeNoneKeywordLocalsCompiled) {
+  if (PY_VERSION_HEX < 0x030D0000) {
+    GTEST_SKIP() << "eval() takes keyword arguments from 3.13";
+  }
+  const char* src = R"(
+def test(l=None):
+  x = 40
+  return eval("x + 2", None, locals=l)
+)";
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
+}
+
+TEST_F(CheckBannedCallsTest, ExecWithClosureAndNoNamespacesCompiled) {
+  // `closure` isn't a namespace, so exec() still reads the frame's locals.
+  const char* src = R"(
+def test():
+  x = 40
+  exec("global res; res = x + 2", closure=None)
+  return res
+)";
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 42);
+}
+
+TEST_F(CheckBannedCallsTest, EvalWithDictGlobalsAndMaybeNoneLocalsCompiled) {
+  // A non-None globals dict is also used as locals when locals is None.
+  const char* src = R"(
+def test(l=None):
+  return eval("y", {"y": 1}, l)
+)";
+  ASSERT_EQ(compile(src), Result::OK);
+  Ref<> result = callTest();
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(PyLong_AsLong(result), 1);
+}
+
 TEST_F(CheckBannedCallsTest, ExecWithStarArgsNotCompiled) {
   const char* src = R"(
 def test(args):

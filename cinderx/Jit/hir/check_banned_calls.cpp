@@ -7,6 +7,7 @@
 #include "cinderx/Jit/context.h"
 #include "cinderx/Jit/hir/pass.h"
 
+#include <algorithm>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -16,22 +17,23 @@ namespace cinderx::jit::hir {
 
 namespace {
 
-// A builtin that reads the calling frame's namespaces when passed fewer than
-// `min_safe_args` positional arguments.
+// A builtin that can read the calling frame's locals. Both take
+// (source, globals=None, locals=None).
 struct FrameReadingBuiltin {
   std::string_view name;
   // Fewest arguments the builtin accepts. Calls with fewer raise before reading
   // the frame, so they aren't rewritten.
   std::size_t min_args;
-  std::size_t min_safe_args;
 };
 
-// exec(source, globals, locals) and eval(source, globals, locals) only read the
-// calling frame when globals or locals are omitted.
 constexpr FrameReadingBuiltin kFrameReadingBuiltins[] = {
-    {"exec", 1, 3},
-    {"eval", 1, 3},
+    {"exec", 1},
+    {"eval", 1},
 };
+
+// Positions of the namespace arguments of exec() and eval().
+constexpr std::size_t kGlobalsArg = 1;
+constexpr std::size_t kLocalsArg = 2;
 
 const FrameReadingBuiltin* findFrameReadingBuiltin(std::string_view name) {
   for (const FrameReadingBuiltin& builtin : kFrameReadingBuiltins) {
@@ -65,35 +67,69 @@ const FrameReadingBuiltin* frameReadingBuiltin(Register* callable) {
   return nullptr;
 }
 
-// Number of arguments passed to the callee, excluding the kwnames tuple.
-std::size_t numCallArgs(std::size_t num_operand_args, CallFlags flags) {
-  return (flags & CallFlags::KwArgs) ? num_operand_args - 1 : num_operand_args;
+// The arguments a call passes, excluding its kwnames tuple.
+struct CallArgs {
+  std::vector<Register*> args;
+  // Some of the arguments are passed by keyword. Which ones isn't tracked.
+  bool has_kwargs{false};
+};
+
+// The arguments `instr` passes from operand `first` on.
+CallArgs callArgs(const Instr& instr, std::size_t first, CallFlags flags) {
+  CallArgs call;
+  call.has_kwargs = flags & CallFlags::KwArgs;
+  std::size_t end = instr.numOperands() - (call.has_kwargs ? 1 : 0);
+  for (std::size_t i = first; i < end; ++i) {
+    call.args.push_back(instr.getOperand(i));
+  }
+  return call;
 }
 
-// Whether `func` is a frame-reading builtin that `nargs` positional arguments
-// would make read the frame.
-bool readsFrame(Register* func, std::size_t nargs) {
+bool couldBeNone(Register* reg) {
+  return reg->type().couldBe(TNoneType);
+}
+
+// Whether exec() or eval() passed `call`'s arguments could read the calling
+// frame's locals. They do when globals and locals are both omitted or None: a
+// non-None globals is also used as the locals.
+bool mayReadFrameLocals(const CallArgs& call) {
+  const std::vector<Register*>& args = call.args;
+  if (call.has_kwargs) {
+    // Keyword arguments aren't matched to parameters here, and exec() also
+    // takes `closure`, which isn't a namespace. Two or more arguments after the
+    // source include globals or locals, so if none of them can be None, a
+    // namespace that isn't None is passed.
+    return args.size() < 3 ||
+        std::any_of(args.begin() + 1, args.end(), couldBeNone);
+  }
+  auto maybeNone = [&](std::size_t i) {
+    return i >= args.size() || couldBeNone(args[i]);
+  };
+  return maybeNone(kGlobalsArg) && maybeNone(kLocalsArg);
+}
+
+// Whether `func` is a frame-reading builtin that `call` would make read the
+// frame's locals.
+bool readsFrame(Register* func, const CallArgs& call) {
   const FrameReadingBuiltin* builtin = frameReadingBuiltin(func);
-  return builtin != nullptr && nargs >= builtin->min_args &&
-      nargs < builtin->min_safe_args;
+  return builtin != nullptr && call.args.size() >= builtin->min_args &&
+      mayReadFrameLocals(call);
 }
 
 bool matchVectorCall(const VectorCall& call) {
-  return !(call.flags() & CallFlags::KwArgs) &&
-      readsFrame(call.func(), call.numArgs());
+  return readsFrame(call.func(), callArgs(call, 1, call.flags()));
 }
 
 bool matchCallMethod(const CallMethod& call) {
-  if (call.flags() & CallFlags::KwArgs) {
-    return false;
-  }
   // Operands are [callable, self_or_null, args...] on 3.14+, and
   // [method_or_null, callable_or_self, args...] before. Only rewrite plain
   // calls, not method calls.
   constexpr bool kCallableFirst = PY_VERSION_HEX >= 0x030E0000;
   Register* null_operand = call.getOperand(kCallableFirst ? 1 : 0);
   return null_operand->type() <= TNullptr &&
-      readsFrame(call.getOperand(kCallableFirst ? 0 : 1), call.numArgs());
+      readsFrame(
+             call.getOperand(kCallableFirst ? 0 : 1),
+             callArgs(call, 2, call.flags()));
 }
 
 // Whether `instr` is a call to a frame-reading builtin in a shape that
@@ -209,45 +245,46 @@ bool rewriteCall(Function& func, Instr& call) {
   return true;
 }
 
-void checkCall(const Function& func, Register* callable, std::size_t nargs) {
+void checkCall(const Function& func, Register* callable, const CallArgs& call) {
   const FrameReadingBuiltin* builtin = frameReadingBuiltin(callable);
-  if (builtin == nullptr || nargs >= builtin->min_safe_args) {
+  if (builtin == nullptr || !mayReadFrameLocals(call)) {
     return;
   }
   JIT_THROW(
-      "Cannot compile {} to HIR because it calls '{}' without explicit "
-      "globals and locals",
+      "Cannot compile {} to HIR because it calls '{}' without a non-None "
+      "globals or locals",
       func.fullname,
       builtin->name);
 }
 
 void checkCallMethod(const Function& func, const CallMethod& call) {
-  std::size_t nargs = numCallArgs(call.numArgs(), call.flags());
   if constexpr (PY_VERSION_HEX >= 0x030E0000) {
-    // Operands are [callable, self_or_null, args...].  Only count self when
-    // it's known to be passed.
+    // Operands are [callable, self_or_null, args...]. Self is passed as the
+    // first argument unless it's null, so check both possibilities.
     Register* self = call.getOperand(1);
-    checkCall(
-        func,
-        call.getOperand(0),
-        nargs + (self->type().couldBe(TNullptr) ? 0 : 1));
+    if (self->type().couldBe(TNullptr)) {
+      checkCall(func, call.getOperand(0), callArgs(call, 2, call.flags()));
+    }
+    if (!(self->type() <= TNullptr)) {
+      checkCall(func, call.getOperand(0), callArgs(call, 1, call.flags()));
+    }
   } else {
     // Operands are [method_or_null, callable_or_self, args...].  When the
     // first operand is the callable, the second is passed as self.
-    checkCall(func, call.getOperand(0), nargs + 1);
-    checkCall(func, call.getOperand(1), nargs);
+    checkCall(func, call.getOperand(0), callArgs(call, 1, call.flags()));
+    checkCall(func, call.getOperand(1), callArgs(call, 2, call.flags()));
   }
 }
 
 void checkInstr(const Function& func, const Instr& instr) {
   if (instr.isVectorCall()) {
     auto& call = static_cast<const VectorCall&>(instr);
-    checkCall(func, call.func(), numCallArgs(call.numArgs(), call.flags()));
+    checkCall(func, call.func(), callArgs(call, 1, call.flags()));
   } else if (instr.isCallMethod()) {
     checkCallMethod(func, static_cast<const CallMethod&>(instr));
   } else if (instr.isCallEx()) {
-    // The argument count isn't known statically, so assume the worst.
-    checkCall(func, static_cast<const CallEx&>(instr).func(), 0);
+    // The arguments aren't known statically, so assume the worst.
+    checkCall(func, static_cast<const CallEx&>(instr).func(), CallArgs{});
   }
 }
 
