@@ -46,6 +46,20 @@ fun dominators {
   EXPECT_EQ(doms.immediateDominator(bb1), bb0);
   EXPECT_EQ(doms.immediateDominator(bb2), bb0);
   EXPECT_EQ(doms.immediateDominator(bb3), bb0);
+
+  const auto& frontier = doms.dominanceFrontier(bb1);
+  ASSERT_EQ(frontier.size(), 1);
+  EXPECT_EQ(*frontier.begin(), bb3);
+
+  const Instr* branch = bb0->getTerminator();
+  ASSERT_NE(branch, nullptr);
+  ASSERT_TRUE(branch->isCondBranch());
+  DominatorTree left_doms{static_cast<const CondBranch*>(branch)->true_bb()};
+  EXPECT_FALSE(left_doms.contains(bb0));
+  EXPECT_FALSE(left_doms.contains(bb2));
+  EXPECT_EQ(left_doms.immediateDominator(bb1), nullptr);
+  EXPECT_EQ(left_doms.immediateDominator(bb3), bb1);
+  EXPECT_TRUE(left_doms.dominanceFrontier(bb1).empty());
 }
 
 TEST_F(DominanceTest, CorrectlyComputesComplexCFG) {
