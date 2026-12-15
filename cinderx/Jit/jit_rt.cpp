@@ -1133,6 +1133,111 @@ void unlinkFrame(PyThreadState* tstate) {
   cleanupFrameExecutable(frame);
 }
 
+int runPeriodicTasksWithRootFrame(
+    [[maybe_unused]] PyThreadState* tstate,
+    [[maybe_unused]] _PyInterpreterFrame* frame,
+    [[maybe_unused]] PyFunctionObject* func,
+    [[maybe_unused]] CodeRuntime* code_rt,
+    [[maybe_unused]] _Py_CODEUNIT* instr_ptr) {
+#if PY_VERSION_HEX >= 0x030E0000 && PY_VERSION_HEX < 0x030F0000 && \
+    !defined(Py_GIL_DISABLED) && defined(ENABLE_LIGHTWEIGHT_FRAMES)
+  using lir::DataType;
+  using lir::FrameFieldKind;
+
+  BorrowedRef<> reifier = code_rt->reifier();
+  auto* base = reinterpret_cast<uint8_t*>(frame);
+  for (size_t i = 0; i < lir::kFrameInitTable.num_fields; i++) {
+    const lir::FrameFieldInit& field = lir::kFrameInitTable.fields[i];
+    uint64_t value = 0;
+    switch (field.kind) {
+      case FrameFieldKind::kExecutable:
+        value = reinterpret_cast<uint64_t>(func->func_code);
+        break;
+      case FrameFieldKind::kPrevFrame:
+        value = reinterpret_cast<uint64_t>(currentFrame(tstate));
+        break;
+      case FrameFieldKind::kFuncObj:
+        value = reinterpret_cast<uint64_t>(func);
+        break;
+      case FrameFieldKind::kFrameReifier:
+        value = reinterpret_cast<uint64_t>(reifier.get());
+        break;
+      case FrameFieldKind::kInstrPtr:
+        value = reinterpret_cast<uint64_t>(instr_ptr);
+        break;
+      case FrameFieldKind::kStackPointer:
+        value = reinterpret_cast<uint64_t>(frame->localsplus);
+        break;
+      case FrameFieldKind::kBuiltins:
+        value = reinterpret_cast<uint64_t>(func->func_builtins);
+        break;
+      case FrameFieldKind::kGlobals:
+        value = reinterpret_cast<uint64_t>(func->func_globals);
+        break;
+      case FrameFieldKind::kCodeRuntime:
+        value = reinterpret_cast<uint64_t>(code_rt);
+        break;
+      case FrameFieldKind::kThreadState:
+        value = reinterpret_cast<uint64_t>(tstate);
+        break;
+      case FrameFieldKind::kFrameFlagsByte:
+#if CINDER_FRAME_HAS_JIT_MARKER
+        value = lir::kInitialFrameFlags;
+#else
+        JIT_ABORT("kFrameFlagsByte is unsupported on this build");
+#endif
+        break;
+      case FrameFieldKind::kZero:
+      case FrameFieldKind::kOwnerThread:
+      case FrameFieldKind::kFrameHeaderFunc:
+        static_assert(FRAME_OWNED_BY_THREAD == 0);
+        break;
+    }
+    uint8_t* dst = base + field.offset;
+    switch (lir::bitSize(field.data_type)) {
+      case 8:
+        *dst = static_cast<uint8_t>(value);
+        break;
+      case 16:
+        *reinterpret_cast<uint16_t*>(dst) = static_cast<uint16_t>(value);
+        break;
+      case 32:
+        *reinterpret_cast<uint32_t*>(dst) = static_cast<uint32_t>(value);
+        break;
+      case 64:
+        *reinterpret_cast<uint64_t*>(dst) = value;
+        break;
+      default:
+        JIT_ABORT("Unexpected frame field width");
+    }
+  }
+  Py_INCREF(reifier);
+  setCurrentFrame(tstate, frame);
+
+  int result = _Py_HandlePending(tstate);
+
+  FrameHeader* header = jitFrameGetHeader(frame);
+  if (result != 0 || (header->frame_status & JIT_FRAME_DEOPT_PATCHED)) {
+    // The exception or deopt path takes over the linked frame.
+    return result;
+  }
+  JIT_DCHECK(
+      currentFrame(tstate) == frame, "Pending work changed the current frame");
+  if (header->frame_status & JIT_FRAME_INITIALIZED) {
+    unlinkFrame(tstate);
+    // Clearing the initialized frame released f_funcobj; a later deopt still
+    // reads the function from the slot.
+    setFrameFunction(frame, reinterpret_cast<PyObject*>(func));
+  } else {
+    setCurrentFrame(tstate, frame->previous);
+    Py_DECREF(reifier);
+  }
+  return result;
+#else
+  JIT_ABORT("Lazy root frames are not supported on this build");
+#endif
+}
+
 PyObject* loadGlobal(PyObject* globals, PyObject* builtins, PyObject* name) {
 // _PyDict_LoadGlobal was removed in 3.15.0rc3.
 #if PY_VERSION_HEX >= 0x030F00C3

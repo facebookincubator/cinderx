@@ -2,13 +2,18 @@
 
 # pyre-strict
 
+import contextlib
+import gc
 import platform
+import signal
 import sys
 import sysconfig
+import threading
 import types
 import unittest
-from typing import Callable
+from typing import Callable, Iterator
 
+import cinderx.jit
 from cinderx.jit import _get_frame_mode, _has_lightweight_frames, force_compile
 from cinderx.test_support import passUnless, run_in_fresh_process, skip_unless_jit
 
@@ -37,6 +42,44 @@ def read_unbound(arg: object) -> object:
     value: object
     # pyre-ignore[61]: Deliberately unbound, so reading it deopts.
     return value  # noqa: F821
+
+
+_VALUE: list[int] = [1]
+
+
+def read_value() -> list[int]:
+    return _VALUE
+
+
+def inlined_read_value() -> list[int]:
+    return _VALUE
+
+
+def calls_inlined() -> list[int]:
+    return inlined_read_value()
+
+
+@contextlib.contextmanager
+def value_deleted() -> Iterator[None]:
+    module_globals = globals()
+    old = module_globals.pop("_VALUE")
+    try:
+        yield
+    finally:
+        module_globals["_VALUE"] = old
+
+
+def spin(n: int) -> int:
+    i = 0
+    acc = 0
+    while i < n:
+        acc = (acc + i) & 0x7F
+        i += 1
+    return acc
+
+
+def spin_reference(n: int) -> int:
+    return (n * (n - 1) // 2) & 0x7F
 
 
 def calls_len(a: list[int]) -> int:
@@ -132,6 +175,186 @@ class LazyRootFrameTest(unittest.TestCase):
         self.assertEqual(
             (sys.getrefcount(read_unbound), sys.getrefcount(other)), before
         )
+
+
+@skip_unless_jit("Tests JIT frame management")
+@passUnless(LAZY_ROOT_SUPPORTED, "Lazy root frames are not supported here")
+class LazyRootPeriodicTasksTest(unittest.TestCase):
+    """Pending work runs with the root frame linked."""
+
+    # Long enough for the interval timer below to fire many times.
+    ITERATIONS = 20_000_000
+
+    def compile_spin(self) -> None:
+        # Warm up in the interpreter so the loop specializes on ints.
+        spin(1000)
+        self.assertTrue(force_compile(spin))
+        self.assertEqual(_get_frame_mode(spin), "lazy_root")
+
+    def run_with_timer(
+        self,
+        handler: Callable[[int, types.FrameType | None], None],
+        *,
+        iterations: int = ITERATIONS,
+    ) -> int:
+        old = signal.signal(signal.SIGALRM, handler)
+        signal.setitimer(signal.ITIMER_REAL, 0.001, 0.001)
+        try:
+            return spin(iterations)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+
+    @with_no_frames
+    def test_signal_handler_sees_root_frame(self) -> None:
+        self.compile_spin()
+        callers: list[types.CodeType] = []
+
+        def handler(signum: int, frame: types.FrameType | None) -> None:
+            assert frame is not None
+            callers.append(frame.f_code)
+
+        result = self.run_with_timer(handler)
+        self.assertEqual(result, spin_reference(self.ITERATIONS))
+        self.assertIn(spin.__code__, callers)
+
+    @with_no_frames
+    def test_frame_kept_by_signal_handler(self) -> None:
+        # The handler keeps the frame object alive after the frame is unlinked
+        # again, and the function keeps running in compiled code.
+        self.compile_spin()
+        kept: list[types.FrameType] = []
+
+        def handler(signum: int, frame: types.FrameType | None) -> None:
+            assert frame is not None
+            if frame.f_code is spin.__code__:
+                kept.append(frame)
+
+        result = self.run_with_timer(handler)
+        self.assertEqual(result, spin_reference(self.ITERATIONS))
+        self.assertTrue(kept)
+        for frame in kept:
+            self.assertIs(frame.f_code, spin.__code__)
+            self.assertIsNotNone(frame.f_lineno)
+
+    @with_no_frames
+    def test_exception_from_signal_handler(self) -> None:
+        self.compile_spin()
+
+        class Stop(Exception):
+            pass
+
+        def handler(signum: int, frame: types.FrameType | None) -> None:
+            raise Stop
+
+        tb: types.TracebackType | None = None
+        try:
+            self.run_with_timer(handler)
+        except Stop as exc:
+            tb = exc.__traceback__
+        self.assertIsNotNone(tb, "expected Stop")
+        codes = []
+        while tb is not None:
+            codes.append(tb.tb_frame.f_code)
+            tb = tb.tb_next
+        self.assertIn(spin.__code__, codes)
+
+    @with_no_frames
+    def test_forced_deopt_from_signal_handler(self) -> None:
+        # Disabling the JIT patches the return address of every compiled call
+        # on the stack, including the pending-work call the loop is in.
+        self.compile_spin()
+        disabled: list[bool] = []
+        iterations = 1_000_000
+
+        def handler(signum: int, frame: types.FrameType | None) -> None:
+            if frame is not None and frame.f_code is spin.__code__ and not disabled:
+                disabled.append(True)
+                cinderx.jit.disable(deopt_all=True)
+
+        result = self.run_with_timer(handler, iterations=iterations)
+        self.assertEqual(result, spin_reference(iterations))
+        self.assertTrue(disabled)
+
+    @with_no_frames
+    def test_finalizer_during_periodic_tasks(self) -> None:
+        self.compile_spin()
+        seen: list[bool] = []
+
+        class Finalized:
+            def __init__(self) -> None:
+                self.cycle = self
+
+            def __del__(self) -> None:
+                seen.append(spin.__code__ in _stack_codes())
+
+        def handler(signum: int, frame: types.FrameType | None) -> None:
+            # Collect once; a full collection can take longer than the timer
+            # interval.
+            if not seen:
+                Finalized()
+                gc.collect()
+
+        result = self.run_with_timer(handler)
+        self.assertEqual(result, spin_reference(self.ITERATIONS))
+        self.assertTrue(seen)
+        self.assertTrue(any(seen))
+
+    @with_no_frames
+    def test_gil_handoff(self) -> None:
+        self.compile_spin()
+        stop = threading.Event()
+
+        def other() -> None:
+            count = 0
+            while not stop.is_set():
+                count += 1
+
+        thread = threading.Thread(target=other)
+        thread.start()
+        try:
+            result = spin(self.ITERATIONS)
+        finally:
+            stop.set()
+            thread.join()
+        self.assertEqual(result, spin_reference(self.ITERATIONS))
+
+    @with_no_frames
+    def test_global_guard_deopt(self) -> None:
+        self.assertTrue(force_compile(read_value))
+        self.assertEqual(_get_frame_mode(read_value), "lazy_root")
+        self.assertEqual(read_value(), [1])
+        with value_deleted(), self.assertRaises(NameError):
+            read_value()
+        self.assertEqual(read_value(), [1])
+
+    @with_no_frames
+    def test_deopt_through_inlined_frame(self) -> None:
+        self.assertTrue(force_compile(calls_inlined))
+        self.assertEqual(_get_frame_mode(calls_inlined), "lazy_root")
+        self.assertGreater(cinderx.jit.get_num_inlined_functions(calls_inlined), 0)
+        self.assertEqual(calls_inlined(), [1])
+        with value_deleted():
+            try:
+                calls_inlined()
+            except NameError as exc:
+                frame = innermost_frame(exc)
+            else:
+                self.fail("expected NameError")
+        self.assertIs(frame.f_code, inlined_read_value.__code__)
+        caller = frame.f_back
+        assert caller is not None
+        self.assertIs(caller.f_code, calls_inlined.__code__)
+        self.assertEqual(caller_name(caller), "test_deopt_through_inlined_frame")
+
+
+def _stack_codes() -> list[types.CodeType]:
+    codes = []
+    frame = sys._getframe()
+    while frame is not None:
+        codes.append(frame.f_code)
+        frame = frame.f_back
+    return codes
 
 
 if __name__ == "__main__":

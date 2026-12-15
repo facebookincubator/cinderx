@@ -607,7 +607,10 @@ FlagProcessor initFlagProcessor() {
       "CINDERX_JIT_NO_FRAMES",
       getMutableConfig().no_frames,
       "Skip setting up the root Python frame in compiled functions that "
-      "never run code outside their compiled body");
+      "run no code outside their compiled body except pending work, such as "
+      "signal handlers, which runs with the frame linked. Profilers that "
+      "sample the frame chain from outside the process don't see these "
+      "functions");
 
   flag_processor.addOption(
       "cinderx-jit-hinted-code-allocation",

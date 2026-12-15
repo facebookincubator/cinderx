@@ -448,8 +448,12 @@ DeoptFrames acquireDeoptFrames(
     frame = linkUnstartedGeneratorFrame(tstate, frame_base, frame);
   }
 
-  if (code_runtime->frameMode() == FrameMode::kLazyRoot) {
-    // The unit never linked a frame, so the current frame is its caller's.
+  if (code_runtime->frameMode() == FrameMode::kLazyRoot &&
+      frame !=
+          reinterpret_cast<_PyInterpreterFrame*>(
+              frame_base + frameOffset(deopt_meta, 0))) {
+    // The unit's root frame is only linked while code outside its body runs,
+    // and it isn't linked now, so the current frame is the unit's caller.
     // Only linked frames have their return addresses patched for forced
     // deopts, so this can't be an instrumentation deopt.
     frame = materializeUnlinkedUnit(tstate, frame_base, deopt_meta, frame);

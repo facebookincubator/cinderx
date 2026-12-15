@@ -32,7 +32,9 @@ std::optional<std::string> instrBlocker(const Instr& instr) {
       }
       return std::nullopt;
     case Opcode::kRunPeriodicTasks:
-      return "periodic tasks can run arbitrary code";
+      // rt::runPeriodicTasksWithRootFrame() links the root frame for as long
+      // as pending work runs.
+      return std::nullopt;
     default:
       break;
   }

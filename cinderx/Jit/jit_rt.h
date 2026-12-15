@@ -93,6 +93,23 @@ PyObject* callThroughFrameEvaluator(
     PyObject* kwnames);
 
 /*
+ * Run pending work (signal handlers, GIL handoff, finalizers, ...) for a
+ * function compiled without linking its root interpreter frame.
+ *
+ * Initializes `frame` in the function's root frame slot and links it for as
+ * long as the pending work runs, so that anything that inspects the stack
+ * sees it. Unlinks it again afterwards unless the pending work raised or
+ * requested a deopt of the function, both of which need the frame to stay
+ * linked. Returns the result of _Py_HandlePending().
+ */
+int runPeriodicTasksWithRootFrame(
+    PyThreadState* tstate,
+    _PyInterpreterFrame* frame,
+    PyFunctionObject* func,
+    CodeRuntime* code_rt,
+    _Py_CODEUNIT* instr_ptr);
+
+/*
  * Handles a call that includes kw arguments where the target function has
  * *args, **kwargs, or keyword only args.
  */

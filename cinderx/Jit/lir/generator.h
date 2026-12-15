@@ -410,6 +410,10 @@ class LIRGenerator {
   CurrentFrameAccessor makeCurrentFrameAccessor(BasicBlockBuilder& bbb);
 
   void emitLoadFrame(BasicBlockBuilder& bbb);
+  // The instruction pointer of the root frame at `instr`, which must have a
+  // frame state.
+  _Py_CODEUNIT* rootInstrPtr(const hir::Instr& instr) const;
+
   void emitDecrefExecutable(BasicBlockBuilder& bbb);
   void emitUnlinkFrame(
       BasicBlockBuilder& bbb,

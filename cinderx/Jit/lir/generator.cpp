@@ -5846,8 +5846,26 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         break;
       }
       case hir::Opcode::kRunPeriodicTasks: {
-        auto helper = _Py_HandlePending;
-        bbb.appendCallInstruction(i.output(), helper, env_->asm_tstate);
+        if (func_->frame_mode == FrameMode::kLazyRoot) {
+          Instruction* root_frame = bbb.appendInstr(
+              OutVReg{},
+              Opcode::kLea,
+              Stk{PhyLocation(
+                  static_cast<int32_t>(
+                      -jit::frameHeaderSize(func_->code) +
+                      jit::kFrameHeaderOverhead))});
+          bbb.appendCallInstruction(
+              i.output(),
+              rt::runPeriodicTasksWithRootFrame,
+              env_->asm_tstate,
+              root_frame,
+              env_->asm_func,
+              env_->code_rt,
+              rootInstrPtr(i));
+        } else {
+          auto helper = _Py_HandlePending;
+          bbb.appendCallInstruction(i.output(), helper, env_->asm_tstate);
+        }
         break;
       }
       case hir::Opcode::kSnapshot: {
@@ -7089,6 +7107,19 @@ void LIRGenerator::emitLoadFrame(BasicBlockBuilder& bbb) {
     cfa.store(frame);
     env_->asm_interpreter_frame = frame;
   }
+}
+
+_Py_CODEUNIT* LIRGenerator::rootInstrPtr(const hir::Instr& instr) const {
+  const hir::DeoptBase* db = instr.asDeoptBase();
+  const hir::FrameState* fs = db != nullptr ? db->frameState() : nullptr;
+  JIT_CHECK(fs != nullptr, "{} has no frame state", instr.opname());
+  while (fs->parent != nullptr) {
+    fs = fs->parent;
+  }
+  int index = std::max(
+      static_cast<int>(fs->instrOffset().asIndex().value()),
+      func_->code->_co_firsttraceable);
+  return _PyCode_CODE(func_->code.get()) + index;
 }
 
 void LIRGenerator::emitDecrefExecutable(BasicBlockBuilder& bbb) {

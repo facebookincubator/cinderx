@@ -202,10 +202,13 @@ enum class FrameMode : uint8_t {
   // state, and the epilogue unlinks it.
   kFramed,
   // The root frame is left uninitialized and unlinked while the body runs.
-  // Only used for functions that never run code outside the compiled body,
-  // so no Python code can observe the missing frame. Deopt builds the frame
-  // from metadata. C code that reads the current frame, such as tracemalloc
-  // when it records an allocation, sees the caller instead.
+  // Only used for functions whose compiled body runs no outside code except
+  // pending work (signal handlers, finalizers, GIL handoffs), which runs with
+  // the root frame linked. Deopt builds the frame from metadata. Profilers
+  // that sample the frame chain from outside the process don't see these
+  // functions, and charge their time to the caller. Neither does C code that
+  // reads the current frame, such as tracemalloc when it records an
+  // allocation.
   kLazyRoot,
 };
 

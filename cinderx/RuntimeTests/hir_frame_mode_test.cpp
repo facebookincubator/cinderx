@@ -53,9 +53,7 @@ def test(a):
       << *blocker;
 }
 
-TEST_F(LazyRootFrameBlockerTest, InlinedCalleeWithoutCallsDoesNotNeedFrame) {
-  // Bytecode containing a call keeps the entry eval-breaker check even once
-  // the call is inlined, so only the periodic tasks need the frame.
+TEST_F(LazyRootFrameBlockerTest, InlinedCalleeWithoutCallsNeedsNoFrame) {
   const char* src = R"(
 def callee(a, b):
   return b
@@ -63,9 +61,7 @@ def callee(a, b):
 def test(a, b):
   return callee(a, b)
 )";
-  auto blocker = blockerFor(src, 1);
-  ASSERT_TRUE(blocker.has_value());
-  EXPECT_NE(blocker->find("periodic tasks"), std::string::npos) << *blocker;
+  EXPECT_EQ(blockerFor(src, 1), std::nullopt);
 }
 
 TEST_F(LazyRootFrameBlockerTest, InlinedCalleeWithCallNeedsFrame) {
@@ -102,16 +98,16 @@ def test():
   EXPECT_NE(blocker->find("cell"), std::string::npos) << *blocker;
 }
 
-TEST_F(LazyRootFrameBlockerTest, LoopNeedsFrame) {
+TEST_F(LazyRootFrameBlockerTest, LoopNeedsNoFrame) {
+  // The loop's eval-breaker checks run pending work with the root frame
+  // linked, so they don't need it set up on entry.
   const char* src = R"(
 def test(a):
   while a is not None:
     a = None
   return a
 )";
-  auto blocker = blockerFor(src);
-  ASSERT_TRUE(blocker.has_value());
-  EXPECT_NE(blocker->find("periodic tasks"), std::string::npos) << *blocker;
+  EXPECT_EQ(blockerFor(src), std::nullopt);
 }
 
 } // namespace cinderx
