@@ -304,8 +304,6 @@ struct Environ {
   int reserve_stack_size{0};
   int call_array_size{0};
 
-  bool has_inlined_functions{false};
-
 #if defined(CINDER_X86_64) && defined(_WIN32)
   // Offset from RBP to a 16-byte buffer used for receiving struct return
   // values from C++ helper functions via the Windows x64 hidden-pointer ABI.

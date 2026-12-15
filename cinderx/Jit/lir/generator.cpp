@@ -6426,13 +6426,14 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         // codeUnit() as we need to refer to the code the interpreter would
         // execute. codeUnit() returns a pointer to non-adapted bytecode.
         auto prev_instr = i.as<UpdatePrevInstr>();
+        if (prev_instr.parent() != nullptr &&
+            prev_instr.parent()->lazyFrames()) {
+          // A lazy frame has no stack slot; deopt sets its instr_ptr from
+          // metadata when it materializes the frame.
+          break;
+        }
         [[maybe_unused]] Instruction* frame;
         if (prev_instr.parent() != nullptr) {
-          if (prev_instr.parent()->lazyFrames()) {
-            // A lazy frame stays uninitialized; deopt sets its instr_ptr from
-            // metadata when it materializes the frame.
-            break;
-          }
           prev_instr_ptr = i.bytecodeOffset().asIndex().value() +
               reinterpret_cast<_Py_CODEUNIT*>(
                                prev_instr.parent()->code()->co_code_adaptive);
@@ -6727,6 +6728,10 @@ Instruction* LIRGenerator::getInlinedFrame(
   if (instr == nullptr) {
     return env_->asm_interpreter_frame;
   }
+  JIT_THROW_IF(
+      instr->lazyFrames(),
+      "Lazy inlined frame for {} has no stack slot",
+      codeName(instr->code()));
   auto it = env_->inline_frame_map.find(instr);
   if (it == env_->inline_frame_map.end()) {
     // In the odd case we've shuffled our basic blocks out of order and

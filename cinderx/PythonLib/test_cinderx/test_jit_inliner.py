@@ -941,6 +941,48 @@ def lazy_other_globals_caller():
     return lazy_other_globals_callee()
 
 
+# Functions with many locals, so the stack space reserved for their
+# interpreter frames is easy to see in the compiled stack size. The locals are
+# never assigned at runtime; they only enlarge the frame.
+_MANY_LOCALS = 64
+_BIG_FRAMES: dict[str, typing.Any] = {"__name__": "big_frames"}
+_BIG_VALUE = [1]
+_BIG_FRAMES["_BIG_VALUE"] = _BIG_VALUE
+
+
+def _big_frame_source(name: str, params: str, body: str, prefix: str) -> str:
+    names = " = ".join(f"{prefix}{i}" for i in range(_MANY_LOCALS))
+    return (
+        f"def {name}({params}):\n"
+        f"    if False:\n"
+        f"        {names} = None\n"
+        f"    return {body}\n"
+    )
+
+
+exec(
+    _big_frame_source("big_lazy_callee", "", "_BIG_VALUE", "c")
+    + _big_frame_source("big_linked_callee", "", "sorted(_BIG_VALUE)", "c"),
+    _BIG_FRAMES,
+)
+big_lazy_callee = _BIG_FRAMES["big_lazy_callee"]
+big_linked_callee = _BIG_FRAMES["big_linked_callee"]
+_BIG_CALLERS: dict[str, typing.Any] = {
+    "__name__": "big_callers",
+    "big_lazy_callee": big_lazy_callee,
+    "big_linked_callee": big_linked_callee,
+}
+exec(
+    _big_frame_source("big_lazy_caller", "", "big_lazy_callee()", "r")
+    + _big_frame_source("big_linked_caller", "", "big_linked_callee()", "r")
+    + _big_frame_source("big_plain_caller", "f", "f()", "r"),
+    _BIG_CALLERS,
+)
+big_lazy_caller = _BIG_CALLERS["big_lazy_caller"]
+big_linked_caller = _BIG_CALLERS["big_linked_caller"]
+big_plain_caller = _BIG_CALLERS["big_plain_caller"]
+
+
 @passUnless(INLINER, "Testing the inliner")
 class InlinedFunctionTests(unittest.TestCase):
     def assert_method_rewritten(self, func, *, vector_calls: int = 0) -> None:
@@ -1682,6 +1724,31 @@ class InlinedFunctionTests(unittest.TestCase):
         caller = frame.f_back
         assert caller is not None
         self.assertIs(caller.f_globals, globals())
+
+    @jit_suppress
+    def test_inlined_frame_stack_reservation(self) -> None:
+        # A caller's stack frame holds the interpreter frames of the functions
+        # it inlines, below its own. Lazy frames are never written, so they
+        # take no space, and the caller's own frame is only reserved once.
+        for fn in (big_lazy_caller, big_linked_caller, big_plain_caller):
+            cinderx.jit.force_compile(fn)
+        self.assertEqual(big_lazy_caller(), [1])
+        self.assertEqual(big_linked_caller(), [1])
+        self.assertEqual(big_plain_caller(big_lazy_callee), [1])
+        self.assertGreater(cinderx.jit.get_num_inlined_functions(big_lazy_caller), 0)
+        self.assertGreater(cinderx.jit.get_num_inlined_functions(big_linked_caller), 0)
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(big_plain_caller), 0)
+
+        plain = cinderx.jit.get_compiled_stack_size(big_plain_caller)
+        lazy = cinderx.jit.get_compiled_stack_size(big_lazy_caller)
+        linked = cinderx.jit.get_compiled_stack_size(big_linked_caller)
+        # Every frame here holds at least this many bytes of locals.
+        frame_locals = _MANY_LOCALS * 8
+        # Spills may differ by a few slots between the callers.
+        slack = 128
+        self.assertLess(lazy, plain + slack)
+        self.assertGreaterEqual(linked, plain + frame_locals - slack)
+        self.assertLess(linked, plain + 2 * frame_locals - slack)
 
     @jit_suppress
     def test_line_numbers_with_multiple_inlined_calls(self) -> None:

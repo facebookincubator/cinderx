@@ -148,7 +148,8 @@ void raiseAttributeError(BorrowedRef<> receiver, BorrowedRef<> name) {
 
 // Offset of an inlined frame's stack slot relative to the deopt-time frame
 // pointer. Mirrors frameOffsetOf() and calcInlineStackSize, all frames
-// are grouped together in the same stack space.
+// are grouped together in the same stack space. Lazy frames have no stack
+// slot, so this is only meaningful for depths that aren't lazy.
 Py_ssize_t frameOffset(const DeoptMetadata& deopt_meta, size_t depth) {
   Py_ssize_t off = 0;
   for (size_t i = 0; i <= depth; i++) {
@@ -173,9 +174,20 @@ size_t deepestLinkedDepth(
     size_t depth,
     _PyInterpreterFrame* cur_frame) {
   for (size_t d = depth; d != 0; d--) {
+    if (deopt_meta.frame_meta.at(d).lazyFrame()) {
+      // Never linked, and has no stack slot to compare against.
+      continue;
+    }
     _PyInterpreterFrame* slot = reinterpret_cast<_PyInterpreterFrame*>(
         rbp + frameOffset(deopt_meta, d));
     if (slot == cur_frame) {
+      for (size_t outer = 1; outer < d; outer++) {
+        JIT_CHECK(
+            !deopt_meta.frame_meta.at(outer).lazyFrame(),
+            "Lazy frame at depth {} encloses linked frame at depth {}",
+            outer,
+            d);
+      }
       return d;
     }
   }
@@ -240,9 +252,13 @@ _PyInterpreterFrame* reifyLightweightFrames(
   }
   _PyInterpreterFrame* src;
   if (depth > linked) {
-    // calculate from the last linked frame
-    src = reinterpret_cast<_PyInterpreterFrame*>(
-        fp + frameOffset(deopt_meta, depth));
+    // Unlinked frames are lazy. They have no stack slot and are built
+    // entirely from metadata.
+    JIT_CHECK(
+        deopt_meta.frame_meta.at(depth).lazyFrame(),
+        "Unlinked frame at depth {} is not lazy",
+        depth);
+    src = nullptr;
   } else {
     src = cur_frame;
     for (size_t d = linked; d > depth; d--) {
@@ -1009,9 +1025,7 @@ NativeGenerator::NativeGenerator(
     NativeGeneratorFactory& factory)
     : func_{func},
       inline_stack_size_{calcInlineStackSize(func)},
-      factory_(factory) {
-  env_.has_inlined_functions = inline_stack_size_ > 0;
-}
+      factory_(factory) {}
 
 NativeGenerator::~NativeGenerator() {
   if (as_ != nullptr) {
@@ -2170,8 +2184,20 @@ void NativeGenerator::generateAssemblyBody(const asmjit::CodeHolder& code) {
   emitLIRBlocks(&env_, lir_func_.get(), &code, &metadata_);
 }
 
-// calcMaxInlineDepth must work with nullptr HIR functions because it's valid
-// to call NativeGenerator with only LIR (e.g., from a test). In the case of an
+// Stack space needed below the root frame's slot for the interpreter frames
+// of inlined functions. Each inlined frame's slot sits directly below its
+// caller's (see frameOffsetOf() in the LIR generator), so this is the deepest
+// sum of inlined frame sizes along any inline chain, not counting the root
+// frame, which is reserved separately. Unlike the root frame, an inlined
+// frame's pointer is the start of its slot and its FrameHeader lies just below
+// that, so the deepest frame's header needs kFrameHeaderOverhead more bytes.
+//
+// Lazy frames are never written to the stack (deopt materializes them from
+// metadata), so they get no space. A lazy region only nests lazy or eliminated
+// regions, so leaving them out doesn't move any frame that is written.
+//
+// This must work with nullptr HIR functions because it's valid to call
+// NativeGenerator with only LIR (e.g., from a test). In the case of an
 // LIR-only function, there is no HIR inlining.
 int NativeGenerator::calcInlineStackSize(const hir::Function* func) {
   if (func == nullptr) {
@@ -2183,12 +2209,16 @@ int NativeGenerator::calcInlineStackSize(const hir::Function* func) {
       if (instr.opcode() != hir::Opcode::kBeginInlinedFunction) {
         continue;
       }
-      auto bif = dynamic_cast<const BeginInlinedFunction*>(&instr);
+      auto bif = static_cast<const BeginInlinedFunction*>(&instr);
+      if (bif->lazyFrames()) {
+        continue;
+      }
       int depth = frameHeaderSize(bif->code());
-      for (auto frame = bif->callerFrameState(); frame != nullptr;
+      for (auto frame = bif->callerFrameState(); frame->parent != nullptr;
            frame = frame->parent) {
         depth += frameHeaderSize(frame->code);
       }
+      depth += static_cast<int>(kFrameHeaderOverhead);
       result = std::max(depth, result);
     }
   }
