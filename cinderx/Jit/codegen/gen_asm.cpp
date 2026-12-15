@@ -372,24 +372,35 @@ _PyInterpreterFrame* linkUnstartedGeneratorFrame(
   return frame;
 }
 
-PyObject* resumeInInterpreter(
+// The interpreter frames reified for a deopting unit.
+struct DeoptFrames {
+  // The innermost frame, linked into the thread state.
+  _PyInterpreterFrame* frame;
+  // Whether this deopt was forced by patching the return address of a call
+  // the unit made (see deoptAllJitFramesOnStack()), rather than raised by the
+  // unit itself.
+  bool is_instrumentation_deopt;
+};
+
+// The value of the register that the deopting unit's frame offsets are
+// relative to.
+uintptr_t deoptFrameBase(
     const uint64_t* regs,
-    CodeRuntime* code_runtime,
-    std::size_t deopt_idx) {
-  JIT_CHECK(code_runtime != nullptr, "CodeRuntime cannot be a nullptr");
-  JIT_CHECK(deopt_idx != -1ull, "deopt_idx must be valid");
-  auto* ctx = getContext();
-#ifndef ENABLE_PREFORK_MODEL
-  auto compilation_data = code_runtime->compilationData();
-  Py_XINCREF(compilation_data.get());
-#endif
-  const DeoptMetadata& deopt_meta = code_runtime->getDeoptMetadata(deopt_idx);
-  PyThreadState* tstate = PyThreadState_GetUnchecked();
-  bool is_instrumentation_deopt = false;
-  _PyInterpreterFrame* frame = currentFrame(tstate);
+    const CodeRuntime* code_runtime) {
   const auto config =
       FrameBaseConfig::getConfig(code_runtime->code()->co_flags);
-  const uintptr_t frame_base = regs[config.frameBase().loc];
+  return regs[config.frameBase().loc];
+}
+
+// Reify an interpreter frame for every depth of the deopting unit, outermost
+// first, and link the innermost one into the thread state.
+DeoptFrames acquireDeoptFrames(
+    PyThreadState* tstate,
+    const uint64_t* regs,
+    const CodeRuntime* code_runtime,
+    const DeoptMetadata& deopt_meta) {
+  _PyInterpreterFrame* frame = currentFrame(tstate);
+  const uintptr_t frame_base = deoptFrameBase(regs, code_runtime);
   if (code_runtime->code()->co_flags & kCoFlagsAnyGenerator) {
     frame = linkUnstartedGeneratorFrame(tstate, frame_base, frame);
   }
@@ -397,6 +408,7 @@ PyObject* resumeInInterpreter(
   size_t linked = deepestLinkedDepth(
       frame_base, deopt_meta, deopt_meta.inline_depth(), frame);
 
+  bool is_instrumentation_deopt = false;
   // Check JIT_FRAME_DEOPT_PATCHED on the outermost frame's header before
   // reification destroys it.
 #if CINDER_CAN_IDENTIFY_JIT_FRAMES
@@ -410,34 +422,34 @@ PyObject* resumeInInterpreter(
   }
 #endif
 
-#if defined(CINDER_X86_64) && defined(_WIN32)
-  std::array<uint64_t, NUM_GP_REGS> send_regs;
-  if (is_instrumentation_deopt &&
-      deopt_meta.reason != DeoptReason::kPeriodicTaskFailure &&
-      deopt_meta.innermostFrame().sendJumpTarget().has_value()) {
-    // Windows returns GenSendRes through a hidden buffer, not RAX:RDX.
-    const auto* result = reinterpret_cast<const rt::GenSendRes*>(
-        regs[arch::reg_general_return_loc.loc]);
-    std::copy_n(regs, NUM_GP_REGS, send_regs.begin());
-    send_regs[arch::reg_general_return_loc.loc] =
-        reinterpret_cast<uint64_t>(result->retval);
-    send_regs[arch::reg_general_auxilary_return_loc.loc] = result->done;
-    regs = send_regs.data();
-  }
-#endif
-
   frame = reifyLightweightFrames(
       tstate, frame_base, deopt_meta, deopt_meta.inline_depth(), linked, frame);
   if (frame == nullptr) {
     Py_FatalError("Cannot recover from OOM");
   }
   setCurrentFrame(tstate, frame);
+  return DeoptFrames{
+      .frame = frame, .is_instrumentation_deopt = is_instrumentation_deopt};
+}
 
+// Move the deopting unit's live values into its reified frames, then do the
+// bookkeeping that every deopt shares: push the result of a completed call
+// for instrumentation deopts, record the deopt, release the unit's references
+// and raise any exception the deopt reason implies.
+void completeDeopt(
+    const uint64_t* regs,
+    CodeRuntime* code_runtime,
+    std::size_t deopt_idx,
+    const DeoptMetadata& deopt_meta,
+    const DeoptFrames& frames) {
+  auto* ctx = getContext();
+  _PyInterpreterFrame* frame = frames.frame;
+  bool is_instrumentation_deopt = frames.is_instrumentation_deopt;
   _PyInterpreterFrame* frame_iter = frame;
 
   // Shared by every frame of this deopt so that a live value referenced by
   // more than one of them is only boxed once.
-  MemoryView mem{regs, frame_base};
+  MemoryView mem{regs, deoptFrameBase(regs, code_runtime)};
 
   // Iterate one past the inline depth because that is the caller frame.
   for (int i = deopt_meta.inline_depth(); i >= 0; i--) {
@@ -539,6 +551,42 @@ PyObject* resumeInInterpreter(
       }
     }
   }
+}
+
+PyObject* resumeInInterpreter(
+    const uint64_t* regs,
+    CodeRuntime* code_runtime,
+    std::size_t deopt_idx) {
+  JIT_CHECK(code_runtime != nullptr, "CodeRuntime cannot be a nullptr");
+  JIT_CHECK(deopt_idx != -1ull, "deopt_idx must be valid");
+#ifndef ENABLE_PREFORK_MODEL
+  auto compilation_data = code_runtime->compilationData();
+  Py_XINCREF(compilation_data.get());
+#endif
+  const DeoptMetadata& deopt_meta = code_runtime->getDeoptMetadata(deopt_idx);
+  PyThreadState* tstate = PyThreadState_GetUnchecked();
+  DeoptFrames frames =
+      acquireDeoptFrames(tstate, regs, code_runtime, deopt_meta);
+
+#if defined(CINDER_X86_64) && defined(_WIN32)
+  std::array<uint64_t, NUM_GP_REGS> send_regs;
+  if (frames.is_instrumentation_deopt &&
+      deopt_meta.reason != DeoptReason::kPeriodicTaskFailure &&
+      deopt_meta.innermostFrame().sendJumpTarget().has_value()) {
+    // Windows returns GenSendRes through a hidden buffer, not RAX:RDX.
+    const auto* result = reinterpret_cast<const rt::GenSendRes*>(
+        regs[arch::reg_general_return_loc.loc]);
+    std::copy_n(regs, NUM_GP_REGS, send_regs.begin());
+    send_regs[arch::reg_general_return_loc.loc] =
+        reinterpret_cast<uint64_t>(result->retval);
+    send_regs[arch::reg_general_auxilary_return_loc.loc] = result->done;
+    regs = send_regs.data();
+  }
+#endif
+
+  completeDeopt(regs, code_runtime, deopt_idx, deopt_meta, frames);
+  _PyInterpreterFrame* frame = frames.frame;
+
   // Resume the reified frames in the interpreter.
 #ifndef ENABLE_PREFORK_MODEL
   auto owned_compilation_data =
