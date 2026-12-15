@@ -1626,14 +1626,16 @@ void LIRGenerator::generateExitBlocks() {
     executable = reinterpret_cast<PyObject*>(func_->code.get());
     exec_dtor = PyCode_Type.tp_dealloc;
 #endif
-    emitUnlinkFrame(
-        bbb,
-        has_freevars,
-        is_gen_,
-        env_->asm_func,
-        executable,
-        func_->executable_is_immortal,
-        exec_dtor);
+    if (func_->frame_mode == FrameMode::kFramed) {
+      emitUnlinkFrame(
+          bbb,
+          has_freevars,
+          is_gen_,
+          env_->asm_func,
+          executable,
+          func_->executable_is_immortal,
+          exec_dtor);
+    }
 
     // EpilogueEnd goes on the builder's current block which may differ
     // from exit_block_ when inline code created additional blocks.
@@ -6432,6 +6434,12 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
           // metadata when it materializes the frame.
           break;
         }
+        if (prev_instr.parent() == nullptr &&
+            func_->frame_mode == FrameMode::kLazyRoot) {
+          // The root frame isn't linked, so nothing can observe its location;
+          // deopt computes it from metadata.
+          break;
+        }
         [[maybe_unused]] Instruction* frame;
         if (prev_instr.parent() != nullptr) {
           prev_instr_ptr = i.bytecodeOffset().asIndex().value() +
@@ -6726,6 +6734,10 @@ Instruction* LIRGenerator::getInlinedFrame(
     BasicBlockBuilder& bbb,
     const BeginInlinedFunction* instr) {
   if (instr == nullptr) {
+    JIT_THROW_IF(
+        env_->asm_interpreter_frame == nullptr,
+        "{} has no root interpreter frame",
+        func_->fullname);
     return env_->asm_interpreter_frame;
   }
   JIT_THROW_IF(
@@ -6894,6 +6906,25 @@ void LIRGenerator::emitLoadFrame(BasicBlockBuilder& bbb) {
       deopt_idx_addr_ = instr;
     }
 #endif
+
+    if (func_->frame_mode == FrameMode::kLazyRoot) {
+      // Leave the root frame uninitialized and unlinked. Deopt builds it from
+      // metadata, but the function can differ between calls that share this
+      // compiled code, so store it where deopt will look for it: the
+      // f_funcobj field of the root frame's stack slot. The thread state is
+      // only kept if something uses it.
+      bbb.annotateNext("Lazy root frame: load thread state");
+      env_->asm_tstate = bbb.appendInstr(OutVReg{}, Opcode::kLoadThreadState);
+      int32_t funcobj_offset = static_cast<int32_t>(
+          -frameHeaderSize(func_->code) + jit::kFrameHeaderOverhead +
+          offsetof(_PyInterpreterFrame, f_funcobj));
+      bbb.annotateNext("Lazy root frame: store function");
+      bbb.appendInstr(
+          OutInd{codegen::arch::reg_frame_pointer_loc, funcobj_offset},
+          Opcode::kStore,
+          env_->asm_func);
+      return;
+    }
 
     // Lightweight frame linking: populate all _PyInterpreterFrame
     // fields inline using the compile-time frame init table.

@@ -603,6 +603,13 @@ FlagProcessor initFlagProcessor() {
       "Use huge pages for cold code sections.");
 
   flag_processor.addOption(
+      "cinderx-jit-no-frames",
+      "CINDERX_JIT_NO_FRAMES",
+      getMutableConfig().no_frames,
+      "Skip setting up the root Python frame in compiled functions that "
+      "never run code outside their compiled body");
+
+  flag_processor.addOption(
       "cinderx-jit-hinted-code-allocation",
       "CINDERX_JIT_HINTED_CODE_ALLOCATION",
       getMutableConfig().mem.hinted_code_allocation,
@@ -3619,6 +3626,25 @@ PyObject* has_lightweight_frames(PyObject* /* self */, PyObject* /* args */) {
   return PyBool_FromLong(kLightweightFrames);
 }
 
+PyObject* get_frame_mode(PyObject* /* self */, PyObject* arg) {
+  BorrowedRef<PyFunctionObject> func = get_func_arg("_get_frame_mode", arg);
+  if (func == nullptr) {
+    return nullptr;
+  }
+  CompiledFunction* compiled =
+      jitCtx() != nullptr ? jitCtx()->lookupFunc(func) : nullptr;
+  if (compiled == nullptr) {
+    Py_RETURN_NONE;
+  }
+  switch (compiled->runtime()->frameMode()) {
+    case FrameMode::kFramed:
+      return PyUnicode_FromString("framed");
+    case FrameMode::kLazyRoot:
+      return PyUnicode_FromString("lazy_root");
+  }
+  Py_RETURN_NONE;
+}
+
 // If the given generator-like object is a suspended JIT generator, deopt it
 // and return 1. Otherwise, return 0.
 int deopt_gen_impl(PyGenObject* gen) {
@@ -4229,6 +4255,13 @@ PyMethodDef jit_methods[] = {
          "generator. If it is a JIT generator, deopt it, so it will resume in "
          "the interpreter the next time it executes, and return True. "
          "Otherwise, return False. Intended only for use in tests.")},
+    {"_get_frame_mode",
+     get_frame_mode,
+     METH_O,
+     PyDoc_STR(
+         "Return how the compiled code for a function manages its root frame: "
+         "'framed' or 'lazy_root'. Return None if the function isn't compiled. "
+         "Intended only for use in tests.")},
     {"_has_lightweight_frames",
      has_lightweight_frames,
      METH_NOARGS,

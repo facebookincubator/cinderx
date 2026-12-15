@@ -30,9 +30,12 @@ static bool isUseful(const Instruction* instruction) {
   // Keep the writesFlags() classification (it is load-bearing for fusion
   // legality) but don't root on it, so bypassed compares die with their
   // inputs once unreferenced.
+  // kLoadThreadState only clobbers flags when it falls back to calling the
+  // thread state getter; an unused one can still be removed.
   return (
       isAnyBranch(opcode) || isTerminator(opcode) ||
-      (writesFlags(opcode) && opcode != Opcode::kCompare) ||
+      (writesFlags(opcode) && opcode != Opcode::kCompare &&
+       opcode != Opcode::kLoadThreadState) ||
       isEssential(opcode) || operandAffectsMemory(instruction->output()));
 }
 

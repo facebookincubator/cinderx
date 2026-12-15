@@ -3,6 +3,7 @@
 #pragma once
 
 #include "cinderx/Common/containers.h"
+#include "cinderx/Jit/config.h"
 #include "cinderx/Jit/func_deopt_patcher.h"
 #include "cinderx/Jit/hir/cfg.h"
 #include "cinderx/Jit/hir/hir.h"
@@ -43,6 +44,9 @@ class Function {
 
   // See Preloader::executableIsImmortal().
   bool executable_is_immortal{false};
+
+  // How the compiled code manages its root interpreter frame.
+  FrameMode frame_mode{FrameMode::kFramed};
 
   struct InlineFunctionStats {
     int num_inlined_functions{0};

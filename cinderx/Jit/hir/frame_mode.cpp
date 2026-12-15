@@ -3,6 +3,7 @@
 #include "cinderx/Jit/hir/frame_mode.h"
 
 #include "cinderx/Common/code.h"
+#include "cinderx/Common/log.h"
 #include "cinderx/Jit/hir/instr_effects.h"
 
 #include <fmt/format.h>
@@ -61,6 +62,17 @@ std::optional<std::string> lazyRootFrameBlocker(const Function& func) {
     }
   }
   return std::nullopt;
+}
+
+FrameMode selectFrameMode(const Function& func) {
+  if (!kLazyRootFramesSupported || !getConfig().no_frames) {
+    return FrameMode::kFramed;
+  }
+  if (auto blocker = lazyRootFrameBlocker(func)) {
+    JIT_DLOG("{} keeps its root frame: {}", func.fullname, *blocker);
+    return FrameMode::kFramed;
+  }
+  return FrameMode::kLazyRoot;
 }
 
 } // namespace cinderx::jit::hir

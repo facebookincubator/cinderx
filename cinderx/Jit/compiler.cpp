@@ -13,6 +13,7 @@
 #include "cinderx/Jit/hir/common_subexpression_elimination.h"
 #include "cinderx/Jit/hir/dead_code_elimination.h"
 #include "cinderx/Jit/hir/dynamic_comparison_elimination.h"
+#include "cinderx/Jit/hir/frame_mode.h"
 #include "cinderx/Jit/hir/guard_removal.h"
 #include "cinderx/Jit/hir/inliner.h"
 #include "cinderx/Jit/hir/insert_update_prev_instr.h"
@@ -305,6 +306,7 @@ std::optional<CompiledFunctionData> Compiler::compile(
         irfunc->compilation_phase_timer.get(), "HIR transformations"};
     Compiler::runPasses(*irfunc, config, profile);
   }
+  irfunc->frame_mode = hir::selectFrameMode(*irfunc);
 
   hir::OpcodeCounts hir_opcode_counts = hir::count_opcodes(*irfunc);
 

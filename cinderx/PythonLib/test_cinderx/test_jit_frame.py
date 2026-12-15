@@ -166,6 +166,8 @@ class GetFrameLineNumberTests(unittest.TestCase):
             n = 100_000
             return b"x" * n
 
+        if cinderx.jit._get_frame_mode(f) == "lazy_root":
+            self.skipTest("tracemalloc doesn't see functions without a root frame")
         tracemalloc.start(1)
         try:
             data = f()

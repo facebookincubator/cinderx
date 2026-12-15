@@ -6,6 +6,7 @@
 #include "cinderx/Common/ref.h"
 #include "cinderx/Common/sorted_vec_map.h"
 #include "cinderx/Common/util.h"
+#include "cinderx/Jit/config.h"
 #include "cinderx/Jit/debug_info.h"
 #include "cinderx/Jit/deopt.h"
 #include "cinderx/Jit/threaded_compile.h"
@@ -110,6 +111,10 @@ class alignas(16) CodeRuntime {
   hir::ValueKind returnKind() const;
   void setReturnKind(hir::ValueKind kind);
 
+  // Get and set how the compiled code manages its root interpreter frame.
+  FrameMode frameMode() const;
+  void setFrameMode(FrameMode mode);
+
   // Get and set the number of spill bytes for generators.
   uint32_t spillSize() const;
   void setSpillSize(uint32_t size);
@@ -179,6 +184,7 @@ class alignas(16) CodeRuntime {
   GenResumeFunc gen_resume_entry_{nullptr};
 
   bool is_cleared_{false};
+  FrameMode frame_mode_{FrameMode::kFramed};
   int16_t frame_size_{-1};
   hir::ValueKind return_kind_{hir::ValueKind::kObject};
   uint32_t spill_size_{0};

@@ -136,6 +136,14 @@ void CodeRuntime::setReturnKind(hir::ValueKind kind) {
   return_kind_ = kind;
 }
 
+FrameMode CodeRuntime::frameMode() const {
+  return frame_mode_;
+}
+
+void CodeRuntime::setFrameMode(FrameMode mode) {
+  frame_mode_ = mode;
+}
+
 uint32_t CodeRuntime::spillSize() const {
   return spill_size_;
 }

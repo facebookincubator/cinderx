@@ -194,6 +194,25 @@ size_t deepestLinkedDepth(
   return 0;
 }
 
+// Push a frame for a function whose compiled code never set one up, so deopt
+// builds it from scratch.
+_PyInterpreterFrame* pushInitializedFrame(
+    PyThreadState* tstate,
+    BorrowedRef<PyFunctionObject> func,
+    BorrowedRef<PyCodeObject> code,
+    _PyInterpreterFrame* previous) {
+  _PyInterpreterFrame* frame =
+      _PyThreadState_PushFrame(tstate, code->co_framesize);
+  if (frame == nullptr) {
+    return nullptr;
+  }
+  jitFrameInit(tstate, frame, func, code, 0, FRAME_OWNED_BY_THREAD, previous);
+#if CINDER_FRAME_HAS_JIT_MARKER
+  setFrameJITMarker(frame, false);
+#endif
+  return frame;
+}
+
 _PyInterpreterFrame* materializeDeoptFrame(
     PyThreadState* tstate,
     const DeoptMetadata& deopt_meta,
@@ -210,20 +229,10 @@ _PyInterpreterFrame* materializeDeoptFrame(
     return src;
   }
   if (frame_meta.lazyFrame()) {
-    _PyInterpreterFrame* new_frame =
-        _PyThreadState_PushFrame(tstate, code->co_framesize);
-    if (new_frame == nullptr) {
-      return nullptr;
-    }
     BorrowedRef<PyFunctionObject> func = frame_meta.func;
     JIT_CHECK(
         func != nullptr, "Lazy frame for {} has no function", codeName(code));
-    jitFrameInit(
-        tstate, new_frame, func, code, 0, FRAME_OWNED_BY_THREAD, nullptr);
-#if CINDER_FRAME_HAS_JIT_MARKER
-    setFrameJITMarker(new_frame, false);
-#endif
-    return new_frame;
+    return pushInitializedFrame(tstate, func, code, nullptr);
   }
   return convertInterpreterFrameFromStackToSlab(tstate, src);
 }
@@ -372,6 +381,40 @@ _PyInterpreterFrame* linkUnstartedGeneratorFrame(
   return frame;
 }
 
+// Build every frame of a deopting unit whose root frame isn't linked (see
+// FrameMode::kLazyRoot), outermost first, with `caller` as the root's
+// previous frame. The prologue stored the root's function in the f_funcobj
+// field of the root frame's otherwise uninitialized stack slot, and every
+// inlined frame is lazy, so everything else comes from metadata.
+_PyInterpreterFrame* materializeUnlinkedUnit(
+    PyThreadState* tstate,
+    uintptr_t fp,
+    const DeoptMetadata& deopt_meta,
+    _PyInterpreterFrame* caller) {
+  auto slot =
+      reinterpret_cast<_PyInterpreterFrame*>(fp + frameOffset(deopt_meta, 0));
+  BorrowedRef<PyFunctionObject> func{frameFunction(slot)};
+  _PyInterpreterFrame* frame = pushInitializedFrame(
+      tstate, func, deopt_meta.frame_meta.at(0).code(), caller);
+  if (frame == nullptr) {
+    return nullptr;
+  }
+  for (size_t depth = 1; depth <= deopt_meta.inline_depth(); depth++) {
+    JIT_CHECK(
+        deopt_meta.frame_meta.at(depth).lazyFrame(),
+        "Inlined frame at depth {} under an unlinked root is not lazy",
+        depth);
+    _PyInterpreterFrame* inner =
+        materializeDeoptFrame(tstate, deopt_meta, depth, nullptr);
+    if (inner == nullptr) {
+      return nullptr;
+    }
+    inner->previous = frame;
+    frame = inner;
+  }
+  return frame;
+}
+
 // The interpreter frames reified for a deopting unit.
 struct DeoptFrames {
   // The innermost frame, linked into the thread state.
@@ -403,6 +446,18 @@ DeoptFrames acquireDeoptFrames(
   const uintptr_t frame_base = deoptFrameBase(regs, code_runtime);
   if (code_runtime->code()->co_flags & kCoFlagsAnyGenerator) {
     frame = linkUnstartedGeneratorFrame(tstate, frame_base, frame);
+  }
+
+  if (code_runtime->frameMode() == FrameMode::kLazyRoot) {
+    // The unit never linked a frame, so the current frame is its caller's.
+    // Only linked frames have their return addresses patched for forced
+    // deopts, so this can't be an instrumentation deopt.
+    frame = materializeUnlinkedUnit(tstate, frame_base, deopt_meta, frame);
+    if (frame == nullptr) {
+      Py_FatalError("Cannot recover from OOM");
+    }
+    setCurrentFrame(tstate, frame);
+    return DeoptFrames{.frame = frame, .is_instrumentation_deopt = false};
   }
 
   size_t linked = deepestLinkedDepth(
@@ -1223,6 +1278,7 @@ void* NativeGenerator::getVectorcallEntry() {
   env_.reifier = func->env.reifier;
   env_.code_rt = env_.allocateCodeRuntime(
       func->code.get(), func->builtins.get(), func->globals.get());
+  env_.code_rt->setFrameMode(func->frame_mode);
 
   env_.addReference(func->code.getObj());
   env_.addReference(func->builtins.getObj());

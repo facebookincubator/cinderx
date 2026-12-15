@@ -18,6 +18,7 @@ try:  # noqa: C901
         raise import_error
     from _cinderx import (
         _deopt_gen,
+        _get_frame_mode,
         _has_lightweight_frames,
         _would_tag_if_deferred,
         append_jit_list as append_jit_list,
@@ -87,6 +88,9 @@ except ImportError:
         | Coroutine[TDeoptGenYield, TDeoptGenSend, TDeoptGenReturn],
     ) -> bool:
         return False
+
+    def _get_frame_mode(func: FuncAny) -> str | None:
+        return None
 
     def _has_lightweight_frames() -> bool:
         return False

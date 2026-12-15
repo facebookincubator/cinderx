@@ -196,6 +196,19 @@ enum class RegAllocKind : uint8_t {
   kSpill,
 };
 
+// How a compiled function manages its root interpreter frame.
+enum class FrameMode : uint8_t {
+  // The prologue initializes the root frame and links it into the thread
+  // state, and the epilogue unlinks it.
+  kFramed,
+  // The root frame is left uninitialized and unlinked while the body runs.
+  // Only used for functions that never run code outside the compiled body,
+  // so no Python code can observe the missing frame. Deopt builds the frame
+  // from metadata. C code that reads the current frame, such as tracemalloc
+  // when it records an allocation, sees the caller instead.
+  kLazyRoot,
+};
+
 constexpr uint32_t kDefaultAutoJitCallThreshold = 1'000;
 constexpr uint32_t kDefaultAutoJitBytecodeThreshold = 100'000;
 
@@ -236,6 +249,10 @@ struct Config {
   // Support instrumentation (monitoring/tracing/profiling) by falling back to
   // the interpreter.
   bool support_instrumentation{true};
+
+  // Compile functions with FrameMode::kLazyRoot where it is safe and the
+  // build supports it.
+  bool no_frames{false};
 
   // Add RefineType instructions for Static Python values before they get
   // typechecked.  Enabled by default as HIR doesn't pass through Static Python
