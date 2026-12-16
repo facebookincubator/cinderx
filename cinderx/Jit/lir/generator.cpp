@@ -5418,25 +5418,52 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
       case hir::Opcode::kCheckSequenceBounds: {
         auto instr = &i.as<CheckSequenceBounds>();
         auto type = instr->getOperand(1)->type();
+        Instruction* seq = bbb.getDefInstr(instr->getOperand(0));
+        Instruction* idx = bbb.getDefInstr(instr->getOperand(1));
         bool is_signed = type <= (TCInt8 | TCInt16 | TCInt32);
         if (is_signed || type <= (TCUInt8 | TCUInt16 | TCUInt32)) {
           // Widen by the index's own signedness, as the interpreter does.
-          Instruction* lir = bbb.appendInstr(
+          idx = bbb.appendInstr(
               is_signed ? Opcode::kSext : Opcode::kZext,
               OutVReg{DataType::k64bit},
-              instr->getOperand(1));
-          bbb.appendCallInstruction(
-              instr->output(),
-              rt::checkSequenceBounds,
-              instr->getOperand(0),
-              lir);
-        } else {
-          bbb.appendCallInstruction(
-              instr->output(),
-              rt::checkSequenceBounds,
-              instr->getOperand(0),
-              instr->getOperand(1));
+              idx);
         }
+        // Inline fast path: 0 <= idx < Py_SIZE(seq), tested with a single
+        // unsigned compare (a negative index wraps around to a huge unsigned
+        // value). Negative indexes and out-of-bounds accesses still go
+        // through rt::checkSequenceBounds, which normalizes negative indexes
+        // and raises IndexError exactly as before.
+        constexpr int32_t kSizeOffset = offsetof(PyVarObject, ob_size);
+        Instruction* size = bbb.appendInstr(
+            Opcode::kLoad, OutVReg{DataType::k64bit}, Ind{seq, kSizeOffset});
+        Instruction* in_bounds = bbb.appendInstr(
+            Opcode::kCompare,
+            Condition::kUnsignedLT,
+            OutVReg{DataType::k8bit},
+            idx,
+            size);
+        BasicBlock* fast = bbb.allocateBlock();
+        BasicBlock* slow = bbb.allocateBlock();
+        BasicBlock* merge = bbb.allocateBlock();
+        BasicBlock* continuation = bbb.allocateBlock();
+        bbb.appendBranch(Opcode::kCondBranch, in_bounds, fast, slow);
+
+        bbb.switchBlock(fast);
+        IncomingEdge fast_edge = fast->addSuccessor(merge);
+
+        bbb.switchBlock(slow);
+        Instruction* checked = bbb.appendCallInstruction(
+            OutVReg{DataType::k64bit}, rt::checkSequenceBounds, seq, idx);
+        IncomingEdge slow_edge = slow->addSuccessor(merge);
+
+        bbb.switchBlock(merge);
+        Instruction* result =
+            bbb.appendInstr(Opcode::kPhi, OutVReg{DataType::k64bit});
+        result->addPhiInput(fast_edge, idx);
+        result->addPhiInput(slow_edge, checked);
+
+        bbb.appendBlock(continuation);
+        bbb.appendInstr(instr->output(), Opcode::kMove, result);
         break;
       }
       case hir::Opcode::kLoadArrayItem: {
