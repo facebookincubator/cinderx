@@ -9417,7 +9417,17 @@ class CInstance(Value, Generic[TClass]):
         raise TypedSyntaxError("deleting primitives not supported")
 
     def emit_aug_rhs(self, node: ast.AugAssign, code_gen: StaticCodeGenBase) -> None:
+        value_type = code_gen.get_type(node.value)
         code_gen.visit(node.value)
+        # `cbool` is not a width the convert opcode can name: its type code
+        # makes the interpreter index its truncation table out of bounds, and
+        # the JIT moves the value without normalising it. `bind_binop` refuses
+        # a `cbool` left operand for the same reason, so there is nothing to
+        # widen to here and the value is used as it already is.
+        if value_type != self and self is not self.klass.type_env.cbool.instance:
+            # The in-place op works on the target's type, so widen a narrower
+            # primitive value just as `emit_binop` does for `x = x + value`.
+            self.emit_convert(value_type, code_gen)
         code_gen.emit("PRIMITIVE_BINARY_OP", self.get_op_id(node.op))
 
     def emit_init(self, node: ast.Name, code_gen: StaticCodeGenBase) -> None:

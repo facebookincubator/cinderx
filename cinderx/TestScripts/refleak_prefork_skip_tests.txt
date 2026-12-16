@@ -47,3 +47,8 @@ test_cinderx.test_compiler.test_static.test_primitives.JITPrimitiveConversionTes
 # Each repetition compiles functions with fresh globals; prefork keeps those
 # compiles alive for the lifetime of the process.
 test.test_call.TestFunctionWithManyArgs.test_function_with_many_args
+
+# Force-compiles three functions from a freshly built module for every case, so
+# each repetition allocates more immortal compiled functions that can never be
+# freed.  Measured at 306 references per repetition under prefork.
+test_cinderx.test_compiler.test_static.test_augassign.AugAssignTests.test_primitive_aug_assign_widens_narrower_value
