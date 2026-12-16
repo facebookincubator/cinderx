@@ -5,6 +5,8 @@
 #include "cinderx/Jit/hir/hir.h"
 #include "cinderx/Jit/hir/printer.h"
 
+#include <cstddef>
+
 using namespace cinderx::jit::hir;
 
 TEST(BlockCanonicalizerTest, BreaksCycles) {
@@ -73,6 +75,12 @@ TEST(BlockCanonicalizerTest, HandlesMultipleOccurrencesOfSingleReg) {
 }
 )";
   ASSERT_EQ(printer.toString(*block), expected);
+
+  ASSERT_EQ(stack.size(), 6);
+  for (std::size_t slot = 0; slot < stack.size(); ++slot) {
+    EXPECT_EQ(stack.at(slot), bc.getOrAllocateCanonicalStack(slot))
+        << "stack slot " << slot;
+  }
 }
 
 TEST(BlockCanonicalizerTest, HandlesMixOfLocalsAndTemporaries) {
