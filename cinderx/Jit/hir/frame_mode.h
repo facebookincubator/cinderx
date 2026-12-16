@@ -12,13 +12,7 @@
 namespace cinderx::jit::hir {
 
 // Whether this build can compile functions with FrameMode::kLazyRoot.
-#if PY_VERSION_HEX >= 0x030E0000 && PY_VERSION_HEX < 0x030F0000 &&     \
-    !defined(Py_GIL_DISABLED) && defined(ENABLE_LIGHTWEIGHT_FRAMES) && \
-    defined(__linux__) && (defined(CINDER_X86_64) || defined(CINDER_AARCH64))
-inline constexpr bool kLazyRootFramesSupported = true;
-#else
-inline constexpr bool kLazyRootFramesSupported = false;
-#endif
+inline constexpr bool kLazyRootFramesSupported = CINDER_LAZY_ROOT_FRAMES;
 
 // Explain why `func` must set up its root interpreter frame on entry, or
 // return nullopt if it could leave the frame uninitialized and unlinked while

@@ -7,8 +7,10 @@
 #include "cinderx/Jit/frame_header.h"
 #include "cinderx/Jit/generators_rt.h"
 #include "cinderx/Jit/pyjit.h"
+#include "cinderx/Jit/root_frame.h"
 #include "cinderx/RuntimeTests/fixtures.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -184,6 +186,103 @@ def func():
   EXPECT_EQ(*ip_slot, kReturnAddr);
 }
 #endif
+#endif
+
+#if CINDER_LAZY_ROOT_FRAMES
+class HiddenFrameTest : public FrameRuntimeTest {
+ protected:
+  void SetUp() override {
+    FrameRuntimeTest::SetUp();
+    runCode(R"(
+def func(a):
+    return a
+)");
+    func_ = Ref<PyFunctionObject>{getGlobal("func")};
+    compiled_ = compile("func");
+    ASSERT_NE(compiled_, nullptr);
+    tstate_ = PyThreadState_Get();
+    caller_ = currentFrame(tstate_);
+
+    // A root frame slot as compiled code lays it out: the FrameHeader
+    // directly in front of the frame.
+    BorrowedRef<PyCodeObject> code = compiled_->runtime()->code();
+    storage_.resize(
+        sizeof(FrameHeader) + sizeof(PyObject*) * code->co_framesize);
+    header_ = reinterpret_cast<FrameHeader*>(storage_.data());
+    frame_ = reinterpret_cast<_PyInterpreterFrame*>(header_ + 1);
+    header_->code_runtime = compiled_->runtime();
+    header_->frame_status = 0;
+    frame_->previous = caller_;
+    setFrameFunction(frame_, reinterpret_cast<PyObject*>(func_.get()));
+    frame_->f_executable.bits = reinterpret_cast<uintptr_t>(code.get());
+    frame_->owner = FRAME_OWNED_BY_INTERPRETER;
+
+    // An interpreter entry frame on top, which has the same owner.
+    entry_.previous = frame_;
+    entry_.f_executable = PyStackRef_None;
+    entry_.owner = FRAME_OWNED_BY_INTERPRETER;
+    setCurrentFrame(tstate_, &entry_);
+  }
+
+  void TearDown() override {
+    setCurrentFrame(tstate_, caller_);
+    if (frame_ != nullptr && frame_->owner == FRAME_OWNED_BY_THREAD) {
+      Py_DECREF(compiled_->runtime()->reifier());
+    }
+    compiled_.reset();
+    func_.reset();
+    FrameRuntimeTest::TearDown();
+  }
+
+  Ref<PyFunctionObject> func_;
+  Ref<CompiledFunction> compiled_;
+  PyThreadState* tstate_{nullptr};
+  _PyInterpreterFrame* caller_{nullptr};
+  std::vector<std::byte> storage_;
+  FrameHeader* header_{nullptr};
+  _PyInterpreterFrame* frame_{nullptr};
+  _PyInterpreterFrame entry_{};
+};
+
+TEST_F(HiddenFrameTest, CPythonSkipsHiddenFrames) {
+  EXPECT_TRUE(isHiddenJitFrame(frame_));
+  EXPECT_FALSE(isHiddenJitFrame(&entry_));
+  EXPECT_EQ(_PyFrame_GetFirstComplete(&entry_), caller_);
+}
+
+TEST_F(HiddenFrameTest, RevealMakesAnOrdinaryFrame) {
+  BorrowedRef<> reifier = compiled_->runtime()->reifier();
+  Py_ssize_t refcnt = Py_REFCNT(reifier);
+
+  EXPECT_EQ(revealFrames(tstate_), 1);
+
+  EXPECT_FALSE(isHiddenJitFrame(frame_));
+  EXPECT_EQ(frame_->owner, FRAME_OWNED_BY_THREAD);
+  EXPECT_FALSE(isInlinedFrame(frame_));
+  EXPECT_EQ(jitFrameGetCodeRuntime(frame_), compiled_->runtime());
+  EXPECT_EQ(frameFunction(frame_), reinterpret_cast<PyObject*>(func_.get()));
+  EXPECT_EQ(PyStackRef_AsPyObjectBorrow(frame_->f_executable), reifier);
+  EXPECT_EQ(frame_->previous, caller_);
+  EXPECT_FALSE(_PyFrame_IsIncomplete(frame_));
+  EXPECT_EQ(_PyFrame_GetFirstComplete(&entry_), frame_);
+  if (!_Py_IsImmortal(reifier)) {
+    EXPECT_EQ(Py_REFCNT(reifier), refcnt + 1);
+  }
+
+  // The entry frame is left alone.
+  EXPECT_EQ(entry_.owner, FRAME_OWNED_BY_INTERPRETER);
+  EXPECT_TRUE(PyStackRef_IsNone(entry_.f_executable));
+}
+
+TEST_F(HiddenFrameTest, RevealIsIdempotent) {
+  BorrowedRef<> reifier = compiled_->runtime()->reifier();
+  EXPECT_EQ(revealFrames(tstate_), 1);
+  Py_ssize_t refcnt = Py_REFCNT(reifier);
+  EXPECT_EQ(revealFrames(tstate_), 0);
+  revealFrame(tstate_, frame_);
+  EXPECT_EQ(Py_REFCNT(reifier), refcnt);
+  EXPECT_EQ(frame_->owner, FRAME_OWNED_BY_THREAD);
+}
 #endif
 
 } // namespace cinderx

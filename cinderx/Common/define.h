@@ -148,6 +148,16 @@ constexpr Arch kBuildArch = Arch::kUnknown;
 
 #endif
 
+// Whether compiled functions can run with their root interpreter frame left
+// unlinked (FrameMode::kLazyRoot) or hidden (see isHiddenJitFrame()).
+#if PY_VERSION_HEX >= 0x030E0000 && PY_VERSION_HEX < 0x030F0000 &&     \
+    !defined(Py_GIL_DISABLED) && defined(ENABLE_LIGHTWEIGHT_FRAMES) && \
+    defined(__linux__) && (defined(CINDER_X86_64) || defined(CINDER_AARCH64))
+#define CINDER_LAZY_ROOT_FRAMES 1
+#else
+#define CINDER_LAZY_ROOT_FRAMES 0
+#endif
+
 // Operating system being targeted by the current build.
 enum class OS {
   kUnknown,

@@ -81,6 +81,21 @@ void jitFrameInit(
 
 Ref<> makeFrameReifier(BorrowedRef<PyCodeObject> code);
 
+// Whether `frame` is a hidden frame. Always false on builds without
+// CINDER_LAZY_ROOT_FRAMES.
+//
+// A hidden frame is the root frame of a compiled function, linked into the
+// thread's frame chain but owned by FRAME_OWNED_BY_INTERPRETER, so that
+// CPython skips it as an incomplete frame. Only its previous, f_funcobj,
+// f_executable (the function's code object), and FrameHeader::code_runtime
+// fields are valid, and it holds no references. The interpreter's own entry
+// frames have the same owner but hold None in f_executable. Holding the code
+// object there also gives the few places in CPython that read the current
+// frame's code without skipping incomplete frames the right answer: compile()
+// inherits the function's compiler flags through it. Revealing a hidden frame
+// turns it into an ordinary lightweight frame in place (see revealFrame()).
+bool isHiddenJitFrame(_PyInterpreterFrame* frame);
+
 // Walk all thread stacks and patch JIT frame return addresses to their
 // per-callsite deopt exit stubs, causing frames to deopt on return.
 // Requires lightweight frames or the JIT frame marker.

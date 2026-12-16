@@ -440,6 +440,16 @@ PyType_Slot framereifier_type_slots[] = {
 
 } // namespace
 
+bool isHiddenJitFrame([[maybe_unused]] _PyInterpreterFrame* frame) {
+#if CINDER_LAZY_ROOT_FRAMES
+  return frame->owner == FRAME_OWNED_BY_INTERPRETER &&
+      !PyStackRef_IsNull(frame->f_executable) &&
+      PyCode_Check(PyStackRef_AsPyObjectBorrow(frame->f_executable));
+#else
+  return false;
+#endif
+}
+
 Ref<> makeFrameReifier([[maybe_unused]] BorrowedRef<PyCodeObject> code) {
 #if PY_VERSION_HEX >= 0x030E0000 && defined(ENABLE_LIGHTWEIGHT_FRAMES)
   // Finalization frees the interpreter's jit_executable type before its last
