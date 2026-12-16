@@ -48,16 +48,23 @@ namespace cinderx::jit {
 //   and registration is a no-op, so all targets keep compiling.
 //
 // Registration reaches two unwinder families, which consult disjoint
-// registries.  Both are fed the same generated frame:
+// registries.  Both are fed the same call frame program, in the section
+// format each one parses:
 // - libgcc / LLVM unwinders, via `__register_frame` / `__deregister_frame`
 //   (the `PY_HAVE_JIT_GNU_BACKTRACE_UNWIND` mechanism in upstream
 //   `jit_unwind.c`).  This is what glibc `backtrace()` and `_Unwind_*` use.
-// - HP libunwind (tp2 `libunwind` 1.9, used by jemalloc's `unw_backtrace`),
+//   They take `.eh_frame` data.
+// - HP libunwind (tp2 `libunwind`, used by jemalloc's `unw_backtrace`),
 //   via `_U_dyn_register` / `_U_dyn_cancel` with a
 //   `UNW_INFO_FORMAT_TABLE` entry.  libunwind's `dwarf_step` checks its
 //   dynamic-info list before the ELF program-header scan, and it has no
 //   `__register_frame` implementation, so the libgcc registration alone does
 //   not keep it off the backward prologue scan that crashed in T296442166.
+//   libunwind parses a TABLE entry as `.debug_frame` data: a CIE id of all
+//   ones, a section-relative CIE pointer, and an FDE initial location
+//   relative to the table's `segbase`.  Given `.eh_frame` data it fails to
+//   find the CIE, `dwarf_step` fails on every JIT frame, and on AArch64 the
+//   fallback re-reads `/proc/self/maps` for each such frame.
 //   The table/frame-list structures below mirror `libunwind-dynamic.h` and
 //   `dwarf.h` field-for-field; they are part of the registration contract
 //   libunwind reads.
@@ -182,12 +189,15 @@ struct EhFrameFreeDeleter {
 };
 using EhFrameBuffer = std::unique_ptr<uint8_t[], EhFrameFreeDeleter>;
 
-// One registration: the generated frame plus the bookkeeping both
-// unwinders need to find and later release it.
+// One registration: the generated frames plus the bookkeeping both
+// unwinders need to find and later release them.
 // `unregisterJitUnwindInfo` deregisters it; destroying the registration
-// (or the owning `unique_ptr`) frees the frame buffer.
+// (or the owning `unique_ptr`) frees the frame buffers.
 struct JitUnwindRegistration {
+  // `.eh_frame` data for libgcc.
   EhFrameBuffer eh_frame{};
+  // `.debug_frame` data for HP libunwind; the same size as `eh_frame`.
+  EhFrameBuffer debug_frame{};
   size_t eh_frame_size{0};
   bool libgcc_registered{false};
   bool dyn_registered{false};

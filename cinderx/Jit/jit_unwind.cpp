@@ -61,6 +61,16 @@ enum {
   DWRF_EH_PE_absptr = 0x00,
 };
 
+// libgcc's `__register_frame` takes `.eh_frame` data.  HP libunwind reads
+// a `UNW_INFO_FORMAT_TABLE` registration as `.debug_frame` data, whose CIE
+// id is all ones, whose FDE CIE pointer is an offset from the start of the
+// section rather than back from the field, and whose FDE initial location
+// libunwind relocates by the table's `segbase`.
+enum class FrameFormat {
+  kEhFrame,
+  kDebugFrame,
+};
+
 // Context for building DWARF structures, mirroring upstream's
 // `ELFObjectContext` without the fields only the perf flavor needed.
 struct EHFrameContext {
@@ -68,6 +78,7 @@ struct EHFrameContext {
   uint8_t* startp{nullptr};
   uintptr_t code_addr{0};
   size_t code_size{0};
+  FrameFormat format{FrameFormat::kEhFrame};
 };
 
 void appendSleb128(EHFrameContext* ctx, int32_t v) {
@@ -143,13 +154,21 @@ void appendString(EHFrameContext* ctx, const char* str) {
 // own teardown instructions are therefore covered by the steady-state rule
 // rather than by per-PC rows; that window is a few instructions per exit,
 // the same approximation upstream makes for its GDB frame.
+//
+// Both formats have the same fixed-width layout, so they have the same size
+// and the FDE sits at the same offset.
 [[maybe_unused]]
 void emitEhFrame(EHFrameContext* ctx) {
   uint8_t* p = ctx->p;
   uint8_t* framep = p;
+  const bool debug_frame = ctx->format == FrameFormat::kDebugFrame;
+  // The debug_frame CIE is at offset 0 and the code range starts at the
+  // registration's `segbase`.
+  const uint32_t cie_id = debug_frame ? 0xffffffff : 0;
+  const uintptr_t initial_location = debug_frame ? 0 : ctx->code_addr;
 
   DWRF_SECTION(
-      CIE, DWRF_U32(0); DWRF_U8(DWRF_CIE_VERSION); DWRF_STR("zR");
+      CIE, DWRF_U32(cie_id); DWRF_U8(DWRF_CIE_VERSION); DWRF_STR("zR");
       DWRF_UV(kCodeAlignment);
       DWRF_SV(-(int64_t)sizeof(uintptr_t));
       DWRF_U8(kRaReg);
@@ -164,7 +183,8 @@ void emitEhFrame(EHFrameContext* ctx) {
       } DWRF_ALIGNNOP(sizeof(uintptr_t));)
 
   DWRF_SECTION(
-      FDE, DWRF_U32((uint32_t)(p - framep)); DWRF_ADDR(ctx->code_addr);
+      FDE, DWRF_U32(debug_frame ? 0 : (uint32_t)(p - framep));
+      DWRF_ADDR(initial_location);
       DWRF_ADDR((uintptr_t)ctx->code_size);
       DWRF_U8(0);
       if constexpr (kBuildArch == Arch::kX86_64) {
@@ -215,6 +235,50 @@ void emitEhFrame(EHFrameContext* ctx) {
   return (int32_t)fde_offset;
 }
 
+size_t buildFrame(
+    uint8_t* buffer,
+    size_t buffer_size,
+    const void* code_addr,
+    size_t code_size,
+    FrameFormat format) {
+  if (buffer == nullptr || code_addr == nullptr || code_size == 0) {
+    return 0;
+  }
+  size_t required = jitUnwindEhFrameSize();
+  if (required == 0 || required > buffer_size) {
+    return 0;
+  }
+  EHFrameContext ctx;
+  ctx.code_size = code_size;
+  ctx.code_addr = (uintptr_t)code_addr;
+  ctx.format = format;
+  ctx.startp = ctx.p = buffer;
+  emitEhFrame(&ctx);
+  size_t written = (size_t)(ctx.p - ctx.startp);
+  if (written != required) {
+    return 0;
+  }
+  return written;
+}
+
+// Zeroed past the frame so libgcc's frame walker, which scans for a
+// zero-length terminator entry, stops at the end of the generated data.
+// Returns null on allocation or build failure.
+[[maybe_unused]] EhFrameBuffer allocateFrame(
+    size_t frame_size,
+    const void* code_addr,
+    size_t code_size,
+    FrameFormat format) {
+  EhFrameBuffer frame{
+      static_cast<uint8_t*>(std::calloc(1, frame_size + sizeof(uint32_t)))};
+  if (frame == nullptr ||
+      buildFrame(frame.get(), frame_size, code_addr, code_size, format) !=
+          frame_size) {
+    return nullptr;
+  }
+  return frame;
+}
+
 } // namespace
 
 size_t jitUnwindEhFrameSize() {
@@ -237,23 +301,8 @@ size_t buildJitUnwindEhFrame(
     size_t buffer_size,
     const void* code_addr,
     size_t code_size) {
-  if (buffer == nullptr || code_addr == nullptr || code_size == 0) {
-    return 0;
-  }
-  size_t required = jitUnwindEhFrameSize();
-  if (required == 0 || required > buffer_size) {
-    return 0;
-  }
-  EHFrameContext ctx;
-  ctx.code_size = code_size;
-  ctx.code_addr = (uintptr_t)code_addr;
-  ctx.startp = ctx.p = buffer;
-  emitEhFrame(&ctx);
-  size_t written = (size_t)(ctx.p - ctx.startp);
-  if (written != required) {
-    return 0;
-  }
-  return written;
+  return buildFrame(
+      buffer, buffer_size, code_addr, code_size, FrameFormat::kEhFrame);
 }
 
 // The structures libunwind reads have the layout the header declares;
@@ -331,31 +380,26 @@ std::unique_ptr<JitUnwindRegistration> registerJitUnwindInfo(
   if (registration == nullptr) {
     return nullptr;
   }
-  // Zeroed past the frame so libgcc's frame walker, which scans for a
-  // zero-length terminator entry, stops at the end of the generated data.
-  // Owned by the registration from here on; every failure return below
-  // frees it through the buffer's deleter.
-  EhFrameBuffer eh_frame{
-      static_cast<uint8_t*>(std::calloc(1, eh_frame_size + sizeof(uint32_t)))};
-  if (eh_frame == nullptr) {
+  EhFrameBuffer eh_frame =
+      allocateFrame(eh_frame_size, code_addr, code_size, FrameFormat::kEhFrame);
+  EhFrameBuffer debug_frame = allocateFrame(
+      eh_frame_size, code_addr, code_size, FrameFormat::kDebugFrame);
+  if (eh_frame == nullptr || debug_frame == nullptr) {
     return nullptr;
   }
-  if (buildJitUnwindEhFrame(
-          eh_frame.get(), eh_frame_size, code_addr, code_size) !=
-      eh_frame_size) {
-    return nullptr;
-  }
-  int32_t fde_offset = ehFrameFdeOffset(eh_frame.get(), eh_frame_size);
+  int32_t fde_offset = ehFrameFdeOffset(debug_frame.get(), eh_frame_size);
   if (fde_offset < 0) {
     return nullptr;
   }
 
   registration->eh_frame = std::move(eh_frame);
+  registration->debug_frame = std::move(debug_frame);
   registration->eh_frame_size = eh_frame_size;
 
   // Dynamic-info entry for libunwind.  The single table entry maps the
-  // start of the range to the FDE; `segbase` is the range start, so the
-  // entry's start offset is 0.
+  // start of the range to the FDE in the debug_frame data; `segbase` is the
+  // range start, so the entry's start offset and the FDE's initial location
+  // are both 0.
   JitUnwindDynInfo& dyn = registration->dyn_info;
   dyn.start_ip = start;
   dyn.end_ip = start + code_size;
@@ -370,7 +414,7 @@ std::unique_ptr<JitUnwindRegistration> registerJitUnwindInfo(
   frame_list.start = start;
   frame_list.end = start + code_size;
   frame_list.debug_frame =
-      reinterpret_cast<char*>(registration->eh_frame.get());
+      reinterpret_cast<char*>(registration->debug_frame.get());
   frame_list.debug_frame_size = eh_frame_size;
   frame_list.index = registration->index;
   frame_list.index_size = sizeof(JitUnwindTableEntry);

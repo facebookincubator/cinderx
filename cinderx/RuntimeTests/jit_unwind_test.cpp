@@ -13,6 +13,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef CINDERX_RUNTIME_TESTS_HAVE_LIBUNWIND
+#include <libunwind.h>
+#endif
+
 namespace cinderx::jit {
 namespace {
 
@@ -59,6 +63,7 @@ int32_t readSleb(const uint8_t*& p) {
 
 struct ParsedEhFrame {
   uint32_t cie_length{0};
+  uint32_t cie_id{0};
   uint8_t cie_version{0};
   uint32_t code_alignment{0};
   int32_t data_alignment{0};
@@ -73,14 +78,15 @@ struct ParsedEhFrame {
   size_t fde_offset{0};
 };
 
-// Minimal .eh_frame reader written from the DWARF spec, independent of the
-// builder under test.
+// Minimal .eh_frame / .debug_frame reader written from the DWARF spec,
+// independent of the builder under test.  The two formats share a layout
+// and differ only in field values, which the tests check.
 ParsedEhFrame parseEhFrame(const uint8_t* buffer, size_t size) {
   ParsedEhFrame parsed;
   const uint8_t* p = buffer;
   parsed.cie_length = readU32(p);
   p += 4;
-  EXPECT_EQ(readU32(p), 0u); // CIE id
+  parsed.cie_id = readU32(p);
   p += 4;
   parsed.cie_version = *p++;
   // Augmentation string "zR\0".
@@ -164,6 +170,7 @@ TEST(JitUnwindTest, BuildEhFrameDescribesFramePointerFrame) {
   }
 
   ParsedEhFrame parsed = parseEhFrame(buffer.data(), buffer.size());
+  EXPECT_EQ(parsed.cie_id, 0u);
   EXPECT_EQ(parsed.cie_version, 1);
   EXPECT_EQ(parsed.data_alignment, -8);
   EXPECT_EQ(parsed.fde_encoding, 0x00); // Absolute pointer encoding.
@@ -248,16 +255,32 @@ TEST(JitUnwindTest, RegisterAndUnregisterRoundTrip) {
       (const JitUnwindDebugFrameList*)dyn.u.table.table_data;
   EXPECT_EQ(frame_list->start, (uintptr_t)code);
   EXPECT_EQ(frame_list->end, (uintptr_t)code + kCodeSize);
+  ASSERT_NE(registration->debug_frame, nullptr);
   EXPECT_EQ(
       (const void*)frame_list->debug_frame,
-      (const void*)registration->eh_frame.get());
+      (const void*)registration->debug_frame.get());
   EXPECT_EQ(frame_list->debug_frame_size, registration->eh_frame_size);
   ASSERT_NE(frame_list->index, nullptr);
   EXPECT_EQ(frame_list->index_size, sizeof(JitUnwindTableEntry));
   EXPECT_EQ(frame_list->index[0].start_ip_offset, 0);
-  ParsedEhFrame parsed =
+
+  // libunwind reads the table as .debug_frame: all-ones CIE id, CIE at
+  // section offset 0, and a code range relative to `segbase`.
+  ParsedEhFrame debug_frame = parseEhFrame(
+      registration->debug_frame.get(), registration->eh_frame_size);
+  EXPECT_EQ(frame_list->index[0].fde_offset, (int32_t)debug_frame.fde_offset);
+  EXPECT_EQ(debug_frame.cie_id, 0xffffffffu);
+  EXPECT_EQ(debug_frame.cie_pointer, 0u);
+  EXPECT_EQ(debug_frame.initial_location, 0u);
+  EXPECT_EQ(debug_frame.address_range, kCodeSize);
+
+  // libgcc gets .eh_frame describing the same frame at absolute addresses.
+  ParsedEhFrame eh_frame =
       parseEhFrame(registration->eh_frame.get(), registration->eh_frame_size);
-  EXPECT_EQ(frame_list->index[0].fde_offset, (int32_t)parsed.fde_offset);
+  EXPECT_EQ(eh_frame.cie_id, 0u);
+  EXPECT_EQ(eh_frame.initial_location, (uintptr_t)code);
+  EXPECT_EQ(eh_frame.cie_program, debug_frame.cie_program);
+  EXPECT_EQ(eh_frame.fde_program, debug_frame.fde_program);
 
   unregisterJitUnwindInfo(std::move(registration));
   // Unregistering nothing is a no-op.
@@ -297,6 +320,32 @@ TEST(JitUnwindTest, LibgccFrameRegistrationCanBeDisabled) {
   EXPECT_TRUE(enabled->libgcc_registered);
   unregisterJitUnwindInfo(std::move(enabled));
 }
+
+#ifdef CINDERX_RUNTIME_TESTS_HAVE_LIBUNWIND
+
+// jemalloc's `unw_backtrace` finds JIT frames through the same dynamic-info
+// lookup, so libunwind must be able to parse the registered frame.
+TEST(JitUnwindTest, LibunwindResolvesRegisteredRange) {
+  // CinderX references `_U_dyn_register` weakly, which does not pull it out
+  // of a static libunwind; this strong reference links it into the test.
+  ASSERT_NE(reinterpret_cast<void*>(&_U_dyn_register), nullptr);
+  alignas(16) static uint8_t code[64];
+  std::unique_ptr<JitUnwindRegistration> registration =
+      registerJitUnwindInfo(code, sizeof(code));
+  ASSERT_NE(registration, nullptr);
+  ASSERT_TRUE(registration->dyn_registered);
+
+  unw_proc_info_t info{};
+  const int result = unw_get_proc_info_by_ip(
+      unw_local_addr_space, (unw_word_t)(code + 16), &info, nullptr);
+  unregisterJitUnwindInfo(std::move(registration));
+
+  EXPECT_EQ(result, 0);
+  EXPECT_EQ(info.start_ip, (unw_word_t)code);
+  EXPECT_EQ(info.end_ip, (unw_word_t)(code + sizeof(code)));
+}
+
+#endif
 
 // Permanent registrations live in the registry owned by `ModuleState`,
 // which only exists once the cinderx module is imported.  This test
