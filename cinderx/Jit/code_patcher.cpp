@@ -38,9 +38,9 @@ constexpr auto kJmpNopBytes = std::to_array<uint8_t>({0x00});
 int32_t jumpDisplacement(uintptr_t from, uintptr_t to) {
   auto disp = static_cast<intptr_t>(to - from);
 
-#if defined(CINDER_X86_64)
-  disp -= kJmpNopBytes.size();
-#endif
+  if constexpr (kBuildArch == Arch::kX86_64) {
+    disp -= kJmpNopBytes.size();
+  }
 
   JIT_CHECK(
       fitsSignedInt<32>(disp),
@@ -56,9 +56,9 @@ uintptr_t resolveDisplacement(uintptr_t from, int32_t displacement) {
   auto disp =
       from + static_cast<uintptr_t>(static_cast<intptr_t>(displacement));
 
-#if defined(CINDER_X86_64)
-  disp += kJmpNopBytes.size();
-#endif
+  if constexpr (kBuildArch == Arch::kX86_64) {
+    disp += kJmpNopBytes.size();
+  }
 
   return disp;
 }
