@@ -104,6 +104,17 @@ def test():
   EXPECT_NE(blocker->find("cell"), std::string::npos) << *blocker;
 }
 
+TEST_F(LazyRootFrameBlockerTest, UnlinkedAllowsCellVariable) {
+  const char* src = R"(
+def test():
+  x = 1
+  def inner():
+    return x
+  return inner
+)";
+  EXPECT_EQ(unlinkedBlockerFor(src), std::nullopt);
+}
+
 TEST_F(LazyRootFrameBlockerTest, LoopNeedsNoFrame) {
   // The loop's eval-breaker checks run pending work with the root frame
   // linked, so they don't need it set up on entry.

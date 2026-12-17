@@ -2,6 +2,7 @@
 
 #include "cinderx/Jit/root_frame.h"
 
+#include "cinderx/Common/code.h"
 #include "cinderx/Common/log.h"
 #include "cinderx/Common/py-portability.h"
 #include "cinderx/Jit/frame.h"
@@ -105,6 +106,10 @@ void revealFrame(
   CodeRuntime* code_rt =
       (reinterpret_cast<FrameHeader*>(frame) - 1)->code_runtime;
   BorrowedRef<PyCodeObject> code = code_rt->code();
+  JIT_DCHECK(
+      numFreevars(code) == 0,
+      "Hidden frame of {} has free variables, which reveal doesn't fill in",
+      codeQualname(code));
   // Start at the first traceable instruction so that CPython treats the frame
   // as complete. The reifier computes the real location from the return
   // address when something asks for it.

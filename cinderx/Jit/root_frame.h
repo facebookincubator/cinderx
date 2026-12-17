@@ -30,7 +30,8 @@ void initRootFrame(
 
 // Turn a hidden frame (see isHiddenJitFrame()) on `tstate`'s frame chain into
 // an ordinary lightweight frame, in place. It stays linked where it is. Does
-// nothing if `frame` isn't hidden.
+// nothing if `frame` isn't hidden. Doesn't fill in free variables, so the
+// frame must belong to a function without any.
 void revealFrame(PyThreadState* tstate, _PyInterpreterFrame* frame);
 
 // Reveal every hidden frame on `tstate`'s frame chain, and return how many

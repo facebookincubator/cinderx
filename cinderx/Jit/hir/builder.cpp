@@ -5965,9 +5965,20 @@ void HIRBuilder::checkTranslate(bool inlining) {
   // Name index of a `LOAD_GLOBAL NULL + <name>` for a builtin banned when it
   // is called with no arguments, if the previous instruction was one.
   std::optional<Py_ssize_t> pending_zero_arg_call;
+  // Zero-argument super() reads the class cell and first argument from the
+  // current frame, which compiled code doesn't keep up to date, and which
+  // isn't the function's own when its root frame is unlinked. Only loads of
+  // super that feed a super attribute opcode, which take those operands
+  // explicitly, are supported.
+  int super_loads = 0;
+  int super_attr_loads = 0;
   for (auto& bci : BytecodeInstructionBlock{code_}) {
     auto opcode = bci.opcode();
     int oparg = bci.oparg();
+    if (opcode == LOAD_SUPER_ATTR || opcode == LOAD_ATTR_SUPER ||
+        opcode == LOAD_METHOD_SUPER) {
+      super_attr_loads++;
+    }
     if (pending_zero_arg_call.has_value() && opcode == CALL && oparg == 0) {
       throw std::runtime_error{fmt::format(
           "Cannot compile {} to HIR because it calls '{}' without arguments",
@@ -5987,15 +5998,10 @@ void HIRBuilder::checkTranslate(bool inlining) {
           opcode,
           opcodeName(opcode))};
     } else if (opcode == LOAD_GLOBAL) {
-      if ((oparg & 0x01) && names[oparg >> 1] == "super") {
-        // LOAD_GLOBAL NULL + super, super isn't being used with a
-        // LOAD_SUPER_ATTR.
-        throw std::runtime_error{fmt::format(
-            "Cannot compile {} to HIR because it uses super() without an "
-            "attribute or method after it",
-            preloader_.fullname())};
-      }
       oparg = oparg >> 1;
+      if (names[oparg] == "super") {
+        super_loads++;
+      }
       if (banned_name_ids.contains(oparg)) {
         throw std::runtime_error{fmt::format(
             "Cannot compile {} to HIR because it uses banned global '{}'",
@@ -6003,6 +6009,12 @@ void HIRBuilder::checkTranslate(bool inlining) {
             names[oparg])};
       }
     }
+  }
+  if (super_loads > super_attr_loads) {
+    throw std::runtime_error{fmt::format(
+        "Cannot compile {} to HIR because it uses super() without an "
+        "attribute or method after it",
+        preloader_.fullname())};
   }
 }
 

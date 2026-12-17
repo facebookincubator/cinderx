@@ -3183,6 +3183,13 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
       }
       case hir::Opcode::kInitFrameCellVars: {
         auto& hir_instr = i.as<InitFrameCellVars>();
+        if (hir_instr.parent() == nullptr &&
+            func_->frame_mode == FrameMode::kLazyRoot) {
+          // rt::runPeriodicTasksWithRootFrame() fills in the free variables
+          // of the root frame while it links it, and deopt builds them from
+          // metadata.
+          break;
+        }
         bbb.appendInvokeInstruction(
             rt::initFrameCellVars,
             bbb.getDefInstr(hir_instr.func()),

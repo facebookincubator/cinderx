@@ -1143,6 +1143,13 @@ int runPeriodicTasksWithRootFrame(
 #if CINDER_LAZY_ROOT_FRAMES
   BorrowedRef<> reifier = code_rt->reifier();
   initRootFrame(tstate, frame, currentFrame(tstate), func, code_rt, instr_ptr);
+  // Pending work may read the frame's free variables, and an exception or
+  // deopt from it takes over the frame expecting them to be set.
+  int nfreevars =
+      reinterpret_cast<PyCodeObject*>(func->func_code)->co_nfreevars;
+  if (nfreevars > 0) {
+    initFrameCellVars(func, nfreevars, frame);
+  }
   setCurrentFrame(tstate, frame);
 
   int result = _Py_HandlePending(tstate);
@@ -1161,6 +1168,11 @@ int runPeriodicTasksWithRootFrame(
     setFrameFunction(frame, reinterpret_cast<PyObject*>(func));
   } else {
     setCurrentFrame(tstate, frame->previous);
+    int nlocalsplus =
+        reinterpret_cast<PyCodeObject*>(func->func_code)->co_nlocalsplus;
+    for (int i = nlocalsplus - nfreevars; i < nlocalsplus; i++) {
+      Ci_STACK_CLEAR(frame->localsplus[i]);
+    }
     Py_DECREF(reifier);
   }
   return result;

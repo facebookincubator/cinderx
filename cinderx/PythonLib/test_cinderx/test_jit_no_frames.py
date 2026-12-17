@@ -187,6 +187,79 @@ def imports_missing_module() -> object:
     return cinderx_test_module_that_does_not_exist
 
 
+def make_free_var_reader(value: list[int]) -> Callable[[], int]:
+    def free_var_reader() -> int:
+        return len(value)
+
+    return free_var_reader
+
+
+def counts_with_closure(n: int) -> int:
+    total = 0
+
+    def add(i: int) -> None:
+        nonlocal total
+        total += i
+
+    for i in range(n):
+        add(i)
+    return total
+
+
+def make_free_var_then_unbound(y: object) -> Callable[[object], object]:
+    def free_var_then_unbound(arg: object) -> object:
+        len([y])
+        value: object
+        # pyre-ignore[61]: Deliberately unbound, so reading it deopts.
+        return value  # noqa: F821
+
+    return free_var_then_unbound
+
+
+def make_spin_with_free_var(marker: list[int]) -> Callable[[int], int]:
+    def spin_with_free_var(n: int) -> int:
+        i = 0
+        acc = 0
+        while i < n:
+            acc = (acc + i * marker[0]) & 0x7F
+            i += 1
+        return acc
+
+    return spin_with_free_var
+
+
+def make_inlined_free_var_reader(y: int) -> Callable[[], tuple[int, list[int]]]:
+    def inlined_free_var_reader() -> tuple[int, list[int]]:
+        return (y, _VALUE)
+
+    return inlined_free_var_reader
+
+
+inlined_free_var_reader: Callable[[], tuple[int, list[int]]] = (
+    make_inlined_free_var_reader(41)
+)
+
+
+def calls_inlined_free_var_reader() -> tuple[int, list[int]]:
+    return inlined_free_var_reader()
+
+
+class SuperBase:
+    def name(self) -> str:
+        return "base"
+
+
+class CallsSuperAttr(SuperBase):
+    def name(self) -> str:
+        return super().name()
+
+
+class CallsSuperIndirectly(SuperBase):
+    def name(self) -> str:
+        call_super = super
+        return call_super().name()
+
+
 class GetFrameOnDel:
     def __init__(self, box: list[str]) -> None:
         self.box = box
@@ -520,6 +593,86 @@ class UnlinkedRootFrameTest(unittest.TestCase):
         self.assertEqual(outer(observe, 1), 101)
         self.assertFalse(cinderx.jit.is_jit_compiled(outer))
 
+    @with_unlinked_frames
+    def test_function_with_free_variable_skips_frame(self) -> None:
+        value = [1, 2, 3]
+        reader = make_free_var_reader(value)
+        self.compile(reader)
+        self.assertEqual(_get_frame_mode(reader), "lazy_root")
+        self.assertEqual(reader(), 3)
+        closure = reader.__closure__
+        assert closure is not None
+        refcount = sys.getrefcount(closure[0])
+        for _ in range(1000):
+            self.assertEqual(reader(), 3)
+        self.assertEqual(sys.getrefcount(closure[0]), refcount)
+
+    @with_unlinked_frames
+    def test_function_with_cell_variable_skips_frame(self) -> None:
+        self.compile(counts_with_closure)
+        self.assertEqual(_get_frame_mode(counts_with_closure), "lazy_root")
+        self.assertEqual(counts_with_closure(10), 45)
+
+    @with_unlinked_frames
+    def test_super_attribute_skips_frame(self) -> None:
+        self.compile(CallsSuperAttr.name)
+        self.assertEqual(_get_frame_mode(CallsSuperAttr.name), "lazy_root")
+        self.assertEqual(CallsSuperAttr().name(), "base")
+
+    @with_unlinked_frames
+    def test_indirect_zero_arg_super_is_not_compiled(self) -> None:
+        # The call would find the caller's frame in place of the method's.
+        with self.assertRaisesRegex(RuntimeError, "PYJIT_RESULT_UNKNOWN_ERROR"):
+            force_compile(CallsSuperIndirectly.name)
+        self.assertFalse(cinderx.jit.is_jit_compiled(CallsSuperIndirectly.name))
+        self.assertEqual(CallsSuperIndirectly().name(), "base")
+
+    @with_unlinked_frames
+    def test_deopt_builds_free_variables(self) -> None:
+        y = [41]
+        func = make_free_var_then_unbound(y)
+        self.compile(func)
+        self.assertEqual(_get_frame_mode(func), "lazy_root")
+        closure = func.__closure__
+        assert closure is not None
+        refcount = sys.getrefcount(closure[0])
+        try:
+            call_from_interpreter(lambda: func(1))
+        except UnboundLocalError as exc:
+            frame = innermost_frame(exc)
+        else:
+            self.fail("expected UnboundLocalError")
+        self.assertIs(frame.f_code, func.__code__)
+        self.assertEqual(frame.f_locals, {"arg": 1, "y": y})
+        self.assertIs(frame.f_locals["y"], y)
+        self.assertEqual(caller_name(frame), "<lambda>")
+        del frame
+        gc.collect()
+        self.assertEqual(sys.getrefcount(closure[0]), refcount)
+
+    @with_unlinked_frames
+    def test_inlined_function_with_free_variable_skips_frames(self) -> None:
+        self.compile(calls_inlined_free_var_reader)
+        self.assertEqual(_get_frame_mode(calls_inlined_free_var_reader), "lazy_root")
+        self.assertEqual(
+            cinderx.jit.get_num_inlined_functions(calls_inlined_free_var_reader), 1
+        )
+        self.assertEqual(calls_inlined_free_var_reader(), (41, [1]))
+        with value_deleted():
+            try:
+                call_from_interpreter(calls_inlined_free_var_reader)
+            except NameError as exc:
+                frame = innermost_frame(exc)
+            else:
+                self.fail("expected NameError")
+        self.assertIs(frame.f_code, inlined_free_var_reader.__code__)
+        self.assertEqual(frame.f_locals, {"y": 41})
+        caller = frame.f_back
+        assert caller is not None
+        self.assertIs(caller.f_code, calls_inlined_free_var_reader.__code__)
+        self.assertEqual(caller_name(caller), "call_from_interpreter")
+        self.assertEqual(calls_inlined_free_var_reader(), (41, [1]))
+
 
 @skip_unless_jit("Tests JIT frame management")
 @passUnless(LAZY_ROOT_SUPPORTED, "Lazy root frames are not supported here")
@@ -643,6 +796,38 @@ class LazyRootPeriodicTasksTest(unittest.TestCase):
         self.assertEqual(result, spin_reference(self.ITERATIONS))
         self.assertTrue(seen)
         self.assertTrue(any(seen))
+
+    @with_unlinked_frames
+    def test_signal_handler_sees_free_variables(self) -> None:
+        # Linking the root frame for pending work fills in its free variables,
+        # and unlinking it again releases them.
+        marker = [1]
+        spin_with_free_var = make_spin_with_free_var(marker)
+        spin_with_free_var(1000)
+        self.assertTrue(force_compile(spin_with_free_var))
+        self.assertEqual(_get_frame_mode(spin_with_free_var), "lazy_root")
+        seen: list[bool] = []
+
+        def handler(signum: int, frame: types.FrameType | None) -> None:
+            assert frame is not None
+            if frame.f_code is spin_with_free_var.__code__:
+                seen.append(frame.f_locals["marker"] is marker)
+
+        closure = spin_with_free_var.__closure__
+        assert closure is not None
+        refcount = sys.getrefcount(closure[0])
+        old = signal.signal(signal.SIGALRM, handler)
+        signal.setitimer(signal.ITIMER_REAL, 0.001, 0.001)
+        try:
+            result = spin_with_free_var(self.ITERATIONS)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+        self.assertEqual(result, spin_reference(self.ITERATIONS))
+        self.assertTrue(seen)
+        self.assertTrue(all(seen))
+        gc.collect()
+        self.assertEqual(sys.getrefcount(closure[0]), refcount)
 
     @with_no_frames
     def test_gil_handoff(self) -> None:

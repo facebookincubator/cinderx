@@ -1057,12 +1057,17 @@ bool optimizeFrame(
     const std::unordered_set<const BeginInlinedFunction*>& ended) {
   BeginInlinedFunction* begin = end->matchingBegin();
   bool unlinked = unlinkedFramesEnabled();
-  if (ownsCells(begin->code())) {
+  // When frames may stay unlinked, a lazy frame gets its free variables from
+  // metadata when deopt builds it.
+  if (!unlinked && ownsCells(begin->code())) {
     return false;
   }
   BasicBlock* begin_block = begin->block();
   BasicBlock* end_block = end->block();
   std::vector<Instr*> to_delete{begin, end};
+  // Instructions that fill in the free variables of this function's frame,
+  // removed when the frame goes lazy or away.
+  std::vector<Instr*> cell_inits;
   bool has_deopt = false;
   bool saw_periodic_tasks = false;
   bool runs_outside_code = false;
@@ -1085,7 +1090,8 @@ bool optimizeFrame(
       // A nested frame that is kept links to this one, so keep this one too.
       if (instr->isBeginInlinedFunction()) {
         auto nested = static_cast<BeginInlinedFunction*>(instr);
-        if (ownsCells(nested->code()) || !ended.contains(nested)) {
+        if ((!unlinked && ownsCells(nested->code())) ||
+            !ended.contains(nested)) {
           return false;
         }
       }
@@ -1119,6 +1125,11 @@ bool optimizeFrame(
         }
         continue;
       }
+      if (instr->isInitFrameCellVars() &&
+          static_cast<InitFrameCellVars*>(instr)->parent() == begin) {
+        cell_inits.push_back(instr);
+        continue;
+      }
       if (hasArbitraryExecution(*instr)) {
         if (!unlinked) {
           return false;
@@ -1140,6 +1151,10 @@ bool optimizeFrame(
   // one.
   if (runs_outside_code && needs_linked_frame) {
     return false;
+  }
+  for (Instr* instr : cell_inits) {
+    instr->unlink();
+    delete instr;
   }
   if (!has_deopt) {
     // Every collected state is owned by a deleted instruction (snapshots own

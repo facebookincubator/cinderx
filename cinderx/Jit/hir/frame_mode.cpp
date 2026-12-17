@@ -80,7 +80,11 @@ std::optional<std::string> rootFrameBlocker(
   if (func.code->co_flags & kCoFlagsAnyGenerator) {
     return "generators and coroutines own their frame";
   }
-  if (numCellvars(func.code) > 0 || numFreevars(func.code) > 0) {
+  // Compiled code keeps cells in registers. A frame that may stay unlinked
+  // only gets its free variables while pending work runs with it linked, and
+  // deopt builds them from metadata.
+  if (!allow_arbitrary_execution &&
+      (numCellvars(func.code) > 0 || numFreevars(func.code) > 0)) {
     return "cell and free variables live in the frame";
   }
   for (const auto& block : func.cfg.blocks) {
