@@ -864,10 +864,9 @@ dummy_func(
         }
 
         inst(CONVERT_PRIMITIVE, (val -- res)) {
-            Py_ssize_t from_type = oparg & 0xFF;
             Py_ssize_t to_type = oparg >> 4;
-            Py_ssize_t extend_sign =
-                (from_type & TYPED_INT_SIGNED) && (to_type & TYPED_INT_SIGNED);
+            // A signed target sign-extends, whatever the source's signedness.
+            Py_ssize_t extend_sign = to_type & TYPED_INT_SIGNED;
             int size = to_type >> 1;
             size_t ival = (size_t)PyLong_AsVoidPtr(val);
 

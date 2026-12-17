@@ -928,10 +928,9 @@ pop_1_error:
         DISPATCH();
       } else if (extop == CONVERT_PRIMITIVE) {
         PyObject* val = PyStackRef_AsPyObjectBorrow(args[0]);
-        Py_ssize_t from_type = extoparg & 0xFF;
         Py_ssize_t to_type = extoparg >> 4;
-        Py_ssize_t extend_sign =
-            (from_type & TYPED_INT_SIGNED) && (to_type & TYPED_INT_SIGNED);
+        // A signed target sign-extends, whatever the source's signedness.
+        Py_ssize_t extend_sign = to_type & TYPED_INT_SIGNED;
         int size = to_type >> 1;
         size_t ival = (size_t)PyLong_AsVoidPtr(val);
 

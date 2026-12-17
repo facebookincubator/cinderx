@@ -306,6 +306,51 @@ class PrimitivesTests(StaticTestBase):
                     f = mod.testfunc
                     self.assertEqual(f(C()), 5)
 
+    def test_convert_unsigned_to_signed_sign_extends(self):
+        # Converting to a signed type truncates and sign-extends, whatever the
+        # source's signedness, so the result stays in the target's range.
+        pairs = [
+            ("uint8", "int8", 255, -1),
+            ("uint16", "int8", 255, -1),
+            ("uint16", "int16", 65535, -1),
+            ("uint32", "int8", 255, -1),
+            ("uint32", "int16", 65535, -1),
+            ("uint32", "int32", 4294967295, -1),
+            ("uint64", "int8", 255, -1),
+            ("uint64", "int16", 65535, -1),
+            ("uint64", "int32", 4294967295, -1),
+            ("uint64", "int64", 18446744073709551615, -1),
+            # Widening to a type that can hold the value is unchanged, and a
+            # value without the target's sign bit set keeps its value.
+            ("uint8", "int16", 255, 255),
+            ("uint8", "int32", 200, 200),
+            ("uint32", "int32", 2147483647, 2147483647),
+        ]
+        for src, dst, value, expected in pairs:
+            with self.subTest(src=src, dst=dst):
+                codestr = f"""
+                    from __static__ import box, int8, int16, int32, int64, uint8, uint16, uint32, uint64
+
+                    def f() -> object:
+                        v: {src} = {value}
+                        return box({dst}(v))
+
+                    class C:
+                        x: {dst}
+
+                        def __init__(self) -> None:
+                            self.x = 0
+
+                    def store_field() -> object:
+                        v: {src} = {value}
+                        c = C()
+                        c.x = {dst}(v)
+                        return box(c.x)
+                """
+                with self.in_module(codestr) as mod:
+                    self.assertEqual(mod.f(), expected)
+                    self.assertEqual(mod.store_field(), expected)
+
     def test_field_sign_ext(self):
         """tests that we do the correct sign extension when loading from a field"""
         for type, val in [

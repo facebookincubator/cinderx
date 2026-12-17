@@ -7660,10 +7660,8 @@
                 DISPATCH();
             } else if (extop == CONVERT_PRIMITIVE) {
                 PyObject* val = PyStackRef_AsPyObjectBorrow(args[0]);
-                Py_ssize_t from_type = extoparg & 0xFF;
                 Py_ssize_t to_type = extoparg >> 4;
-                Py_ssize_t extend_sign =
-                (from_type & TYPED_INT_SIGNED) && (to_type & TYPED_INT_SIGNED);
+                Py_ssize_t extend_sign = to_type & TYPED_INT_SIGNED;
                 int size = to_type >> 1;
                 _PyFrame_SetStackPointer(frame, stack_pointer);
                 _PyFrame_StackPointerValidate(frame);
