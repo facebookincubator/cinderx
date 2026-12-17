@@ -172,6 +172,26 @@ class Python314Bytecodes(cinder_support.CinderXTestCase):
         self.assertEqual(x_prime(1, 2), (1, 2))
         self.assertBytecodeContains(x, "LOAD_FAST_LOAD_FAST")
 
+    @cinder_support.skip_unless_jit("SWAP 1 asserts in debug interpreters")
+    def test_SWAP_1(self):
+        # TorchDynamo emits SWAP 1, which CPython runs as a no-op.
+        def shell(a, b):
+            return a, b
+
+        f = _reassemble_for_jit(
+            [
+                ("RESUME", 0),
+                ("LOAD_FAST", 0),
+                ("LOAD_FAST", 1),
+                ("SWAP", 1),
+                ("BUILD_TUPLE", 2),
+                ("RETURN_VALUE", 0),
+            ],
+            shell,
+        )
+        self.assertEqual(f(1, 2), (1, 2))
+        self.assertBytecodeContains(f, "SWAP", 1)
+
     def test_BINARY_OP_oparg_SUBSCR(self):
         @cinder_support.fail_if_deopt
         @cinder_support.failUnlessJITCompiled

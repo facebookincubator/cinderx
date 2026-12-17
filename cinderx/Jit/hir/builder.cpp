@@ -3334,8 +3334,12 @@ void HIRBuilder::emitCopyFreeVars(TranslationContext& tc, int nfreevars) {
 }
 
 void HIRBuilder::emitSwap(TranslationContext& tc, int item_idx) {
-  JIT_CHECK(
-      item_idx >= 2, "The index ({}) must be greater or equal to 2.", item_idx);
+  JIT_THROW_IF(item_idx <= 0, "SWAP index ({}) must be positive", item_idx);
+  // SWAP 1 is a no-op. CPython only asserts oparg >= 2 in debug builds, and
+  // TorchDynamo emits SWAP 1 when calling resume functions.
+  if (item_idx == 1) {
+    return;
+  }
   Register* item = tc.frame.stack.peek(item_idx);
   Register* top = tc.frame.stack.top();
   tc.frame.stack.topPut(0, item);
