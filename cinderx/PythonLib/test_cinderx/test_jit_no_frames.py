@@ -1,7 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
-# pyre-strict
-
 import contextlib
 import gc
 import platform
@@ -11,10 +9,17 @@ import sysconfig
 import threading
 import types
 import unittest
+import weakref
 from typing import Callable, Iterator
 
 import cinderx.jit
-from cinderx.jit import _get_frame_mode, _has_lightweight_frames, force_compile
+from cinderx.jit import (
+    _get_frame_mode,
+    _has_lightweight_frames,
+    force_compile,
+    force_uncompile,
+    jit_suppress,
+)
 from cinderx.test_support import passUnless, run_in_fresh_process, skip_unless_jit
 
 LAZY_ROOT_SUPPORTED: bool = (
@@ -27,11 +32,29 @@ LAZY_ROOT_SUPPORTED: bool = (
 
 
 def with_no_frames(func: Callable[..., None]) -> Callable[..., None]:
-    return run_in_fresh_process(func, additional_env={"CINDERX_JIT_NO_FRAMES": "1"})
+    return run_in_fresh_process(
+        func,
+        additional_env={
+            "CINDERX_JIT_NO_FRAMES": "1",
+            "CINDERX_JIT_UNLINKED_FRAMES": "0",
+        },
+    )
 
 
 def with_frames(func: Callable[..., None]) -> Callable[..., None]:
-    return run_in_fresh_process(func, additional_env={"CINDERX_JIT_NO_FRAMES": "0"})
+    return run_in_fresh_process(
+        func,
+        additional_env={
+            "CINDERX_JIT_NO_FRAMES": "0",
+            "CINDERX_JIT_UNLINKED_FRAMES": "0",
+        },
+    )
+
+
+def with_unlinked_frames(func: Callable[..., None]) -> Callable[..., None]:
+    return run_in_fresh_process(
+        func, additional_env={"CINDERX_JIT_UNLINKED_FRAMES": "1"}
+    )
 
 
 def identity(a: object, b: object) -> object:
@@ -90,6 +113,71 @@ def caller_name(frame: types.FrameType) -> str:
     caller = frame.f_back
     assert caller is not None
     return caller.f_code.co_name
+
+
+@jit_suppress
+def call_from_interpreter(call: Callable[[], object]) -> object:
+    return call()
+
+
+def raise_value_error() -> None:
+    raise ValueError("raised")
+
+
+jit_suppress(raise_value_error)
+
+
+def calls_raiser(raiser: Callable[[], None]) -> None:
+    # Called through an argument so that it isn't inlined.
+    raiser()
+
+
+def reports_caller() -> str:
+    return sys._getframe(1).f_code.co_name
+
+
+jit_suppress(reports_caller)
+
+
+def calls_reporter(reporter: Callable[[], str]) -> str:
+    return reporter()
+
+
+def calls_then_reads_unbound(arg: object) -> object:
+    len([arg])
+    value: object
+    # pyre-ignore[61]: Deliberately unbound, so reading it deopts.
+    return value  # noqa: F821
+
+
+def calls_globals() -> dict[str, object]:
+    return globals()
+
+
+def imports_missing_module() -> object:
+    # pyre-ignore[21]: Deliberately missing, so the import can't be preloaded.
+    import cinderx_test_module_that_does_not_exist
+
+    return cinderx_test_module_that_does_not_exist
+
+
+class GetFrameOnDel:
+    def __init__(self, box: list[str]) -> None:
+        self.box = box
+
+    def __del__(self) -> None:
+        self.box.append(sys._getframe().f_code.co_name)
+
+
+def holds_getframe_on_del(box: list[str]) -> None:
+    holder = GetFrameOnDel(box)  # noqa: F841  Finalized when this returns.
+
+
+jit_suppress(holds_getframe_on_del)
+
+
+def calls_holder(holder: Callable[[list[str]], None], box: list[str]) -> None:
+    holder(box)
 
 
 def innermost_frame(exc: BaseException) -> types.FrameType:
@@ -175,6 +263,142 @@ class LazyRootFrameTest(unittest.TestCase):
         self.assertEqual(
             (sys.getrefcount(read_unbound), sys.getrefcount(other)), before
         )
+
+
+@skip_unless_jit("Tests JIT frame management")
+@passUnless(LAZY_ROOT_SUPPORTED, "Lazy root frames are not supported here")
+class UnlinkedRootFrameTest(unittest.TestCase):
+    def compile(self, func: Callable[..., object]) -> None:
+        self.assertTrue(force_compile(func))
+
+    @with_unlinked_frames
+    def test_function_with_call_skips_frame(self) -> None:
+        self.compile(calls_len)
+        self.assertEqual(_get_frame_mode(calls_len), "lazy_root")
+        self.assertEqual(calls_len([1, 2]), 2)
+
+    @with_unlinked_frames
+    def test_function_without_calls_skips_frame(self) -> None:
+        self.compile(identity)
+        self.assertEqual(_get_frame_mode(identity), "lazy_root")
+
+    @with_unlinked_frames
+    def test_exception_from_callee_has_complete_traceback(self) -> None:
+        # The exception deopts the function, which builds its frame from
+        # metadata, so the traceback includes it at the line of the call.
+        self.compile(calls_raiser)
+        self.assertEqual(_get_frame_mode(calls_raiser), "lazy_root")
+        try:
+            call_from_interpreter(lambda: calls_raiser(raise_value_error))
+        except ValueError as exc:
+            tb = exc.__traceback__
+        else:
+            self.fail("expected ValueError")
+        names = []
+        frame = None
+        while tb is not None:
+            names.append(tb.tb_frame.f_code.co_name)
+            if tb.tb_frame.f_code is calls_raiser.__code__:
+                frame = tb.tb_frame
+                # The call, after the def and a comment.
+                self.assertEqual(tb.tb_lineno, calls_raiser.__code__.co_firstlineno + 2)
+            tb = tb.tb_next
+        self.assertEqual(names[-3:], ["<lambda>", "calls_raiser", "raise_value_error"])
+        assert frame is not None
+        self.assertIs(frame.f_globals, globals())
+        self.assertEqual(caller_name(frame), "<lambda>")
+
+    @with_unlinked_frames
+    def test_deopt_after_call_links_to_caller(self) -> None:
+        self.compile(calls_then_reads_unbound)
+        self.assertEqual(_get_frame_mode(calls_then_reads_unbound), "lazy_root")
+        try:
+            call_from_interpreter(lambda: calls_then_reads_unbound(1))
+        except UnboundLocalError as exc:
+            frame = innermost_frame(exc)
+        else:
+            self.fail("expected UnboundLocalError")
+        self.assertIs(frame.f_code, calls_then_reads_unbound.__code__)
+        self.assertEqual(frame.f_locals, {"arg": 1})
+        self.assertEqual(caller_name(frame), "<lambda>")
+
+    @with_unlinked_frames
+    def test_callee_sees_callers_frame(self) -> None:
+        # The trade-off this option makes: code that the function calls sees
+        # the function's caller as the current frame.
+        self.compile(calls_reporter)
+        self.assertEqual(_get_frame_mode(calls_reporter), "lazy_root")
+        self.assertEqual(
+            call_from_interpreter(lambda: calls_reporter(reports_caller)), "<lambda>"
+        )
+
+    @with_no_frames
+    def test_callee_sees_function_frame_without_option(self) -> None:
+        self.compile(calls_reporter)
+        self.assertEqual(_get_frame_mode(calls_reporter), "framed")
+        self.assertEqual(calls_reporter(reports_caller), "calls_reporter")
+
+    @with_unlinked_frames
+    def test_getframe_skips_entry_frame(self) -> None:
+        # The interpreted function runs under an interpreter entry frame,
+        # because compiled code called it. When it returns, its locals are
+        # cleared while that entry frame is current, which runs a finalizer
+        # that doesn't link its own frame. sys._getframe() has to skip the
+        # entry frame rather than make a frame object of it.
+        self.compile(GetFrameOnDel.__del__)
+        self.compile(calls_holder)
+        self.assertEqual(_get_frame_mode(GetFrameOnDel.__del__), "lazy_root")
+        box: list[str] = []
+        calls_holder(holds_getframe_on_del, box)
+        self.assertEqual(len(box), 1)
+        self.assertIsInstance(box[0], str)
+
+    @with_unlinked_frames
+    def test_frame_reading_builtin_keeps_frame(self) -> None:
+        self.compile(calls_globals)
+        self.assertEqual(_get_frame_mode(calls_globals), "framed")
+        self.assertIs(call_from_interpreter(calls_globals), globals())
+
+    @with_unlinked_frames
+    def test_import_keeps_frame(self) -> None:
+        self.compile(imports_missing_module)
+        self.assertEqual(_get_frame_mode(imports_missing_module), "framed")
+        with self.assertRaises(ModuleNotFoundError):
+            imports_missing_module()
+
+    @with_unlinked_frames
+    def test_code_kept_while_suspended_in_call(self) -> None:
+        # The compiled code of `outer` keeps the function it inlined alive.
+        # While `outer` is suspended in a call, the callee releases that code
+        # and drops every other reference to the inlined function, then runs
+        # the cleanup that frees released code no frame is running. `outer`
+        # isn't on the frame chain, so its code, and with it the inlined
+        # function, has to be kept for `outer` to return into.
+        ns: dict[str, object] = {}
+        exec(
+            "def helper(n):\n"
+            "    return n\n"
+            "def outer(observe, n):\n"
+            "    x = helper(n)\n"
+            "    return observe(outer) + x\n",
+            ns,
+        )
+        outer = ns["outer"]
+        assert callable(outer)
+        helper_ref = weakref.ref(ns["helper"])
+        self.compile(outer)
+        self.assertEqual(_get_frame_mode(outer), "lazy_root")
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(outer), 1)
+
+        @jit_suppress
+        def observe(func: Callable[..., object]) -> int:
+            force_uncompile(func)
+            del ns["helper"]
+            gc.collect()
+            return 100 if helper_ref() is not None else 0
+
+        self.assertEqual(outer(observe, 1), 101)
+        self.assertFalse(cinderx.jit.is_jit_compiled(outer))
 
 
 @skip_unless_jit("Tests JIT frame management")

@@ -613,6 +613,19 @@ FlagProcessor initFlagProcessor() {
       "functions");
 
   flag_processor.addOption(
+      "cinderx-jit-unlinked-frames",
+      "CINDERX_JIT_UNLINKED_FRAMES",
+      getMutableConfig().unlinked_frames,
+      "Like cinderx-jit-no-frames, but also skip setting up the root Python "
+      "frame in compiled functions that call other code, except generators, "
+      "coroutines and functions that need their frame. This breaks frame "
+      "introspection: sys._getframe(), tracebacks printed from inside a "
+      "call, profilers, debuggers and monitoring see the caller's frame in "
+      "place of such a function's, and so do globals(), locals(), vars(), "
+      "dir(), eval() and exec() unless the function names them directly. "
+      "Exceptions still get complete tracebacks");
+
+  flag_processor.addOption(
       "cinderx-jit-hinted-code-allocation",
       "CINDERX_JIT_HINTED_CODE_ALLOCATION",
       getMutableConfig().mem.hinted_code_allocation,
@@ -2246,6 +2259,46 @@ Ref<> makeInstrumentedSysFunction(PyMethodDef& def, BorrowedRef<> original) {
   return Ref<>::steal(PyCFunction_NewEx(&def, original, module));
 }
 
+// sys._getframe() with JitConfig::unlinked_frames. At depth 0, CPython's
+// version returns the current frame without skipping incomplete frames,
+// because the caller always has a frame of its own. A caller that doesn't link
+// its root frame can run while the current frame is an interpreter entry frame,
+// which can't become a frame object. Start from the first complete frame
+// instead, and raise the error CPython raises for a stack that isn't deep
+// enough if there isn't one.
+PyObject* getframeSkippingIncomplete(
+    PyObject* original,
+    PyObject* const* args,
+    Py_ssize_t nargs) {
+#if PY_VERSION_HEX >= 0x030E0000
+  PyThreadState* tstate = PyThreadState_Get();
+  _PyInterpreterFrame* current = currentFrame(tstate);
+  _PyInterpreterFrame* complete = _PyFrame_GetFirstComplete(current);
+  if (complete == current) {
+    return PyObject_Vectorcall(original, args, nargs, nullptr);
+  }
+  if (complete == nullptr) {
+    PyErr_SetString(PyExc_ValueError, "call stack is not deep enough");
+    return nullptr;
+  }
+  // The skipped frames stay linked below `complete`, and anything the call
+  // runs (audit hooks) returns before they are made current again.
+  setCurrentFrame(tstate, complete);
+  PyObject* result = PyObject_Vectorcall(original, args, nargs, nullptr);
+  setCurrentFrame(tstate, current);
+  return result;
+#else
+  return PyObject_Vectorcall(original, args, nargs, nullptr);
+#endif
+}
+
+PyMethodDef getframe_skipping_incomplete_def = {
+    "_getframe",
+    reinterpret_cast<PyCFunction>(
+        reinterpret_cast<void (*)(void)>(getframeSkippingIncomplete)),
+    METH_FASTCALL,
+    nullptr};
+
 PyMethodDef instrumented_sys_monitoring_register_callback_def = {
     "register_callback",
     reinterpret_cast<PyCFunction>(
@@ -3812,6 +3865,27 @@ void patchSysMonitoringFunctions(ModuleState& mod_state) {
   }
 }
 
+// Replace sys._getframe with getframeSkippingIncomplete().
+void patchSysGetframe() {
+  Ref<> sys = Ref<>::steal(PyImport_ImportModule("sys"));
+  if (sys == nullptr) {
+    PyErr_Clear();
+    return;
+  }
+  Ref<> original = Ref<>::steal(PyObject_GetAttrString(sys, "_getframe"));
+  if (original == nullptr) {
+    PyErr_Clear();
+    return;
+  }
+  Ref<> patched =
+      makeInstrumentedSysFunction(getframe_skipping_incomplete_def, original);
+  if (patched == nullptr ||
+      PyObject_SetAttrString(sys, "_getframe", patched) < 0) {
+    JIT_LOG("Failed to patch sys._getframe");
+    PyErr_Clear();
+  }
+}
+
 // Patch sys.setprofile and sys.settrace to intercept profiler/debugger
 // attachment.
 void patchSysSetProfileAndSetTrace(ModuleState& mod_state) {
@@ -5248,6 +5322,9 @@ int initialize(BorrowedRef<> cinderx_module) {
   if (getConfig().support_instrumentation) {
     patchSysMonitoringFunctions(*mod_state);
     patchSysSetProfileAndSetTrace(*mod_state);
+  }
+  if (getConfig().unlinked_frames) {
+    patchSysGetframe();
   }
 
   // Set up perf event writers.

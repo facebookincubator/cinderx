@@ -18,9 +18,8 @@ class LazyRootFrameBlockerTest : public RuntimeTest {
  protected:
   // Compile `test` from `src` through the full optimization pipeline and
   // report what, if anything, keeps it from skipping root frame setup.
-  std::optional<std::string> blockerFor(
-      const char* src,
-      int expected_inlined = 0) {
+  std::optional<std::string>
+  blockerFor(const char* src, int expected_inlined = 0, bool unlinked = false) {
     std::unique_ptr<Function> irfunc;
     CompileToHIR(src, "test", irfunc);
     if (irfunc == nullptr) {
@@ -30,7 +29,14 @@ class LazyRootFrameBlockerTest : public RuntimeTest {
     Compiler::runPasses(*irfunc, PassConfig::kAll);
     EXPECT_EQ(
         irfunc->inline_function_stats.num_inlined_functions, expected_inlined);
-    return lazyRootFrameBlocker(*irfunc);
+    return unlinked ? unlinkedRootFrameBlocker(*irfunc)
+                    : lazyRootFrameBlocker(*irfunc);
+  }
+
+  std::optional<std::string> unlinkedBlockerFor(
+      const char* src,
+      int expected_inlined = 0) {
+    return blockerFor(src, expected_inlined, /*unlinked=*/true);
   }
 };
 
@@ -108,6 +114,91 @@ def test(a):
   return a
 )";
   EXPECT_EQ(blockerFor(src), std::nullopt);
+}
+
+TEST_F(LazyRootFrameBlockerTest, UnlinkedAllowsCall) {
+  const char* src = R"(
+def test(a):
+  return len(a)
+)";
+  EXPECT_EQ(unlinkedBlockerFor(src), std::nullopt);
+}
+
+TEST_F(LazyRootFrameBlockerTest, UnlinkedAllowsAttributeAccess) {
+  const char* src = R"(
+def test(a):
+  a.x = a.y
+  return a.method()
+)";
+  EXPECT_EQ(unlinkedBlockerFor(src), std::nullopt);
+}
+
+TEST_F(LazyRootFrameBlockerTest, UnlinkedPreloadedImportNeedsNoFrame) {
+  // A module that's already imported when the function is compiled is loaded
+  // from sys.modules, without running the import machinery.
+  const char* src = R"(
+def test():
+  import sys
+  return sys
+)";
+  EXPECT_EQ(unlinkedBlockerFor(src), std::nullopt);
+}
+
+TEST_F(LazyRootFrameBlockerTest, UnlinkedImportNeedsFrame) {
+  const char* src = R"(
+def test():
+  import cinderx_test_module_that_does_not_exist
+  return cinderx_test_module_that_does_not_exist
+)";
+  auto blocker = unlinkedBlockerFor(src);
+  ASSERT_TRUE(blocker.has_value());
+  EXPECT_NE(blocker->find("imports"), std::string::npos) << *blocker;
+}
+
+TEST_F(LazyRootFrameBlockerTest, UnlinkedFrameReadingBuiltinNeedsFrame) {
+  const char* src = R"(
+def test():
+  return globals()
+)";
+  auto blocker = unlinkedBlockerFor(src);
+  ASSERT_TRUE(blocker.has_value());
+  EXPECT_NE(blocker->find("globals()"), std::string::npos) << *blocker;
+}
+
+TEST_F(
+    LazyRootFrameBlockerTest,
+    UnlinkedUncalledFrameReadingBuiltinNeedsNoFrame) {
+  // Nothing outside the body runs, so the builtin can't be called while the
+  // frame is unlinked, as without unlinked frames.
+  const char* src = R"(
+def test():
+  return globals
+)";
+  EXPECT_EQ(blockerFor(src), std::nullopt);
+  EXPECT_EQ(unlinkedBlockerFor(src), std::nullopt);
+}
+
+TEST_F(LazyRootFrameBlockerTest, UnlinkedInlinedCalleeWithCallNeedsFrame) {
+  const char* src = R"(
+def callee(a):
+  return len(a)
+
+def test(a):
+  return callee(a)
+)";
+  auto blocker = unlinkedBlockerFor(src, 1);
+  ASSERT_TRUE(blocker.has_value());
+  EXPECT_NE(blocker->find("inlined"), std::string::npos) << *blocker;
+}
+
+TEST_F(LazyRootFrameBlockerTest, UnlinkedGeneratorNeedsFrame) {
+  const char* src = R"(
+def test(a):
+  yield len(a)
+)";
+  auto blocker = unlinkedBlockerFor(src);
+  ASSERT_TRUE(blocker.has_value());
+  EXPECT_NE(blocker->find("generators"), std::string::npos) << *blocker;
 }
 
 } // namespace cinderx

@@ -25,8 +25,19 @@ inline constexpr bool kLazyRootFramesSupported = CINDER_LAZY_ROOT_FRAMES;
 // inspects the final HIR, including refcount operations.
 std::optional<std::string> lazyRootFrameBlocker(const Function& func);
 
+// Like lazyRootFrameBlocker(), but allows code outside the compiled body to
+// run while the root frame is unlinked, at the cost of that code seeing the
+// caller's frame (see JitConfig::unlinked_frames). Returns nullopt whenever
+// lazyRootFrameBlocker() does. Otherwise still explains why `func` must link
+// its frame if it, or a runtime helper it calls, needs to find its own frame
+// through the thread state, or if it loads a builtin that reads the frame of
+// its caller (globals(), locals(), vars(), dir(), eval() or exec()) by name.
+// Such a builtin reached any other way, such as through an alias or the
+// builtins module, sees the caller's frame.
+std::optional<std::string> unlinkedRootFrameBlocker(const Function& func);
+
 // Choose the frame mode to compile `func` with, from the JIT config and
-// lazyRootFrameBlocker().
+// lazyRootFrameBlocker() or unlinkedRootFrameBlocker().
 FrameMode selectFrameMode(const Function& func);
 
 } // namespace cinderx::jit::hir

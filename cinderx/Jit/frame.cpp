@@ -890,6 +890,23 @@ void retainActiveDeferredData(
     ts = PyThreadState_Next(ts);
   }
 
+  // With unlinked frames, a function compiled without linking its root frame
+  // can be suspended in a call that isn't on the frame chain, so there's no
+  // way to tell whether its code is still running. Keep it. Finalization is
+  // the exception: nothing drains these entries afterwards, and keeping them
+  // would keep the JIT alive forever.
+  if (getConfig().unlinked_frames && !Py_IsFinalizing()) {
+    for (auto it = pending.begin(); it != pending.end();) {
+      CodeRuntime* runtime = it->second->runtime;
+      if (runtime != nullptr && runtime->frameMode() == FrameMode::kLazyRoot) {
+        auto unlinked = it++;
+        still_active.insert(pending.extract(unlinked));
+      } else {
+        ++it;
+      }
+    }
+  }
+
   // With the world stopped and the final to-be-freed set known, revert live
   // callers of any stale JIT-to-JIT callee back to the link trampoline (in
   // O(callers) via the reverse index) and detach every freed blob from that

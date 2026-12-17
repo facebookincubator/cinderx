@@ -202,13 +202,15 @@ enum class FrameMode : uint8_t {
   // state, and the epilogue unlinks it.
   kFramed,
   // The root frame is left uninitialized and unlinked while the body runs.
-  // Only used for functions whose compiled body runs no outside code except
-  // pending work (signal handlers, finalizers, GIL handoffs), which runs with
-  // the root frame linked. Deopt builds the frame from metadata. Profilers
-  // that sample the frame chain from outside the process don't see these
-  // functions, and charge their time to the caller. Neither does C code that
-  // reads the current frame, such as tracemalloc when it records an
-  // allocation.
+  // Pending work (signal handlers, finalizers, GIL handoffs) runs with the
+  // root frame linked. By default this is only used for functions whose
+  // compiled body runs no other outside code. With
+  // JitConfig::unlinked_frames it is also used for functions that call
+  // outside code, which then sees the caller's frame in place of theirs.
+  // Deopt builds the frame from metadata. Profilers that sample the frame
+  // chain from outside the process don't see these functions, and charge
+  // their time to the caller. Neither does C code that reads the current
+  // frame, such as tracemalloc when it records an allocation.
   kLazyRoot,
 };
 
@@ -256,6 +258,15 @@ struct Config {
   // Compile functions with FrameMode::kLazyRoot where it is safe and the
   // build supports it.
   bool no_frames{false};
+
+  // Also compile functions that can run arbitrary code with
+  // FrameMode::kLazyRoot. Code that runs while such a function is active,
+  // including tools that walk the frame chain, sees its caller's frame instead
+  // of its own, so this trades frame introspection for speed. Functions that
+  // name a builtin that reads its caller's frame, such as globals(), keep
+  // their frame; the builtin reached any other way sees the caller's frame
+  // too. Implies no_frames.
+  bool unlinked_frames{false};
 
   // Add RefineType instructions for Static Python values before they get
   // typechecked.  Enabled by default as HIR doesn't pass through Static Python
