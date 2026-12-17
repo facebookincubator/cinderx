@@ -36,6 +36,8 @@ TEST(LIRDeadCodeEliminationTest, TestEliminateMov) {
   entry->addSuccessor(false_block);
 
   Instruction* live = allocateLoadImmediate(entry, 1);
+  Instruction* false_value = allocateLoadImmediate(entry, 3);
+  allocateLoadImmediate(entry, 2); /* should be eliminated */
   Instruction* branch = entry->allocateInstr(
       Opcode::kCondBranch,
       nullptr,
@@ -43,17 +45,18 @@ TEST(LIRDeadCodeEliminationTest, TestEliminateMov) {
       Lbl{true_block},
       Lbl{false_block});
 
-  allocateLoadImmediate(entry, 2); /* should be eliminated */
-
   Instruction* returned_value = true_block->allocateInstr(
       Opcode::kMove, nullptr, OutVReg{}, MemImm{reinterpret_cast<void*>(0x5)});
-  Instruction* ret =
+  Instruction* true_ret =
       true_block->allocateInstr(Opcode::kReturn, nullptr, VReg{returned_value});
+  Instruction* false_ret =
+      false_block->allocateInstr(Opcode::kReturn, nullptr, VReg{false_value});
 
   eliminateDeadCode(&function);
 
-  expectInstructions(entry, {live, branch});
-  expectInstructions(true_block, {returned_value, ret});
+  expectInstructions(entry, {live, false_value, branch});
+  expectInstructions(true_block, {returned_value, true_ret});
+  expectInstructions(false_block, {false_ret});
 }
 
 TEST(LIRDeadCodeEliminationTest, TestLocalBaseForIndirectNotEliminated) {
