@@ -12,6 +12,7 @@
 #include "cinderx/Jit/hir/builder.h"
 #include "cinderx/Jit/hir/clean_cfg.h"
 #include "cinderx/Jit/hir/copy_propagation.h"
+#include "cinderx/Jit/hir/frame_mode.h"
 #include "cinderx/Jit/hir/instr_effects.h"
 #include "cinderx/Jit/hir/preload.h"
 #include "cinderx/Jit/jit_rt.h"
@@ -1048,11 +1049,14 @@ InlinedRegions collectInlinedRegions(Function& irfunc) {
 
 // Optimize the frame management. If the function is simple enough we can
 // just remove it. If the function can deopt then we will lazily create the
-// frame. If we have arbitrary code execution we need to setup the frame.
+// frame. If we have arbitrary code execution we need to setup the frame,
+// unless frames may stay unlinked while other code runs, in which case only
+// code that finds its own frame through the thread state needs it.
 bool optimizeFrame(
     EndInlinedFunction* end,
     const std::unordered_set<const BeginInlinedFunction*>& ended) {
   BeginInlinedFunction* begin = end->matchingBegin();
+  bool unlinked = unlinkedFramesEnabled();
   if (ownsCells(begin->code())) {
     return false;
   }
@@ -1061,6 +1065,8 @@ bool optimizeFrame(
   std::vector<Instr*> to_delete{begin, end};
   bool has_deopt = false;
   bool saw_periodic_tasks = false;
+  bool runs_outside_code = false;
+  bool needs_linked_frame = false;
   std::vector<FrameState*> states;
   // Scan the whole inlined region, not just a single block: the callee's
   // entry eval-breaker check lives in its own block, so same-block scanning
@@ -1114,7 +1120,13 @@ bool optimizeFrame(
         continue;
       }
       if (hasArbitraryExecution(*instr)) {
-        return false;
+        if (!unlinked) {
+          return false;
+        }
+        runs_outside_code = true;
+      }
+      if (unlinked && unlinkedInstrBlocker(*instr).has_value()) {
+        needs_linked_frame = true;
       }
       // Deopts are okay, we'll just need to lazily materialize the frame
       // if we deopt.
@@ -1123,6 +1135,11 @@ bool optimizeFrame(
         states.push_back(db->frameState());
       }
     }
+  }
+  // Without outside code, nothing can find another frame in place of this
+  // one.
+  if (runs_outside_code && needs_linked_frame) {
+    return false;
   }
   if (!has_deopt) {
     // Every collected state is owned by a deleted instruction (snapshots own

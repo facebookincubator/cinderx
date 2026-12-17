@@ -154,6 +154,32 @@ def calls_globals() -> dict[str, object]:
     return globals()
 
 
+def forwards_call(call: Callable[[], object]) -> object:
+    return call()
+
+
+def calls_forwarder(call: Callable[[], object]) -> object:
+    return forwards_call(call)
+
+
+def returns_globals_builtin() -> object:
+    return globals
+
+
+def calls_returns_globals_builtin() -> object:
+    return returns_globals_builtin()
+
+
+def calls_then_adds(call: Callable[[], object], x: object) -> object:
+    call()
+    return x + 1  # pyre-ignore[58]: Deliberately raises for some arguments.
+
+
+def calls_adder(call: Callable[[], object], x: object) -> object:
+    y = x
+    return calls_then_adds(call, y)
+
+
 def imports_missing_module() -> object:
     # pyre-ignore[21]: Deliberately missing, so the import can't be preloaded.
     import cinderx_test_module_that_does_not_exist
@@ -365,6 +391,100 @@ class UnlinkedRootFrameTest(unittest.TestCase):
         self.assertEqual(_get_frame_mode(imports_missing_module), "framed")
         with self.assertRaises(ModuleNotFoundError):
             imports_missing_module()
+
+    @with_unlinked_frames
+    def test_inlined_callee_with_call_skips_frames(self) -> None:
+        # The inlined function's frame is built only if the function deopts,
+        # so code it calls sees the root function's caller as well.
+        self.compile(calls_forwarder)
+        self.assertEqual(_get_frame_mode(calls_forwarder), "lazy_root")
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(calls_forwarder), 1)
+        self.assertEqual(
+            call_from_interpreter(lambda: calls_forwarder(reports_caller)), "<lambda>"
+        )
+
+    @with_frames
+    def test_inlined_callee_with_call_keeps_frame_without_option(self) -> None:
+        self.compile(calls_forwarder)
+        self.assertEqual(_get_frame_mode(calls_forwarder), "framed")
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(calls_forwarder), 1)
+        self.assertEqual(calls_forwarder(reports_caller), "forwards_call")
+
+    @with_unlinked_frames
+    def test_exception_through_inlined_callee_has_complete_traceback(self) -> None:
+        self.compile(calls_forwarder)
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(calls_forwarder), 1)
+        try:
+            call_from_interpreter(lambda: calls_forwarder(raise_value_error))
+        except ValueError as exc:
+            tb = exc.__traceback__
+        else:
+            self.fail("expected ValueError")
+        names = []
+        frames = {}
+        while tb is not None:
+            names.append(tb.tb_frame.f_code.co_name)
+            frames[tb.tb_frame.f_code.co_name] = tb.tb_frame
+            tb = tb.tb_next
+        self.assertEqual(
+            names[-4:],
+            ["<lambda>", "calls_forwarder", "forwards_call", "raise_value_error"],
+        )
+        self.assertEqual(caller_name(frames["forwards_call"]), "calls_forwarder")
+        self.assertEqual(caller_name(frames["calls_forwarder"]), "<lambda>")
+
+    @with_unlinked_frames
+    def test_deopt_after_call_in_inlined_callee(self) -> None:
+        self.compile(calls_adder)
+        self.assertEqual(_get_frame_mode(calls_adder), "lazy_root")
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(calls_adder), 1)
+        self.assertEqual(calls_adder(lambda: None, 1), 2)
+
+        def call() -> None:
+            pass
+
+        try:
+            call_from_interpreter(lambda: calls_adder(call, "s"))
+        except TypeError as exc:
+            frame = innermost_frame(exc)
+        else:
+            self.fail("expected TypeError")
+        self.assertIs(frame.f_code, calls_then_adds.__code__)
+        self.assertEqual(frame.f_locals, {"call": call, "x": "s"})
+        caller = frame.f_back
+        assert caller is not None
+        self.assertIs(caller.f_code, calls_adder.__code__)
+        self.assertEqual(caller.f_locals, {"call": call, "x": "s", "y": "s"})
+        self.assertEqual(caller_name(caller), "<lambda>")
+
+    @with_unlinked_frames
+    def test_inlined_frame_reading_builtin_keeps_frames(self) -> None:
+        # globals() in the inlined function has to find that function's frame,
+        # not its caller's, which has different globals.
+        callee_ns: dict[str, object] = {"owner": "callee"}
+        exec("def callee():\n    return globals()\n", callee_ns)
+        caller_ns: dict[str, object] = {
+            "owner": "caller",
+            "callee": callee_ns["callee"],
+        }
+        exec("def caller():\n    return callee()['owner']\n", caller_ns)
+        caller = caller_ns["caller"]
+        assert callable(caller)
+        self.compile(caller)
+        self.assertEqual(_get_frame_mode(caller), "framed")
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(caller), 1)
+        self.assertEqual(caller(), "callee")
+
+    @with_unlinked_frames
+    def test_inlined_uncalled_frame_reading_builtin_skips_frames(self) -> None:
+        # No outside code runs while either function is active, so nothing can
+        # call the builtin with their frames missing, as without the option.
+        self.compile(calls_returns_globals_builtin)
+        self.assertEqual(_get_frame_mode(calls_returns_globals_builtin), "lazy_root")
+        self.assertEqual(
+            cinderx.jit.get_num_inlined_functions(calls_returns_globals_builtin), 1
+        )
+        self.assertIs(calls_returns_globals_builtin(), globals)
 
     @with_unlinked_frames
     def test_code_kept_while_suspended_in_call(self) -> None:

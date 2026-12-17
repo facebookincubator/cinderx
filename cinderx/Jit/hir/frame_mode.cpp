@@ -32,44 +32,6 @@ bool isFrameReadingBuiltinName(BorrowedRef<> name) {
   return false;
 }
 
-// Explain why a function whose root frame stays unlinked while code outside
-// its body runs can't contain `instr`.
-std::optional<std::string> unlinkedInstrBlocker(const Instr& instr) {
-  switch (instr.opcode()) {
-    case Opcode::kImportName:
-    case Opcode::kEagerImportName:
-    case Opcode::kImportFrom:
-      return "imports read globals through the current frame";
-    case Opcode::kCallStaticRetVoid:
-      if (static_cast<const CallStaticRetVoid&>(instr).name() ==
-          "checkRecompile") {
-        return "recompile checks find their compilation through the current "
-               "frame";
-      }
-      return std::nullopt;
-    case Opcode::kLoadGlobal: {
-      auto name = static_cast<const LoadGlobal&>(instr).name();
-      if (isFrameReadingBuiltinName(name)) {
-        return fmt::format(
-            "{}() reads the current frame", PyUnicode_AsUTF8(name));
-      }
-      return std::nullopt;
-    }
-    case Opcode::kLoadGlobalCached: {
-      const auto& load = static_cast<const LoadGlobalCached&>(instr);
-      BorrowedRef<> name =
-          PyTuple_GET_ITEM(load.code()->co_names, load.nameIdx());
-      if (isFrameReadingBuiltinName(name)) {
-        return fmt::format(
-            "{}() reads the current frame", PyUnicode_AsUTF8(name));
-      }
-      return std::nullopt;
-    }
-    default:
-      return std::nullopt;
-  }
-}
-
 std::optional<std::string> instrBlocker(
     const Instr& instr,
     bool allow_arbitrary_execution) {
@@ -132,6 +94,42 @@ std::optional<std::string> rootFrameBlocker(
 }
 
 } // namespace
+
+std::optional<std::string> unlinkedInstrBlocker(const Instr& instr) {
+  switch (instr.opcode()) {
+    case Opcode::kImportName:
+    case Opcode::kEagerImportName:
+    case Opcode::kImportFrom:
+      return "imports read globals through the current frame";
+    case Opcode::kCallStaticRetVoid:
+      if (static_cast<const CallStaticRetVoid&>(instr).name() ==
+          "checkRecompile") {
+        return "recompile checks find their compilation through the current "
+               "frame";
+      }
+      return std::nullopt;
+    case Opcode::kLoadGlobal: {
+      auto name = static_cast<const LoadGlobal&>(instr).name();
+      if (isFrameReadingBuiltinName(name)) {
+        return fmt::format(
+            "{}() reads the current frame", PyUnicode_AsUTF8(name));
+      }
+      return std::nullopt;
+    }
+    case Opcode::kLoadGlobalCached: {
+      const auto& load = static_cast<const LoadGlobalCached&>(instr);
+      BorrowedRef<> name =
+          PyTuple_GET_ITEM(load.code()->co_names, load.nameIdx());
+      if (isFrameReadingBuiltinName(name)) {
+        return fmt::format(
+            "{}() reads the current frame", PyUnicode_AsUTF8(name));
+      }
+      return std::nullopt;
+    }
+    default:
+      return std::nullopt;
+  }
+}
 
 std::optional<std::string> lazyRootFrameBlocker(const Function& func) {
   return rootFrameBlocker(func, /*allow_arbitrary_execution=*/false);

@@ -14,6 +14,12 @@ namespace cinderx::jit::hir {
 // Whether this build can compile functions with FrameMode::kLazyRoot.
 inline constexpr bool kLazyRootFramesSupported = CINDER_LAZY_ROOT_FRAMES;
 
+// Whether frames may stay unlinked while code outside the compiled body runs
+// (see JitConfig::unlinked_frames).
+inline bool unlinkedFramesEnabled() {
+  return kLazyRootFramesSupported && getConfig().unlinked_frames;
+}
+
 // Explain why `func` must set up its root interpreter frame on entry, or
 // return nullopt if it could leave the frame uninitialized and unlinked while
 // its body runs.
@@ -29,12 +35,19 @@ std::optional<std::string> lazyRootFrameBlocker(const Function& func);
 // run while the root frame is unlinked, at the cost of that code seeing the
 // caller's frame (see JitConfig::unlinked_frames). Returns nullopt whenever
 // lazyRootFrameBlocker() does. Otherwise still explains why `func` must link
-// its frame if it, or a runtime helper it calls, needs to find its own frame
-// through the thread state, or if it loads a builtin that reads the frame of
-// its caller (globals(), locals(), vars(), dir(), eval() or exec()) by name.
-// Such a builtin reached any other way, such as through an alias or the
-// builtins module, sees the caller's frame.
+// its frame if an instruction in it needs the frame (see
+// unlinkedInstrBlocker()).
 std::optional<std::string> unlinkedRootFrameBlocker(const Function& func);
+
+// Explain why the frame that `instr` runs in must be linked even when code
+// outside the compiled body may see the caller's frame instead (see
+// JitConfig::unlinked_frames), or return nullopt if it needn't be. It must be
+// linked if `instr`, or a runtime helper it calls, finds its own frame through
+// the thread state, or if `instr` loads a builtin that reads the frame of its
+// caller (globals(), locals(), vars(), dir(), eval() or exec()) by name. Such a
+// builtin reached any other way, such as through an alias or the builtins
+// module, sees the caller's frame.
+std::optional<std::string> unlinkedInstrBlocker(const Instr& instr);
 
 // Choose the frame mode to compile `func` with, from the JIT config and
 // lazyRootFrameBlocker() or unlinkedRootFrameBlocker().
