@@ -35,6 +35,9 @@
 #include "cinderx/StaticPython/static_array.h"
 
 #include "cinderx/Jit/generators_rt.h"
+#include "cinderx/Interpreter/getattr.h"
+
+#define PyObject_GetAttr _Cix_GetAttr
 
 #undef EXTRA_CASES
 

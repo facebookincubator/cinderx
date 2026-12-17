@@ -17,6 +17,7 @@
 #include "cinderx/Common/py-portability.h"
 #include "cinderx/Common/type.h"
 #include "cinderx/Common/util.h"
+#include "cinderx/Interpreter/getattr.h"
 #include "cinderx/Jit/hir/hir.h"
 #include "cinderx/Jit/threaded_compile.h"
 #include "cinderx/StaticPython/strictmoduleobject.h"
@@ -28,6 +29,8 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+
+#define PyObject_GetAttr _Cix_GetAttr
 
 namespace cinderx::jit {
 

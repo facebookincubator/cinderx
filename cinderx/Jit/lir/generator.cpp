@@ -30,6 +30,7 @@ extern "C" {
 #include "cinderx/Common/long.h"
 #include "cinderx/Common/py-portability.h"
 #include "cinderx/Common/util.h"
+#include "cinderx/Interpreter/getattr.h"
 #include "cinderx/Interpreter/iter_helpers.h"
 #include "cinderx/Jit/codegen/arch.h"
 #include "cinderx/Jit/codegen/environ.h"
@@ -59,6 +60,8 @@ extern "C" {
 #include <bit>
 #include <functional>
 #include <sstream>
+
+#define PyObject_GetAttr _Cix_GetAttr
 
 // XXX: this file needs to be revisited when we optimize HIR-to-LIR translation
 // in codegen.cpp/h. Currently, this file is almost an identical copy from

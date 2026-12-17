@@ -11,6 +11,7 @@
 #include "cinderx/Common/property.h"
 #include "cinderx/Common/py-portability.h"
 #include "cinderx/Common/type.h"
+#include "cinderx/Interpreter/getattr.h"
 #include "cinderx/Jit/context.h"
 #include "cinderx/Jit/hir/analysis.h"
 #include "cinderx/Jit/hir/clean_cfg.h"
@@ -28,6 +29,8 @@
 #include <optional>
 #include <type_traits>
 #include <vector>
+
+#define PyObject_GetAttr _Cix_GetAttr
 
 namespace cinderx::jit::hir {
 

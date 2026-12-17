@@ -12,6 +12,9 @@
 #define NEED_OPCODE_NAMES
 #define NEED_OPCODE_TABLES
 #include "cinderx/Interpreter/cinder_opcode.h"
+#include "cinderx/Interpreter/getattr.h"
+
+#define PyObject_GetAttr _Cix_GetAttr
 
 #include "cinderx/Interpreter/3.12/Includes/ceval.c"
 #include "cinderx/StaticPython/classloader.h"

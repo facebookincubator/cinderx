@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "cinderx/Common/ref.h"
+#include "cinderx/Interpreter/getattr.h"
 #include "cinderx/Jit/code_runtime.h"
 #include "cinderx/Jit/codegen/arch.h"
 #include "cinderx/Jit/codegen/environ.h"
@@ -2232,12 +2233,12 @@ def func():
 
   auto lir_func = getLIRFunction(pyfunc.get());
 
-  auto slow_addr = reinterpret_cast<uint64_t>(PyObject_GetAttr);
+  auto slow_addr = reinterpret_cast<uint64_t>(_Cix_GetAttr);
 
   EXPECT_FALSE(getConfig().attr_caches);
 
   EXPECT_LIR(Query(*lir_func).opcode(Opcode::kCall).inAddr(0, slow_addr))
-      << "Should be calling out to PyObject_GetAttr as inline caches are "
+      << "Should be calling out to _Cix_GetAttr as inline caches are "
          "disabled";
   // An inline cache dispatches through a function pointer loaded out of the
   // cache, so it shows up as a Call whose callee is defined by a Load rather
@@ -2287,8 +2288,8 @@ def func(o):
 #endif
   EXPECT_NO_LIR(Query(*lir_func)
                     .opcode(Opcode::kCall)
-                    .inAddr(0, reinterpret_cast<uint64_t>(PyObject_GetAttr)))
-      << "Should not be calling PyObject_GetAttr directly as inline caches are "
+                    .inAddr(0, reinterpret_cast<uint64_t>(_Cix_GetAttr)))
+      << "Should not be calling _Cix_GetAttr directly as inline caches are "
          "enabled";
 }
 

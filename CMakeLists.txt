@@ -380,6 +380,7 @@ target_link_libraries(cached-properties PRIVATE common borrowed)
 
 set(INTERP_SOURCES
   ${PROJECT_SOURCE_DIR}/Interpreter/cinder_opcode.c
+  ${PROJECT_SOURCE_DIR}/Interpreter/getattr.c
   ${PROJECT_SOURCE_DIR}/Interpreter/interpreter_base.cpp
   ${PROJECT_SOURCE_DIR}/Interpreter/iter_helpers.c
 )

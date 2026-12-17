@@ -31,6 +31,9 @@
 #include "cinderx/StaticPython/static_array.h"
 
 #include "cinderx/Jit/generators_rt.h"
+#include "cinderx/Interpreter/getattr.h"
+
+#define PyObject_GetAttr _Cix_GetAttr
 
 #if !defined(ENABLE_LAZY_IMPORTS) && !defined(DK_KIND)
 #define DK_KIND(dk) (dk->dk_kind)
