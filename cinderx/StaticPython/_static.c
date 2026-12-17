@@ -1433,9 +1433,7 @@ static int init_cached_properties(
     const char* normal_prefix = "_pystatic_cprop.";
     PyObject *property, *attr;
     if (!strncmp(name, async_prefix, strlen(async_prefix))) {
-      char attr_name[strlen(name) - strlen(async_prefix) + 1];
-      strcpy(attr_name, name + strlen(async_prefix));
-      attr = PyUnicode_FromString(attr_name);
+      attr = PyUnicode_FromString(name + strlen(async_prefix));
       if (attr == NULL) {
         return -1;
       }
@@ -1456,9 +1454,7 @@ static int init_cached_properties(
       property = PyObject_Vectorcall(
           (PyObject*)Ci_GetAsyncCachedPropertyType(), args, 2, NULL);
     } else if (!strncmp(name, normal_prefix, strlen(normal_prefix))) {
-      char attr_name[strlen(name) - strlen(normal_prefix) + 1];
-      strcpy(attr_name, name + strlen(normal_prefix));
-      attr = PyUnicode_FromString(attr_name);
+      attr = PyUnicode_FromString(name + strlen(normal_prefix));
       if (attr == NULL) {
         return -1;
       }
