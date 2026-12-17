@@ -246,9 +246,7 @@ HIRParser::parseInstr(std::string_view opcode, Register* dst, int bb_index) {
       expect(">");
       std::vector<Register*> locals(num_locals);
       std::generate(
-          locals.begin(),
-          locals.end(),
-          std::bind(std::mem_fn(&HIRParser::parseRegister), this));
+          locals.begin(), locals.end(), [this] { return parseRegister(); });
       instruction = MaterializeFrameLocals::create(locals.size(), locals);
       break;
     }

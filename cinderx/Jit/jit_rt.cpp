@@ -2306,7 +2306,7 @@ int unpackSequence(
 }
 
 int unicodeEquals(PyObject* s1, PyObject* s2, int equals) {
-  // one of these must be unicode for the quality comparison to be okay
+  // one of these must be unicode for the equality comparison to be okay
   assert(PyUnicode_CheckExact(s1) || PyUnicode_CheckExact(s2));
   if (s1 == s2) {
     return equals == Py_EQ;
