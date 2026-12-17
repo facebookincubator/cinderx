@@ -177,39 +177,39 @@ void writeCode(uint8_t* dst, std::span<const uint8_t> bytes) {
 int32_t decodeDisplacement(uintptr_t addr) {
   int32_t disp = 0;
 
-#if defined(CINDER_X86_64)
-  if constexpr (kFreeThreadedBuild) {
-    // The patch is a single atomic 8-byte store to an 8-byte aligned site, so
-    // load the whole word atomically and extract the disp32 operand at
-    // offset 1.
-    JIT_CHECK(addr % 8 == 0, "Not 8-byte aligned: {:#x}", addr);
-    uint64_t qword =
-        AtomicRef<uint64_t>{*reinterpret_cast<uint64_t*>(addr)}.load(
-            std::memory_order_relaxed);
-    std::memcpy(
-        &disp, reinterpret_cast<const uint8_t*>(&qword) + 1, sizeof(disp));
+  if constexpr (kBuildArch == Arch::kX86_64) {
+    if constexpr (kFreeThreadedBuild) {
+      // The patch is a single atomic 8-byte store to an 8-byte aligned site, so
+      // load the whole word atomically and extract the disp32 operand at
+      // offset 1.
+      JIT_CHECK(addr % 8 == 0, "Not 8-byte aligned: {:#x}", addr);
+      uint64_t qword =
+          AtomicRef<uint64_t>{*reinterpret_cast<uint64_t*>(addr)}.load(
+              std::memory_order_relaxed);
+      std::memcpy(
+          &disp, reinterpret_cast<const uint8_t*>(&qword) + 1, sizeof(disp));
+    } else {
+      std::memcpy(
+          &disp, reinterpret_cast<const uint8_t*>(addr) + 1, sizeof(disp));
+    }
+  } else if constexpr (kBuildArch == Arch::kAarch64) {
+    uint32_t insn;
+    if constexpr (kFreeThreadedBuild) {
+      // A64 instructions are a naturally-aligned 4-byte word patched with a
+      // single atomic store; read it back the same way.
+      JIT_CHECK(addr % 4 == 0, "Not 4-byte aligned: {:#x}", addr);
+      insn = AtomicRef<uint32_t>{*reinterpret_cast<uint32_t*>(addr)}.load(
+          std::memory_order_relaxed);
+    } else {
+      std::memcpy(&insn, reinterpret_cast<const uint8_t*>(addr), sizeof(insn));
+    }
+    // Extract 26-bit immediate and sign-extend to 32 bits.
+    disp = static_cast<int32_t>(insn << 6) >> 6;
+    disp *= 4;
   } else {
-    std::memcpy(
-        &disp, reinterpret_cast<const uint8_t*>(addr) + 1, sizeof(disp));
+    (void)addr;
+    CINDER_UNSUPPORTED
   }
-#elif defined(CINDER_AARCH64)
-  uint32_t insn;
-  if constexpr (kFreeThreadedBuild) {
-    // A64 instructions are a naturally-aligned 4-byte word patched with a
-    // single atomic store; read it back the same way.
-    JIT_CHECK(addr % 4 == 0, "Not 4-byte aligned: {:#x}", addr);
-    insn = AtomicRef<uint32_t>{*reinterpret_cast<uint32_t*>(addr)}.load(
-        std::memory_order_relaxed);
-  } else {
-    std::memcpy(&insn, reinterpret_cast<const uint8_t*>(addr), sizeof(insn));
-  }
-  // Extract 26-bit immediate and sign-extend to 32 bits.
-  disp = static_cast<int32_t>(insn << 6) >> 6;
-  disp *= 4;
-#else
-  (void)addr;
-  CINDER_UNSUPPORTED
-#endif
 
   return disp;
 }
@@ -398,17 +398,17 @@ uint8_t* JumpPatcher::jumpTarget() const {
 
   int32_t disp = 0;
 
-#if defined(CINDER_X86_64)
-  std::memcpy(&disp, bytes.data() + 1, bytes.size() - 1);
-#elif defined(CINDER_AARCH64)
-  uint32_t insn = 0;
-  std::memcpy(&insn, bytes.data(), bytes.size());
-  // Extract 26-bit immediate and sign-extend to 32 bits.
-  disp = static_cast<int32_t>(insn << 6) >> 6;
-  disp *= 4;
-#else
-  CINDER_UNSUPPORTED
-#endif
+  if constexpr (kBuildArch == Arch::kX86_64) {
+    std::memcpy(&disp, bytes.data() + 1, bytes.size() - 1);
+  } else if constexpr (kBuildArch == Arch::kAarch64) {
+    uint32_t insn = 0;
+    std::memcpy(&insn, bytes.data(), bytes.size());
+    // Extract 26-bit immediate and sign-extend to 32 bits.
+    disp = static_cast<int32_t>(insn << 6) >> 6;
+    disp *= 4;
+  } else {
+    CINDER_UNSUPPORTED
+  }
 
   return reinterpret_cast<uint8_t*>(
       resolveDisplacement(reinterpret_cast<uintptr_t>(patchpoint_), disp));
@@ -425,18 +425,18 @@ void patchJump(uintptr_t entry, uintptr_t target) {
 }
 
 bool inRelBranchRange(uintptr_t from, uintptr_t to) {
-#if defined(CINDER_X86_64)
-  intptr_t disp = static_cast<intptr_t>(to - from) -
-      static_cast<intptr_t>(kJmpNopBytes.size());
-  return fitsSignedInt<32>(disp);
-#elif defined(CINDER_AARCH64)
-  intptr_t disp = static_cast<intptr_t>(to - from);
-  return (disp % 4 == 0) && fitsSignedInt<26>(disp / 4);
-#else
-  (void)from;
-  (void)to;
-  return false;
-#endif
+  if constexpr (kBuildArch == Arch::kX86_64) {
+    intptr_t disp = static_cast<intptr_t>(to - from) -
+        static_cast<intptr_t>(kJmpNopBytes.size());
+    return fitsSignedInt<32>(disp);
+  } else if constexpr (kBuildArch == Arch::kAarch64) {
+    intptr_t disp = static_cast<intptr_t>(to - from);
+    return (disp % 4 == 0) && fitsSignedInt<26>(disp / 4);
+  } else {
+    (void)from;
+    (void)to;
+    return false;
+  }
 }
 
 uintptr_t decodeCallTarget(uintptr_t addr) {
