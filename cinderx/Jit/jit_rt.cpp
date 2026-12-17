@@ -2313,10 +2313,6 @@ int unicodeEquals(PyObject* s1, PyObject* s2, int equals) {
   }
 
   if (PyUnicode_CheckExact(s1) && PyUnicode_CheckExact(s2)) {
-    if (PyUnicode_READY(s1) < 0 || PyUnicode_READY(s2) < 0) {
-      return -1;
-    }
-
     Py_ssize_t length = PyUnicode_GET_LENGTH(s1);
     if (length != PyUnicode_GET_LENGTH(s2)) {
       return equals == Py_NE;
