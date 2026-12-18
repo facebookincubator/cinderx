@@ -98,6 +98,7 @@ std::array<uint8_t, kJmpNopBytes.size()> encodeJump(
   std::array<uint8_t, kJmpNopBytes.size()> buf{};
 
 #if defined(CINDER_X86_64)
+  // 32 bit relative jump - https://www.felixcloutier.com/x86/jmp
   buf[0] = 0xe9;
   std::memcpy(buf.data() + 1, &disp, sizeof(disp));
 #elif defined(CINDER_AARCH64)
@@ -362,28 +363,7 @@ JumpPatcher::JumpPatcher() {
 }
 
 void JumpPatcher::linkJump(uintptr_t patchpoint, uintptr_t jump_target) {
-  auto disp = jumpDisplacement(patchpoint, jump_target);
-  std::array<uint8_t, kJmpNopBytes.size()> buf{};
-
-#if defined(CINDER_X86_64)
-  // 32 bit relative jump - https://www.felixcloutier.com/x86/jmp
-  buf[0] = 0xe9;
-  std::memcpy(buf.data() + 1, &disp, sizeof(disp));
-#elif defined(CINDER_AARCH64)
-  JIT_CHECK(
-      disp % 4 == 0, "Jump displacement must be a multiple of 4, got {}", disp);
-
-  disp /= 4;
-  JIT_CHECK(fitsSignedInt<26>(disp), "Not enough bits to encode relative jump");
-
-  uint32_t insn = 0x14000000 | (static_cast<uint32_t>(disp) & 0x03ffffff);
-  std::memcpy(buf.data(), &insn, sizeof(uint32_t));
-#else
-  (void)disp;
-  CINDER_UNSUPPORTED
-#endif
-
-  link(patchpoint, buf);
+  link(patchpoint, encodeJump(patchpoint, jump_target));
 }
 
 uint8_t* JumpPatcher::jumpTarget() const {
