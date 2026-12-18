@@ -448,6 +448,87 @@ assert cinderx.jit.force_compile(adder)
   EXPECT_FALSE(isJitCompiled(adder));
 }
 
+namespace {
+
+PyObject*
+replacementVectorcall(PyObject*, PyObject* const*, size_t, PyObject*) {
+  return PyLong_FromLong(7);
+}
+
+} // namespace
+
+// PyFunction_SetVectorcall() can move a registered function off its compile's
+// entry point.  Releasing the function must still drop the compile's record of
+// it, which code object GC keeps as a borrowed pointer.
+TEST_F(JITContextTest, ReleaseFunctionAfterVectorcallReplaced) {
+  if constexpr (!kCodeObjectGC) {
+    SKIP("Only code object GC keeps a set of registered functions");
+  }
+
+  runCode(R"(
+import cinderx.jit
+
+def func():
+    return 42
+
+assert cinderx.jit.force_compile(func)
+)");
+  Ref<PyFunctionObject> func(getGlobal("func"));
+  ASSERT_NE(func, nullptr);
+  auto compiled = Ref<CompiledFunction>::create(getContext()->lookupFunc(func));
+  ASSERT_NE(compiled, nullptr);
+  ASSERT_EQ(compiled->numFunctions(), 1);
+
+  PyFunction_SetVectorcall(func, replacementVectorcall);
+  std::vector<Ref<CompiledFunction>> released =
+      getContext()->releaseFunction(func);
+
+  EXPECT_EQ(released.size(), 1);
+  EXPECT_EQ(compiled->numFunctions(), 0);
+  EXPECT_EQ(getVectorcall(func), replacementVectorcall);
+}
+
+TEST_F(JITContextTest, ReleaseFunctionRefsOnlyRestoresOwnedVectorcall) {
+  if constexpr (!kCodeObjectGC) {
+    SKIP("Only code object GC keeps a set of registered functions");
+  }
+
+  runCode(R"(
+import cinderx.jit
+
+def make_func():
+    def func():
+        return 42
+    return func
+
+owned = make_func()
+replaced = make_func()
+)");
+  Ref<PyFunctionObject> owned(getGlobal("owned"));
+  Ref<PyFunctionObject> replaced(getGlobal("replaced"));
+  ASSERT_NE(owned, nullptr);
+  ASSERT_NE(replaced, nullptr);
+  const vectorcallfunc interpreted = getVectorcall(owned);
+  runCode(R"(
+assert cinderx.jit.force_compile(owned)
+assert cinderx.jit.force_compile(replaced)
+)");
+
+  auto compiled =
+      Ref<CompiledFunction>::create(getContext()->lookupFunc(owned));
+  ASSERT_NE(compiled, nullptr);
+  ASSERT_EQ(getContext()->lookupFunc(replaced), compiled.get());
+  ASSERT_EQ(compiled->numFunctions(), 2);
+  ASSERT_NE(getVectorcall(owned), interpreted);
+
+  PyFunction_SetVectorcall(replaced, replacementVectorcall);
+  compiled->releaseFunctionRefs();
+
+  EXPECT_EQ(compiled->numFunctions(), 0);
+  EXPECT_EQ(getVectorcall(owned), interpreted);
+  EXPECT_EQ(getVectorcall(replaced), replacementVectorcall);
+}
+
 #ifdef ENABLE_PREFORK_MODEL
 // Background compiles allocate CodeRuntimes in the context's arena without the
 // GIL, holding only the compilation lock, so walking the arena for

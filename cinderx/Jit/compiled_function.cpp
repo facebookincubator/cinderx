@@ -41,6 +41,33 @@ namespace cinderx::jit {
 
 namespace {
 
+void restoreInterpretedVectorcallIfCurrent(
+    BorrowedRef<PyFunctionObject> func,
+    vectorcallfunc jit_entry) {
+  if (getVectorcall(func) != jit_entry) {
+    return;
+  }
+  const vectorcallfunc interpreted = getInterpretedVectorcall(func);
+  if constexpr (kFreeThreadedBuild) {
+    // PyFunction_SetVectorcall() can write without taking the function lock.
+    AtomicRef<vectorcallfunc> vectorcall(func->vectorcall);
+    vectorcallfunc expected = jit_entry;
+    while (!vectorcall.compareExchangeWeak(
+        expected,
+        interpreted,
+        std::memory_order_release,
+        std::memory_order_relaxed)) {
+      if (expected != jit_entry) {
+        return;
+      }
+    }
+    AtomicRef<uint32_t>(func->func_version)
+        .store(0 /* FUNC_VERSION_UNSET */, std::memory_order_release);
+  } else {
+    setVectorcall(func, interpreted);
+  }
+}
+
 void compiledfunc_dealloc(PyObject* self) {
   PyTypeObject* type = Py_TYPE(self);
   auto cf = reinterpret_cast<CompiledFunction*>(self);
@@ -586,16 +613,25 @@ void CompiledFunction::addFunction(
 
 Ref<CompiledFunction> CompiledFunction::stealFunction(
     BorrowedRef<PyFunctionObject> func) {
-  if (num_functions_ == 0 || func->vectorcall != vectorcallEntry()) {
+#ifdef ENABLE_CODE_OBJECT_GC
+  // functions_ is the record of registration: PyFunction_SetVectorcall() can
+  // move a registered function off this compile's entry point, and functions_
+  // must not keep a pointer to it once it dies.
+  if (functions_.erase(func.get()) == 0) {
     return nullptr;
   }
-#if Py_DEBUG || defined(ENABLE_CODE_OBJECT_GC)
+#else
+  if (num_functions_ == 0 || getVectorcall(func) != vectorcallEntry()) {
+    return nullptr;
+  }
+#if Py_DEBUG
   JIT_DCHECK(functions_.contains(func), "should be registered");
   functions_.erase(func.get());
 #endif
+#endif
   num_functions_--;
   patchRegisterEntryForDeopt();
-  setVectorcall(func, getInterpretedVectorcall(func));
+  restoreInterpretedVectorcallIfCurrent(func, vectorcallEntry());
   if constexpr (kCodeObjectGC) {
     return Ref<CompiledFunction>::create(this);
   } else {
@@ -768,9 +804,7 @@ void CompiledFunction::releaseFunctionRefs() {
     if (owner_ != nullptr) {
       owner_->forgetDeoptedFunction(func, this);
     }
-    if (func->vectorcall == vectorcallEntry()) {
-      setVectorcall(func, getInterpretedVectorcall(func));
-    }
+    restoreInterpretedVectorcallIfCurrent(func, vectorcallEntry());
   }
   functions_.clear();
   num_functions_ = 0;

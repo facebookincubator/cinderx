@@ -406,7 +406,8 @@ class CompiledFunction {
   void addFunction(BorrowedRef<PyFunctionObject> func, bool parked = false);
 
   // Undo addFunction().  Put the function back on the interpreter entry point
-  // and return a reference, or null if it was not registered.
+  // if it is still on this compile's, and return a reference, or null if it
+  // was not registered.
   [[nodiscard]] Ref<CompiledFunction> stealFunction(
       BorrowedRef<PyFunctionObject> func);
 

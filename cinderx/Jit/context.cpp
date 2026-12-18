@@ -1112,18 +1112,18 @@ void Context::forgetCompiledFunction(CompiledFunction& function) {
 
 BorrowedRef<CompiledFunction> Context::lookupFunc(
     BorrowedRef<PyFunctionObject> func) {
+  const vectorcallfunc entry = getVectorcall(func);
 #ifdef ENABLE_CODE_OBJECT_GC
-  auto entry = compiled_entries_.find(func->vectorcall);
-  if (entry != compiled_entries_.end()) {
-    return entry->second;
+  if (auto it = compiled_entries_.find(entry); it != compiled_entries_.end()) {
+    return it->second;
   }
 #endif
   BorrowedRef<CompiledFunction> current =
       lookupCode(func->func_code, func->func_builtins, func->func_globals);
-  if (current != nullptr && current->vectorcallEntry() == func->vectorcall) {
+  if (current != nullptr && current->vectorcallEntry() == entry) {
     return current;
   }
-  auto it = retired_compiled_codes_.find(func->vectorcall);
+  auto it = retired_compiled_codes_.find(entry);
   if (it != retired_compiled_codes_.end()) {
     return it->second;
   }
@@ -1274,8 +1274,24 @@ Ref<CompiledFunction> Context::stealFuncRegistration(
   if (BorrowedRef<CompiledFunction> compiled = lookupFunc(func)) {
     // Puts the function back on the interpreter entry point if it was using
     // this compile, and steals the reference that went with it.
-    return compiled->stealFunction(func);
+    if (Ref<CompiledFunction> stolen = compiled->stealFunction(func)) {
+      return stolen;
+    }
   }
+#ifdef ENABLE_CODE_OBJECT_GC
+  // lookupFunc() matches older generations by entry point, which misses a
+  // function moved off its compile's entry point by PyFunction_SetVectorcall().
+  // Every compile of the function's code is owned here, so check them all.
+  auto owned =
+      code_compilations_.find(BorrowedRef<PyCodeObject>{func->func_code});
+  if (owned != code_compilations_.end()) {
+    for (auto& compiled : owned->second) {
+      if (Ref<CompiledFunction> stolen = compiled->stealFunction(func)) {
+        return stolen;
+      }
+    }
+  }
+#endif
   return nullptr;
 }
 
