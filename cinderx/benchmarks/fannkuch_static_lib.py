@@ -12,49 +12,65 @@ from __static__ import Array, box, int64
 
 
 DEFAULT_ARG = 9
-ArrayI64 = Array[int64]
+
+
+def iota(size: int, start: int64) -> Array[int64]:
+    arr: Array[int64] = Array[int64](size)
+    n: int64 = int64(size)
+    i: int64 = 0
+    while i < n:
+        arr[i] = i + start
+        i += 1
+    return arr
+
+
+def count_flips(
+    perm1: Array[int64], perm: Array[int64], perm0: Array[int64], n: int64
+) -> int64:
+    m: int64 = n - 1
+    if perm1[0] == 0 or perm1[m] == m:
+        return 0
+    i: int64 = 0
+    while i < n:
+        perm[i] = perm1[i]
+        i += 1
+    flips_count: int64 = 0
+    k: int64 = perm[0]
+    while k:
+        i = k
+        while i >= 0:
+            perm0[i] = perm[k - i]
+            i -= 1
+        i = k
+        while i >= 0:
+            perm[i] = perm0[i]
+            i -= 1
+        flips_count += 1
+        k = perm[0]
+    return flips_count
 
 
 def fannkuch(nb: int) -> int:
     n: int64 = int64(nb)
-    count: ArrayI64 = ArrayI64(range(1, nb + 1))
+    count: Array[int64] = iota(nb, 1)
     max_flips: int64 = 0
-    m: int64 = n - 1
     r: int64 = n
-    perm1: ArrayI64 = ArrayI64(range(nb))
-    perm: ArrayI64 = ArrayI64(range(nb))
-    perm0: ArrayI64 = ArrayI64(range(nb))
+    perm1: Array[int64] = iota(nb, 0)
+    perm: Array[int64] = iota(nb, 0)
+    perm0: Array[int64] = iota(nb, 0)
 
     while 1:
         while r != 1:
             count[r - 1] = r
             r -= 1
 
-        if perm1[0] != 0 and perm1[m] != m:
-            i: int64 = 0
-            while i < n:
-                perm[i] = perm1[i]
-                i += 1
-            flips_count: int64 = 0
-            k: int64 = perm[0]
-            while k:
-                i = k
-                while i >= 0:
-                    perm0[i] = perm[k - i]
-                    i -= 1
-                i = k
-                while i >= 0:
-                    perm[i] = perm0[i]
-                    i -= 1
-                flips_count += 1
-                k = perm[0]
-
-            if flips_count > max_flips:
-                max_flips = flips_count
+        flips_count: int64 = count_flips(perm1, perm, perm0, n)
+        if flips_count > max_flips:
+            max_flips = flips_count
 
         while r != n:
             first: int64 = perm1[0]
-            i = 1
+            i: int64 = 1
             while i <= r:
                 perm1[i - 1] = perm1[i]
                 i += 1
