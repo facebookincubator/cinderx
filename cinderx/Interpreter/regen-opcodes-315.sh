@@ -4,6 +4,6 @@
 set -e
 
 root=$(sl root)
-buck2 run fbcode//cinderx/PythonLib/opcodes:assign_opcode_numbers314 -- $root/fbcode/cinderx/PythonLib/opcodes/3_14/opcode.py
+buck2 run fbcode//cinderx/PythonLib/opcodes:assign_opcode_numbers315 -- $root/fbcode/cinderx/PythonLib/opcodes/3_15/opcode.py
 
-buck2 run :gen-opcodes-314 -- $root/fbcode/cinderx/Interpreter/3.14/cinder_opcode_ids.h
+buck2 run :gen-opcodes-315 -- $root/fbcode/cinderx/Interpreter/3.15/cinder_opcode_ids.h
