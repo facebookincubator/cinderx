@@ -6179,6 +6179,9 @@ std::pair<Result, Ref<PyFunctionObject>> compilePreloaderImpl(
         profile);
   } catch (const std::exception& exn) {
     JIT_DLOG("{}", exn.what());
+    // A throw can leave a Python error set (e.g. from a failed C API call).
+    // Clear it so the function doesn't fail when it runs interpreted.
+    clearPythonException();
   }
 
   JITCompilationLock lock;

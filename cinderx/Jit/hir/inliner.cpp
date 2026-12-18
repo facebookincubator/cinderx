@@ -537,6 +537,21 @@ void mergeCalleeProfile(Profile& profile, const Preloader& preloader) {
   profile.merge(compiled->snapshotProfile());
 }
 
+// Delete the blocks a failed inlineHIR() appended to the caller's CFG. They
+// aren't linked into the caller yet, and their FrameStates point at a caller
+// FrameState that is about to be freed.
+void removeBlocksAfter(CFG& cfg, BasicBlock* last) {
+  while (!cfg.blocks.isEmpty() && &cfg.blocks.back() != last) {
+    BasicBlock* block = &cfg.blocks.extractBack();
+    for (auto it = block->inEdges().begin(); it != block->inEdges().end();) {
+      auto edge = *it;
+      ++it;
+      const_cast<Edge*>(edge)->setTo(nullptr);
+    }
+    delete block;
+  }
+}
+
 // Attempt to inline a single call.  On success returns the spliced-in callee
 // region and its snapshotted metadata so the caller can re-scan it for nested
 // calls. On failure returns nullopt (the reason is logged into the caller's
@@ -566,10 +581,16 @@ std::optional<InlineResult> inlineFunctionCall(
 
   HIRBuilder hir_builder(preloader, 0, profile);
 
+  BasicBlock* last_block =
+      caller.cfg.blocks.isEmpty() ? nullptr : &caller.cfg.blocks.back();
   InlineResult result;
   try {
     result = hir_builder.inlineHIR(&caller, caller_frame_state.get(), callee);
   } catch (const std::exception& exn) {
+    removeBlocksAfter(caller.cfg, last_block);
+    reflowTypes(caller);
+    // Compiling the caller continues, so don't leave a Python error set.
+    clearPythonException();
     LOG_INLINER(
         "Tried to inline {} into {}, but failed with {}",
         preloader.fullname(),

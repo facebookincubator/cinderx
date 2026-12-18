@@ -47,6 +47,10 @@ auto format_to(
 // Print the current Python exception to stderr, if it exists.
 void printPythonException();
 
+// Clear the current Python exception, if it exists and the GIL is held. Debug
+// builds print it first.
+void clearPythonException();
+
 // Use PyObject_Repr() to get a string representation of a PyObject. Use with
 // caution - this can end up executing arbitrary Python code. Always succeeds
 // but may return a description of an error in string e.g.

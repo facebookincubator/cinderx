@@ -105,6 +105,17 @@ void printPythonException() {
   }
 }
 
+void clearPythonException() {
+  if (PyThreadState_GetUnchecked() == nullptr) {
+    return;
+  }
+  if constexpr (kDebug) {
+    printPythonException();
+  } else {
+    PyErr_Clear();
+  }
+}
+
 std::string repr(BorrowedRef<> obj) {
   PyObject *t, *v, *tb;
 
