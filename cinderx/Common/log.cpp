@@ -125,7 +125,7 @@ std::string repr(BorrowedRef<> obj) {
   PyErr_Restore(t, v, tb);
   if (p_str == nullptr) {
     return fmt::format(
-        "<failed to repr Python object of type %s>", Py_TYPE(obj)->tp_name);
+        "<failed to repr Python object of type {}>", Py_TYPE(obj)->tp_name);
   }
   Py_ssize_t len;
   const char* str = PyUnicode_AsUTF8AndSize(p_str, &len);
