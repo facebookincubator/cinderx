@@ -78,15 +78,17 @@ in upstream Python is in `<python source>/Python/bytecodes.c`.
 The JIT uses a High-level Intermediate Representation (HIR) defined in
 `Jit/hir/`. Adding a new HIR instruction requires updates to multiple files:
 
-1. **Jit/hir/opcode.h** - Add the new opcode to the `FOREACH_OPCODE` macro.
-   This auto-generates the enum value and `Is<Opcode>()` predicates.
+1. **Jit/hir/ops.h** - Add the new opcode to the `FOREACH_OPCODE` macro.
+   This auto-generates the enum value and `Is<Opcode>()` predicates. Also list
+   it under its output count in `numOutputs()`, which throws on an opcode it
+   does not name.
 
 2. **Jit/hir/hir.h** - Define the instruction class. Simple instructions
    with no special behavior can use `DEFINE_SIMPLE_INSTR`. More complex
    instructions use `INSTR_CLASS` and inherit from `InstrT` with appropriate
    template parameters (`Operands<N>`, `DeoptBase`, etc.).
 
-3. **Jit/lir/generator.cpp** - Add a case in `TranslateOneBasicBlock()` to
+3. **Jit/lir/generator.cpp** - Add a case in `translateOneBasicBlock()` to
    lower the HIR instruction to LIR/machine code. This typically involves
    `bbb.appendCallInstruction()` for runtime calls or `bbb.appendInstr()`
    for inline code generation.
@@ -107,8 +109,8 @@ The JIT uses a High-level Intermediate Representation (HIR) defined in
    output type. Instructions with no output go in the "no destination" list.
    An instruction can define a second output (e.g. the second word of a
    two-word struct returned by a helper) with `setOutput(1, reg)`; such
-   opcodes must be listed in `numOutputs()` in **Jit/hir/ops.h** and
-   give the extra output a type in `outputType(instr, output_idx)`.
+   opcodes go in the two-output group of `numOutputs()` and give the extra
+   output a type in `outputType(instr, output_idx)`.
 
 8. **Jit/hir/parser.cpp** - Add parsing support in `parseInstr()` if the
    instruction needs to be parsed from text HIR (used in tests).
