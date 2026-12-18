@@ -394,6 +394,21 @@ class Python314Bytecodes(cinder_support.CinderXTestCase):
                 self.assertFalse(cinderx.jit.is_jit_compiled(f))
                 self.assertEqual(f(0, 2), 2)
 
+    @cinder_support.skip_unless_jit("Checks JIT compile failure")
+    def test_pop_beyond_stack_fails_compile(self):
+        def f(a, b):
+            if a:
+                return (a, b)
+            return b
+
+        # BUILD_TUPLE on a branch that never runs pops far more values than the
+        # stack holds.
+        _patch_oparg(f, "BUILD_TUPLE", 50)
+        with self.assertRaisesRegex(RuntimeError, "PYJIT_RESULT_UNKNOWN_ERROR"):
+            cinderx.jit.force_compile(f)
+        self.assertFalse(cinderx.jit.is_jit_compiled(f))
+        self.assertEqual(f(0, 2), 2)
+
     @cinder_support.skip_unless_jit("Checks JIT inlining failure")
     def test_invalid_COMPARE_OP_callee_not_inlined(self):
         def valid_caller(b):

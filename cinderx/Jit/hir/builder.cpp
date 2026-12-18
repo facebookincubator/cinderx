@@ -63,8 +63,8 @@ void rotateStackTop(OperandStack& stack, int count) {
     return;
   }
 
-  JIT_CHECK(
-      stack.size() >= count,
+  JIT_THROW_IF(
+      stack.size() < count,
       "Rotate requires {} values, operand stack only has {}",
       count,
       stack.size());

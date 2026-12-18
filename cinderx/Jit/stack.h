@@ -17,7 +17,7 @@ class Stack {
   explicit Stack(std::initializer_list<T> l) : stack_(l) {}
 
   T pop() {
-    JIT_CHECK(!stack_.empty(), "Can't pop from empty stack");
+    JIT_THROW_IF(stack_.empty(), "Can't pop from empty stack");
     T result = std::move(stack_.back());
     stack_.pop_back();
     return result;
@@ -30,10 +30,12 @@ class Stack {
   }
 
   const T& top(std::size_t idx = 0) const {
+    checkDepth(idx + 1);
     return at(size() - idx - 1);
   }
 
   void topPut(std::size_t idx, const T& value) {
+    checkDepth(idx + 1);
     atPut(size() - idx - 1, value);
   }
 
@@ -50,18 +52,22 @@ class Stack {
   }
 
   T& at(std::size_t idx) {
+    checkIndex(idx);
     return stack_[idx];
   }
 
   const T& at(std::size_t idx) const {
+    checkIndex(idx);
     return stack_[idx];
   }
 
   void atPut(std::size_t idx, const T& value) {
+    checkIndex(idx);
     stack_[idx] = value;
   }
 
   const T& peek(size_t idx) const {
+    checkDepth(idx);
     return at(size() - idx);
   }
 
@@ -88,6 +94,24 @@ class Stack {
   }
 
  private:
+  // Depths and indices can come from bytecode operands, so fail the compile
+  // instead of reading out of bounds.
+  void checkDepth(std::size_t depth) const {
+    JIT_THROW_IF(
+        depth == 0 || depth > stack_.size(),
+        "Stack depth {} out of range for stack of size {}",
+        depth,
+        stack_.size());
+  }
+
+  void checkIndex(std::size_t idx) const {
+    JIT_THROW_IF(
+        idx >= stack_.size(),
+        "Stack index {} out of range for stack of size {}",
+        idx,
+        stack_.size());
+  }
+
   std::vector<T> stack_;
 };
 
