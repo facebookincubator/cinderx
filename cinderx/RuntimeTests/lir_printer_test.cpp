@@ -77,6 +77,9 @@ TEST(LIRPrinterTest, MemoryIndirect) {
       fmt::format("[{}:Object + 0x7fff]", base),
       formatMemoryIndirect(base.loc, 0x7fff));
   ASSERT_EQ(
+      fmt::format("[{}:Object - 0x7fff]", base),
+      formatMemoryIndirect(base.loc, -0x7fff));
+  ASSERT_EQ(
       fmt::format("[{}:Object + {}:Object]", base, index),
       formatMemoryIndirect(base.loc, index.loc, 0));
   ASSERT_EQ(
@@ -88,6 +91,9 @@ TEST(LIRPrinterTest, MemoryIndirect) {
   ASSERT_EQ(
       fmt::format("[{}:Object + {}:Object * 2 + 0x1000]", base, index),
       formatMemoryIndirect(base.loc, index.loc, 1, 0x1000));
+  ASSERT_EQ(
+      fmt::format("[{}:Object + {}:Object * 2 - 0x1000]", base, index),
+      formatMemoryIndirect(base.loc, index.loc, 1, -0x1000));
 }
 
 } // namespace cinderx::jit::lir
