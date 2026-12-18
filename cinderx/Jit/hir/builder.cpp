@@ -1347,8 +1347,9 @@ void HIRBuilder::translate(
         }
         case RETURN_CONST: {
           Register* reg = allocateTemp();
-          JIT_CHECK(
-              bc_instr.oparg() < PyTuple_Size(code_->co_consts),
+          JIT_THROW_IF(
+              bc_instr.oparg() < 0 ||
+                  bc_instr.oparg() >= PyTuple_Size(code_->co_consts),
               "RETURN_CONST index out of bounds");
           Type type = Type::fromObject(
               PyTuple_GET_ITEM(code_->co_consts, bc_instr.oparg()));
@@ -1361,8 +1362,8 @@ void HIRBuilder::translate(
         }
         case RETURN_PRIMITIVE: {
           Type type = prim_type_to_type(bc_instr.oparg());
-          JIT_CHECK(
-              type <= preloader_.returnType(),
+          JIT_THROW_IF(
+              !(type <= preloader_.returnType()),
               "bad return type {}, expected {}",
               type,
               preloader_.returnType());
@@ -1817,8 +1818,8 @@ void HIRBuilder::translate(
         "opcodes should not end with a snapshot");
   }
 
-  JIT_CHECK(
-      kwnames_ == nullptr,
+  JIT_THROW_IF(
+      kwnames_ != nullptr,
       "Stashed a KW_NAMES value for function {} but never consumed it",
       irfunc.fullname);
 
@@ -2169,16 +2170,16 @@ void HIRBuilder::emitCallInstrinsic(
   Register* res = allocateTemp();
   std::vector<Register*> args;
   if (bc_instr.opcode() == CALL_INTRINSIC_2) {
-    JIT_CHECK(
-        oparg <= MAX_INTRINSIC_2,
+    JIT_THROW_IF(
+        oparg > MAX_INTRINSIC_2,
         "Invalid oparg for binary intrinsic function: {}",
         oparg);
     Register* value2 = tc.frame.stack.pop();
     args.push_back(value2);
     num_operands = 2;
   } else {
-    JIT_CHECK(
-        oparg <= MAX_INTRINSIC_1,
+    JIT_THROW_IF(
+        oparg > MAX_INTRINSIC_1,
         "Invalid oparg for unary intrinsic function: {}",
         oparg);
   }
@@ -2208,13 +2209,13 @@ void HIRBuilder::emitKwNames(
     const BytecodeInstruction& bc_instr) {
   auto index = bc_instr.oparg();
   auto consts_len = PyTuple_Size(code_->co_consts);
-  JIT_CHECK(
-      index < consts_len,
+  JIT_THROW_IF(
+      index < 0 || index >= consts_len,
       "KW_NAMES index {} is greater than co_consts length {}",
       index,
       consts_len);
-  JIT_CHECK(
-      kwnames_ == nullptr,
+  JIT_THROW_IF(
+      kwnames_ != nullptr,
       "Trying to save KW_NAMES({}) but previous kwnames_ value wasn't consumed "
       "by a CALL* opcode yet",
       index);
@@ -2308,8 +2309,8 @@ void HIRBuilder::emitBinaryOp(
     } else {
       // BINARY_OP can also contain inplace opargs.
       auto inplace_opt_op_kind = getInPlaceOpKindFromOparg(oparg);
-      JIT_CHECK(
-          inplace_opt_op_kind.has_value(),
+      JIT_THROW_IF(
+          !inplace_opt_op_kind.has_value(),
           "Unrecognized oparg for BINARY_OP: {}",
           oparg);
       InPlaceOpKind inplace_op_kind = *inplace_opt_op_kind;
@@ -2927,8 +2928,10 @@ void HIRBuilder::emitCompareOp(
     compare_op >>= 4;
   }
 
-  JIT_CHECK(compare_op >= Py_LT, "Invalid op {}", compare_op);
-  JIT_CHECK(compare_op <= Py_GE, "Invalid op {}", compare_op);
+  JIT_THROW_IF(
+      compare_op < Py_LT || compare_op > Py_GE,
+      "Invalid COMPARE_OP op {}",
+      compare_op);
   auto& stack = tc.frame.stack;
   Register* right = stack.pop();
   Register* left = stack.pop();
@@ -3130,6 +3133,9 @@ void HIRBuilder::emitLoadAttr(
     const jit::BytecodeInstruction& bc_instr) {
   int oparg = bc_instr.oparg();
   int name_idx = loadAttrIndex(oparg);
+  JIT_THROW_IF(
+      name_idx < 0 || name_idx >= PyTuple_GET_SIZE(tc.frame.code->co_names),
+      "LOAD_ATTR name index out of bounds");
 
   // LOAD_METHOD has been merged into LOAD_ATTR, and the oparg tells you
   // which one it should be.
@@ -3154,9 +3160,6 @@ void HIRBuilder::emitLoadAttr(
   }
 
   Register* result = allocateTemp();
-  JIT_CHECK(
-      name_idx < PyTuple_GET_SIZE(tc.frame.code->co_names),
-      "LOAD_ATTR name index out of bounds");
   BorrowedRef<PyUnicodeObject> name{reinterpret_cast<PyUnicodeObject*>(
       PyTuple_GET_ITEM(tc.frame.code->co_names, name_idx))};
   tc.emit<LoadAttr>(1, result, receiver, name, tc.frame);
@@ -3305,16 +3308,23 @@ void HIRBuilder::emitMakeCell(TranslationContext& tc, int local_idx) {
 }
 
 void HIRBuilder::emitCopy(TranslationContext& tc, int item_idx) {
-  JIT_CHECK(item_idx > 0, "The index ({}) must be positive!", item_idx);
+  JIT_THROW_IF(
+      item_idx <= 0 || static_cast<size_t>(item_idx) > tc.frame.stack.size(),
+      "COPY index ({}) out of range for stack of size {}",
+      item_idx,
+      tc.frame.stack.size());
   Register* item = tc.frame.stack.peek(item_idx);
   tc.frame.stack.push(item);
 }
 
 void HIRBuilder::emitCopyFreeVars(TranslationContext& tc, int nfreevars) {
-  JIT_CHECK(nfreevars > 0, "Can't initialize {} freevars", nfreevars);
-  JIT_CHECK(
-      nfreevars == numFreevars(code_),
+  JIT_THROW_IF(
+      nfreevars != numFreevars(code_),
       "COPY_FREE_VARS oparg doesn't match the function's freevars tuple");
+  // CPython runs COPY_FREE_VARS 0 as a no-op.
+  if (nfreevars == 0) {
+    return;
+  }
   JIT_CHECK(func_ != nullptr, "No func_ in function with freevars");
 
   Register* func_closure = allocateTemp();
@@ -3334,7 +3344,11 @@ void HIRBuilder::emitCopyFreeVars(TranslationContext& tc, int nfreevars) {
 }
 
 void HIRBuilder::emitSwap(TranslationContext& tc, int item_idx) {
-  JIT_THROW_IF(item_idx <= 0, "SWAP index ({}) must be positive", item_idx);
+  JIT_THROW_IF(
+      item_idx <= 0 || static_cast<size_t>(item_idx) > tc.frame.stack.size(),
+      "SWAP index ({}) out of range for stack of size {}",
+      item_idx,
+      tc.frame.stack.size());
   // SWAP 1 is a no-op. CPython only asserts oparg >= 2 in debug builds, and
   // TorchDynamo emits SWAP 1 when calling resume functions.
   if (item_idx == 1) {
@@ -3416,8 +3430,9 @@ void HIRBuilder::emitLoadConst(
     TranslationContext& tc,
     const jit::BytecodeInstruction& bc_instr) {
   Register* tmp = allocateTemp();
-  JIT_CHECK(
-      bc_instr.oparg() < PyTuple_Size(code_->co_consts),
+  JIT_THROW_IF(
+      bc_instr.oparg() < 0 ||
+          bc_instr.oparg() >= PyTuple_Size(code_->co_consts),
       "LOAD_CONST index out of bounds");
   tc.emit<LoadConst>(
       tmp,
@@ -3446,8 +3461,8 @@ void HIRBuilder::emitLoadFastLoadFast(
   int var_idx1 = bc_instr.oparg() >> 4;
   int var_idx2 = bc_instr.oparg() & 0xf;
   size_t localsplus_size = tc.frame.localsplus.size();
-  JIT_CHECK(
-      var_idx1 < localsplus_size && var_idx2 < localsplus_size,
+  JIT_THROW_IF(
+      var_idx1 >= localsplus_size || var_idx2 >= localsplus_size,
       "LOAD_FAST_LOAD_FAST ({}, {}) out of bounds for localsplus array size {}",
       var_idx1,
       var_idx2,
@@ -3520,13 +3535,13 @@ void HIRBuilder::emitPrimitiveLoadConst(
     const jit::BytecodeInstruction& bc_instr) {
   Register* tmp = allocateTemp();
   int index = bc_instr.oparg();
-  JIT_CHECK(
-      index < PyTuple_Size(code_->co_consts),
+  JIT_THROW_IF(
+      index < 0 || index >= PyTuple_Size(code_->co_consts),
       "PRIMITIVE_LOAD_CONST index out of bounds");
   PyObject* num_and_type = PyTuple_GET_ITEM(code_->co_consts, index);
-  JIT_CHECK(
-      PyTuple_Size(num_and_type) == 2,
-      "wrong size for PRIMITIVE_LOAD_CONST arg tuple")
+  JIT_THROW_IF(
+      !PyTuple_Check(num_and_type) || PyTuple_GET_SIZE(num_and_type) != 2,
+      "wrong size for PRIMITIVE_LOAD_CONST arg tuple");
   PyObject* num = PyTuple_GET_ITEM(num_and_type, 0);
   Type size =
       prim_type_to_type(PyLong_AsSsize_t(PyTuple_GET_ITEM(num_and_type, 1)));
@@ -3901,7 +3916,7 @@ void HIRBuilder::emitFastLen(
     offset = offsetof(PyASCIIObject, length);
     name = "length";
   }
-  JIT_CHECK(offset > 0, "Bad oparg for FAST_LEN");
+  JIT_THROW_IF(offset <= 0, "Bad oparg for FAST_LEN");
 
   if (inexact) {
     TranslationContext deopt_path{cfg.allocateBlock(), tc.frame};
@@ -4455,8 +4470,8 @@ void HIRBuilder::emitStoreFastStoreFast(
   int var_idx1 = bc_instr.oparg() >> 4;
   int var_idx2 = bc_instr.oparg() & 0xf;
   size_t localsplus_size = tc.frame.localsplus.size();
-  JIT_CHECK(
-      var_idx1 < localsplus_size && var_idx2 < localsplus_size,
+  JIT_THROW_IF(
+      var_idx1 >= localsplus_size || var_idx2 >= localsplus_size,
       "STORE_FAST_STORE_FAST ({}, {}) out of bounds for localsplus array size "
       "{}",
       var_idx1,
@@ -4479,8 +4494,8 @@ void HIRBuilder::emitStoreFastLoadFast(
   int var_idx1 = bc_instr.oparg() >> 4;
   int var_idx2 = bc_instr.oparg() & 0xf;
   size_t localsplus_size = tc.frame.localsplus.size();
-  JIT_CHECK(
-      var_idx1 < localsplus_size && var_idx2 < localsplus_size,
+  JIT_THROW_IF(
+      var_idx1 >= localsplus_size || var_idx2 >= localsplus_size,
       "STORE_FAST_LOAD_FAST ({}, {}) out of bounds for localsplus array size "
       "{}",
       var_idx1,
@@ -5396,7 +5411,10 @@ void HIRBuilder::emitYieldValue(
         yv->setYieldFromIter(stack.top());
       }
     } else {
-      JIT_CHECK(bc_instr.oparg() == 0, "Invalid oparg {}", bc_instr.oparg());
+      JIT_THROW_IF(
+          bc_instr.oparg() != 0,
+          "Invalid YIELD_VALUE oparg {}",
+          bc_instr.oparg());
       tc.emit<YieldValue>(out, in, tc.frame);
     }
   }
@@ -5680,17 +5698,19 @@ void HIRBuilder::emitDictMerge(
   } else {
     // According to bytecodes.c, at this point on the stack we have:
     //  update (top of the stack)
-    //  [unused if oparg is 0]
+    //  unused[oparg - 1]
     //  dict
     //  unused
     //  unused
     //  callable
-    // Looking at codegen.c for 3.14, oparg is only ever 1 so the optional
-    // "unused" slot is never present. So the 1 and 4 offsets skip to "dict" and
-    // "callable" respectively.
-    JIT_CHECK(bc_instr.oparg() == 1, "oparg must be 1");
-    dict = stack.top(1);
-    func = stack.top(4);
+    // codegen.c only emits oparg 1, but CPython accepts any oparg >= 1.
+    JIT_THROW_IF(
+        bc_instr.oparg() < 1 ||
+            static_cast<size_t>(bc_instr.oparg()) + 3 >= stack.size(),
+        "Invalid DICT_MERGE oparg {}",
+        bc_instr.oparg());
+    dict = stack.top(bc_instr.oparg());
+    func = stack.top(bc_instr.oparg() + 3);
   }
   Register* update = stack.pop();
   Register* out = allocateTemp();

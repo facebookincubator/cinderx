@@ -7,6 +7,7 @@ import types
 import unittest
 from typing import Callable
 
+import cinderx.jit
 import cinderx.test_support as cinder_support
 from cinderx.test_support import passUnless, undo_fail_decorators
 
@@ -58,6 +59,39 @@ def _reassemble_for_jit(ops, shell_function):
     f = cinder_support.failUnlessJITCompiled(shell_function)
     f = cinder_support.fail_if_deopt(f)
     return f
+
+
+def _patch_oparg(func, opname, oparg):
+    """Replace the oparg of func's first `opname` instruction."""
+    code = func.__code__
+    raw = bytearray(code.co_code)
+    op = opcode.opmap[opname]
+    idx = next(i for i in range(0, len(raw), 2) if raw[i] == op)
+    raw[idx + 1] = oparg
+    func.__code__ = code.replace(co_code=bytes(raw))
+    return func
+
+
+def _with_invalid_compare_op(func):
+    """
+    Replace func's first COMPARE_OP with an invalid comparison (op 6; Py_GE is
+    5). Callers put it on a branch that never runs, so the function still works
+    interpreted.
+    """
+    return _patch_oparg(func, "COMPARE_OP", 6 << 5)
+
+
+def _valid_compare_callee(a, b):
+    if a:
+        return a < b
+    return b
+
+
+@_with_invalid_compare_op
+def _invalid_compare_callee(a, b):
+    if a:
+        return a < b
+    return b
 
 
 # Myself and LLMs tried really hard but we couldn't figure out a way to
@@ -273,6 +307,114 @@ class Python314Bytecodes(cinder_support.CinderXTestCase):
 
         self.assertEqual(x({"j": 3}), 6)
         self.assertBytecodeContains(x, "DICT_MERGE")
+
+    @cinder_support.skip_unless_jit("Checks JIT handling of a hand-built oparg")
+    def test_DICT_MERGE_oparg_2(self):
+        # CPython accepts any DICT_MERGE oparg >= 1; codegen only emits 1.
+        def shell(fn, a, base_kw, kw):
+            return [a, a, a, a, a, a]
+
+        f = _reassemble_for_jit(
+            [
+                ("RESUME", 0),
+                ("LOAD_FAST", 0),
+                ("PUSH_NULL", 0),
+                ("LOAD_FAST", 1),
+                ("BUILD_MAP", 0),
+                ("LOAD_FAST", 2),
+                ("DICT_MERGE", 1),
+                ("LOAD_FAST", 1),
+                ("LOAD_FAST", 3),
+                ("DICT_MERGE", 2),
+                ("POP_TOP", 0),
+                ("CALL_FUNCTION_EX", 0),
+                ("RETURN_VALUE", 0),
+            ],
+            shell,
+        )
+
+        def target(*a, **k):
+            return a, k
+
+        self.assertEqual(f(target, (1,), {"x": 2}, {"y": 3}), ((1,), {"x": 2, "y": 3}))
+        self.assertBytecodeContains(f, "DICT_MERGE", 2)
+        # Duplicate-key errors still name the callable on 3.15+.
+        with self.assertRaisesRegex(
+            TypeError, r"target\(\) got multiple values for keyword argument 'x'"
+        ):
+            undo_fail_decorators(f)(target, (), {"x": 2}, {"x": 3})
+
+    @cinder_support.skip_unless_jit("Checks JIT handling of a hand-built oparg")
+    def test_COPY_FREE_VARS_0(self):
+        # CPython runs COPY_FREE_VARS 0 as a no-op in a function without free
+        # variables.
+        def shell(a):
+            return a
+
+        f = _reassemble_for_jit(
+            [
+                ("COPY_FREE_VARS", 0),
+                ("RESUME", 0),
+                ("LOAD_FAST", 0),
+                ("RETURN_VALUE", 0),
+            ],
+            shell,
+        )
+        self.assertEqual(f(1), 1)
+        self.assertBytecodeContains(f, "COPY_FREE_VARS", 0)
+
+    @cinder_support.skip_unless_jit("Checks JIT compile failure")
+    def test_invalid_COMPARE_OP_fails_compile(self):
+        @_with_invalid_compare_op
+        def f(a, b):
+            if a:
+                return a < b
+            return b
+
+        with self.assertRaisesRegex(RuntimeError, "PYJIT_RESULT_UNKNOWN_ERROR"):
+            cinderx.jit.force_compile(f)
+        self.assertFalse(cinderx.jit.is_jit_compiled(f))
+        self.assertEqual(f(0, 2), 2)
+
+    @cinder_support.skip_unless_jit("Checks JIT compile failure")
+    def test_stack_depth_beyond_stack_fails_compile(self):
+        for opname in ("COPY", "SWAP"):
+            with self.subTest(opname=opname):
+
+                def f(a, b):
+                    if a:
+                        return 0 < a < b
+                    return b
+
+                # The chained comparison uses COPY and SWAP on a branch that
+                # never runs; point them far below the bottom of the stack.
+                _patch_oparg(f, opname, 50)
+                with self.assertRaisesRegex(RuntimeError, "PYJIT_RESULT_UNKNOWN_ERROR"):
+                    cinderx.jit.force_compile(f)
+                self.assertFalse(cinderx.jit.is_jit_compiled(f))
+                self.assertEqual(f(0, 2), 2)
+
+    @cinder_support.skip_unless_jit("Checks JIT inlining failure")
+    def test_invalid_COMPARE_OP_callee_not_inlined(self):
+        def valid_caller(b):
+            return _valid_compare_callee(0, b) + 1
+
+        def invalid_caller(b):
+            return _invalid_compare_callee(0, b) + 1
+
+        was_enabled = cinderx.jit.is_hir_inliner_enabled()
+        cinderx.jit.enable_hir_inliner()
+        try:
+            cinderx.jit.force_compile(valid_caller)
+            cinderx.jit.force_compile(invalid_caller)
+        finally:
+            if not was_enabled:
+                cinderx.jit.disable_hir_inliner()
+
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(valid_caller), 1)
+        self.assertEqual(cinderx.jit.get_num_inlined_functions(invalid_caller), 0)
+        self.assertTrue(cinderx.jit.is_jit_compiled(invalid_caller))
+        self.assertEqual(invalid_caller(2), 3)
 
     def test_LOAD_SUPER_ATTR_CALL_bound(self):
         class A:

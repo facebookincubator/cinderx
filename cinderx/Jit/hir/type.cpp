@@ -740,7 +740,7 @@ Type prim_type_to_type(int prim_type) {
     case TYPED_ERROR:
       return TCInt32;
     default:
-      JIT_ABORT("Non-primitive or unsupported Python type: {}", prim_type);
+      JIT_THROW("Non-primitive or unsupported Python type: {}", prim_type);
   }
 }
 

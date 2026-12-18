@@ -244,7 +244,7 @@ BCOffset BytecodeInstruction::getJumpTarget() const {
   // will end up on its own in an unreachable block.
   if (opcode() == FOR_ITER) {
     BytecodeInstruction target_bc{code_, target};
-    JIT_CHECK(target_bc.opcode() == END_FOR, "Expected END_FOR");
+    JIT_THROW_IF(target_bc.opcode() != END_FOR, "Expected END_FOR");
     return target_bc.nextInstrOffset();
   }
   return target;
