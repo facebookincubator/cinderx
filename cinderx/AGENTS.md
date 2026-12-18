@@ -1,8 +1,5 @@
 # AGENTS.md
 
-This file provides guidance to AI coding agents when working with code in this
-directory.
-
 **Important**: If the file `Internal/AGENTS.md` exists, you MUST read it before
 proceeding with any task. It contains additional context for internal
 development environments.
