@@ -34,6 +34,11 @@ test_cinderx.test_jit_inliner.*
 # the process, so every repetition leaves them behind.
 test_cinderx.test_compiler.test_static.test_augassign.AugAssignTests.test_primitive_aug_assign_widens_field_and_array_element
 
+# Each test force-compiles fresh Static Python functions, and the compiled
+# functions are never freed, so every repetition reports them as leaked (the
+# same reason they are in refleak_prefork_skip_tests.txt).
+test_cinderx.test_compiler.test_static.test_primitives.JITPrimitiveConversionTests.*
+
 # Known CinderX limitation: the JIT tracks which functions use a compile by
 # their vectorcall. These tests replace a compiled function's vectorcall with
 # PyFunction_SetVectorcall(), so the function's reference to its compile is
