@@ -796,9 +796,8 @@ PhiSupport processPhis(
     auto output = phi.output();
     auto& rstate = in_state.getModel(output);
 
-    // No more analysis is needed if the value isn't refcounted, or if it's
-    // already owned.
-    if (isUncounted(output) || rstate.isOwned()) {
+    // No more analysis is needed if the value isn't refcounted.
+    if (isUncounted(output)) {
       continue;
     }
 
@@ -807,8 +806,10 @@ PhiSupport processPhis(
     // Dead phi inputs with an owned reference force the phi output to be
     // owned. We also keep track of which Phi outputs these owned references
     // are forwarded into, so borrow support that depends on the now-dead
-    // registers can be updated.
-    bool promote_output = false;
+    // registers can be updated. This is needed even if the output is already
+    // owned from an earlier visit to the block, because the borrow support of
+    // the other live values is recomputed from the predecessors every time.
+    bool promote_output = rstate.isOwned();
     for (PhiInput& input : inputs) {
       Register* model = input.rstate->model();
       if (!isLiveIn(block, model, in_state) && input.rstate->isOwned()) {

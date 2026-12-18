@@ -8549,4 +8549,508 @@ fun jittestmodule:test {
     Return v13
   }
 }
+--- Test Name ---
+BorrowSupportIsForwardedToPhiOutputsAlreadyOwned
+--- Input ---
+# HIR
+fun test {
+  bb 0 {
+    v0 = LoadArg<0>
+    v1 = LoadConst<Nullptr>
+    Branch<1>
+  }
+  bb 1 {
+    v2 = Phi<0, 4> v1 v6
+    v3 = Phi<0, 4> v1 v8
+    v4 = Phi<0, 4> v1 v9
+    CondBranch<2, 5> v0
+  }
+  bb 2 {
+    v5 = MakeDict<0>
+    v6 = CheckExc v5
+    v7 = MakeDict<0>
+    v8 = CheckExc v7
+    Branch<3>
+  }
+  bb 3 {
+    v9 = Phi<2, 3> v8 v6
+    CondBranch<3, 4> v0
+  }
+  bb 4 {
+    Branch<1>
+  }
+  bb 5 {
+    v10 = VectorCall<1> v2 v3
+    v11 = CheckExc v10
+    Return<OptObject> v4
+  }
+}
+--- Expected 3.12 ---
+fun test {
+  bb 0 {
+    v0:Object = LoadArg<0>
+    v1:Nullptr = LoadConst<Nullptr>
+    Branch<1>
+  }
+
+  bb 1 (preds 0, 4) {
+    v2:OptMortalDictExact = Phi<0, 4> v1 v6
+    v3:OptMortalDictExact = Phi<0, 4> v1 v8
+    v4:OptMortalDictExact = Phi<0, 4> v1 v9
+    CondBranch<2, 5> v0
+  }
+
+  bb 2 (preds 1) {
+    XDecref v2
+    XDecref v3
+    v5:MortalDictExact = MakeDict<0> {
+      LiveValues<1> b:v0
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v6:MortalDictExact = CheckExc v5 {
+      LiveValues<2> b:v0 o:v5
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v7:MortalDictExact = MakeDict<0> {
+      LiveValues<2> b:v0 o:v6
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v8:MortalDictExact = CheckExc v7 {
+      LiveValues<3> b:v0 o:v6 o:v7
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Branch<3>
+  }
+
+  bb 3 (preds 2, 6) {
+    v9:MortalDictExact = Phi<2, 6> v8 v6
+    CondBranch<6, 4> v0
+  }
+
+  bb 6 (preds 3) {
+    Branch<3>
+  }
+
+  bb 4 (preds 3) {
+    Branch<1>
+  }
+
+  bb 5 (preds 1) {
+    v10:Object = VectorCall<1> v2 v3 {
+      LiveValues<3> o:v2 o:v3 b:v4
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    XIncref v4
+    XDecref v2
+    XDecref v3
+    v11:Object = CheckExc v10 {
+      LiveValues<2> o:v4 o:v10
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Decref v11
+    Return<OptObject> v4
+  }
+}
+--- Expected 3.14 ---
+fun test {
+  bb 0 {
+    v0:Object = LoadArg<0>
+    v1:Nullptr = LoadConst<Nullptr>
+    Branch<1>
+  }
+
+  bb 1 (preds 0, 4) {
+    v2:OptMortalDictExact = Phi<0, 4> v1 v6
+    v3:OptMortalDictExact = Phi<0, 4> v1 v8
+    v4:OptMortalDictExact = Phi<0, 4> v1 v9
+    CondBranch<2, 5> v0
+  }
+
+  bb 2 (preds 1) {
+    XDecref v2
+    XDecref v3
+    v5:MortalDictExact = MakeDict<0> {
+      LiveValues<1> b:v0
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v6:MortalDictExact = CheckExc v5 {
+      LiveValues<2> b:v0 o:v5
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v7:MortalDictExact = MakeDict<0> {
+      LiveValues<2> b:v0 o:v6
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v8:MortalDictExact = CheckExc v7 {
+      LiveValues<3> b:v0 o:v6 o:v7
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Branch<3>
+  }
+
+  bb 3 (preds 2, 6) {
+    v9:MortalDictExact = Phi<2, 6> v8 v6
+    CondBranch<6, 4> v0
+  }
+
+  bb 6 (preds 3) {
+    Branch<3>
+  }
+
+  bb 4 (preds 3) {
+    Branch<1>
+  }
+
+  bb 5 (preds 1) {
+    v10:Object = VectorCall<1> v2 v3 {
+      LiveValues<3> o:v2 o:v3 b:v4
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    XIncref v4
+    XDecref v2
+    XDecref v3
+    v11:Object = CheckExc v10 {
+      LiveValues<2> o:v4 o:v10
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Decref v11
+    Return<OptObject> v4
+  }
+}
+--- Expected 3.15 ---
+fun test {
+  bb 0 {
+    v0:Object = LoadArg<0>
+    v1:Nullptr = LoadConst<Nullptr>
+    Branch<1>
+  }
+
+  bb 1 (preds 0, 4) {
+    v2:OptMortalDictExact = Phi<0, 4> v1 v6
+    v3:OptMortalDictExact = Phi<0, 4> v1 v8
+    v4:OptMortalDictExact = Phi<0, 4> v1 v9
+    CondBranch<2, 5> v0
+  }
+
+  bb 2 (preds 1) {
+    XDecref v2
+    XDecref v3
+    v5:MortalDictExact = MakeDict<0> {
+      LiveValues<1> b:v0
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v6:MortalDictExact = CheckExc v5 {
+      LiveValues<2> b:v0 o:v5
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v7:MortalDictExact = MakeDict<0> {
+      LiveValues<2> b:v0 o:v6
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v8:MortalDictExact = CheckExc v7 {
+      LiveValues<3> b:v0 o:v6 o:v7
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Branch<3>
+  }
+
+  bb 3 (preds 2, 6) {
+    v9:MortalDictExact = Phi<2, 6> v8 v6
+    CondBranch<6, 4> v0
+  }
+
+  bb 6 (preds 3) {
+    Branch<3>
+  }
+
+  bb 4 (preds 3) {
+    Branch<1>
+  }
+
+  bb 5 (preds 1) {
+    v10:Object = VectorCall<1> v2 v3 {
+      LiveValues<3> o:v2 o:v3 b:v4
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    XIncref v4
+    XDecref v2
+    XDecref v3
+    v11:Object = CheckExc v10 {
+      LiveValues<2> o:v4 o:v10
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Decref v11
+    Return<OptObject> v4
+  }
+}
+--- Expected 3.16 ---
+fun test {
+  bb 0 {
+    v0:Object = LoadArg<0>
+    v1:Nullptr = LoadConst<Nullptr>
+    Branch<1>
+  }
+
+  bb 1 (preds 0, 4) {
+    v2:OptMortalDictExact = Phi<0, 4> v1 v6
+    v3:OptMortalDictExact = Phi<0, 4> v1 v8
+    v4:OptMortalDictExact = Phi<0, 4> v1 v9
+    CondBranch<2, 5> v0
+  }
+
+  bb 2 (preds 1) {
+    XDecref v2
+    XDecref v3
+    v5:MortalDictExact = MakeDict<0> {
+      LiveValues<1> b:v0
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v6:MortalDictExact = CheckExc v5 {
+      LiveValues<2> b:v0 o:v5
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v7:MortalDictExact = MakeDict<0> {
+      LiveValues<2> b:v0 o:v6
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v8:MortalDictExact = CheckExc v7 {
+      LiveValues<3> b:v0 o:v6 o:v7
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Branch<3>
+  }
+
+  bb 3 (preds 2, 6) {
+    v9:MortalDictExact = Phi<2, 6> v8 v6
+    CondBranch<6, 4> v0
+  }
+
+  bb 6 (preds 3) {
+    Branch<3>
+  }
+
+  bb 4 (preds 3) {
+    Branch<1>
+  }
+
+  bb 5 (preds 1) {
+    v10:Object = VectorCall<1> v2 v3 {
+      LiveValues<3> o:v2 o:v3 b:v4
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    XIncref v4
+    XDecref v2
+    XDecref v3
+    v11:Object = CheckExc v10 {
+      LiveValues<2> o:v4 o:v10
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Decref v11
+    Return<OptObject> v4
+  }
+}
+--- Expected 3.14t ---
+fun test {
+  bb 0 {
+    v0:Object = LoadArg<0>
+    v1:Nullptr = LoadConst<Nullptr>
+    Branch<1>
+  }
+
+  bb 1 (preds 0, 4) {
+    v2:OptMortalDictExact = Phi<0, 4> v1 v6
+    v3:OptMortalDictExact = Phi<0, 4> v1 v8
+    v4:OptMortalDictExact = Phi<0, 4> v1 v9
+    CondBranch<2, 5> v0
+  }
+
+  bb 2 (preds 1) {
+    XDecref v2
+    XDecref v3
+    v5:MortalDictExact = MakeDict<0> {
+      LiveValues<1> b:v0
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v6:MortalDictExact = CheckExc v5 {
+      LiveValues<2> b:v0 o:v5
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v7:MortalDictExact = MakeDict<0> {
+      LiveValues<2> b:v0 o:v6
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v8:MortalDictExact = CheckExc v7 {
+      LiveValues<3> b:v0 o:v6 o:v7
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Branch<3>
+  }
+
+  bb 3 (preds 2, 6) {
+    v9:MortalDictExact = Phi<2, 6> v8 v6
+    CondBranch<6, 4> v0
+  }
+
+  bb 6 (preds 3) {
+    Branch<3>
+  }
+
+  bb 4 (preds 3) {
+    Branch<1>
+  }
+
+  bb 5 (preds 1) {
+    v10:Object = VectorCall<1> v2 v3 {
+      LiveValues<3> o:v2 o:v3 b:v4
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    XIncref v4
+    XDecref v2
+    XDecref v3
+    v11:Object = CheckExc v10 {
+      LiveValues<2> o:v4 o:v10
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Decref v11
+    Return<OptObject> v4
+  }
+}
+--- Expected 3.15t ---
+fun test {
+  bb 0 {
+    v0:Object = LoadArg<0>
+    v1:Nullptr = LoadConst<Nullptr>
+    Branch<1>
+  }
+
+  bb 1 (preds 0, 4) {
+    v2:OptMortalDictExact = Phi<0, 4> v1 v6
+    v3:OptMortalDictExact = Phi<0, 4> v1 v8
+    v4:OptMortalDictExact = Phi<0, 4> v1 v9
+    CondBranch<2, 5> v0
+  }
+
+  bb 2 (preds 1) {
+    XDecref v2
+    XDecref v3
+    v5:MortalDictExact = MakeDict<0> {
+      LiveValues<1> b:v0
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v6:MortalDictExact = CheckExc v5 {
+      LiveValues<2> b:v0 o:v5
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v7:MortalDictExact = MakeDict<0> {
+      LiveValues<2> b:v0 o:v6
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    v8:MortalDictExact = CheckExc v7 {
+      LiveValues<3> b:v0 o:v6 o:v7
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Branch<3>
+  }
+
+  bb 3 (preds 2, 6) {
+    v9:MortalDictExact = Phi<2, 6> v8 v6
+    CondBranch<6, 4> v0
+  }
+
+  bb 6 (preds 3) {
+    Branch<3>
+  }
+
+  bb 4 (preds 3) {
+    Branch<1>
+  }
+
+  bb 5 (preds 1) {
+    v10:Object = VectorCall<1> v2 v3 {
+      LiveValues<3> o:v2 o:v3 b:v4
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    XIncref v4
+    XDecref v2
+    XDecref v3
+    v11:Object = CheckExc v10 {
+      LiveValues<2> o:v4 o:v10
+      FrameState {
+        CurInstrOffset -2
+      }
+    }
+    Decref v11
+    Return<OptObject> v4
+  }
+}
 --- End ---
