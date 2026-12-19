@@ -3000,7 +3000,12 @@ PyObject* print_hir(PyObject* mod, PyObject* func) {
     return nullptr;
   }
 
-  compiled_func->printHIR();
+  try {
+    compiled_func->printHIR();
+  } catch (const std::exception& exn) {
+    setRuntimeError(exn);
+    return nullptr;
+  }
   Py_RETURN_NONE;
 }
 

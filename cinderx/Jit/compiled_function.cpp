@@ -506,9 +506,9 @@ void CompiledFunction::disassemble() const {
 }
 
 void CompiledFunction::printHIR() const {
-  JIT_CHECK(
-      data_->irfunc != nullptr,
-      "Can only call CompiledFunction::printHIR() from a debug build");
+  JIT_THROW_IF(
+      data_->irfunc == nullptr,
+      "HIR was not retained; enable -X cinderx-jit-debug before compiling");
   hir::HIRPrinter printer{/*symbolize*/ true};
   printer.print(std::cout, *data_->irfunc);
 }

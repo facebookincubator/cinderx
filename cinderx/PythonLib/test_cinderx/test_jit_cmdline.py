@@ -858,6 +858,20 @@ class CmdLineTest(unittest.TestCase):
         self.assertIn("UnicodeEncodeError", proc.stderr)
         self.assertNotIn(_OK, proc.stdout)
 
+    def test_print_hir_without_retained_hir_does_not_abort(self) -> None:
+        source = _COMPILE_SAMPLE + textwrap.dedent("""\
+            import _cinderx
+
+            try:
+                _cinderx.print_hir(sample)
+            except RuntimeError as exc:
+                assert "HIR was not retained" in str(exc), str(exc)
+            else:
+                raise AssertionError("expected a missing HIR error")
+            assert sample(41) == 42
+            """)
+        self._assert_ok(self._run(["-X", "cinderx-jit-debug=0", "-c", source]))
+
     # Help.
 
     def test_help(self) -> None:
