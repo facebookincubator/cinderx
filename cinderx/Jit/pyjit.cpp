@@ -5280,7 +5280,12 @@ int initialize(BorrowedRef<> cinderx_module) {
     jit_list->parseFile(getConfig().jit_list.filename.c_str());
   }
 
-  jit::init_jit_genobject_type();
+  cinderx::ModuleState* mod_state = cinderx::getModuleState(cinderx_module);
+  JIT_THROW_IF(
+      mod_state == nullptr,
+      "Cannot initialize JIT, CinderX module state doesn't exist");
+
+  jit::init_jit_genobject_type(mod_state);
 
   // Initialize the CompiledFunction type.
   if (jit::initCompiledFunctionType() < 0) {
@@ -5295,7 +5300,6 @@ int initialize(BorrowedRef<> cinderx_module) {
   ensureForkHandlersRegistered();
 
   // Create code allocator after jit::Config has been filled out.
-  cinderx::ModuleState* mod_state = cinderx::getModuleState(cinderx_module);
   mod_state->code_allocator.reset(
       CodeAllocator::make(std::make_unique<CodeReservation>()));
 

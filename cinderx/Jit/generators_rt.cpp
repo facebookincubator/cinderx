@@ -1117,14 +1117,8 @@ void acceptAnyReceiver(PyTypeObject* type) {
 } // namespace
 
 // Cache/copy features of PyGen_Type so we don't need to reimplement them.
-void init_jit_genobject_type() {
+void init_jit_genobject_type(ModuleState* state) {
   using namespace std::literals;
-
-  auto state = cinderx::getModuleState();
-  JIT_THROW_IF(
-      state == nullptr,
-      "Cannot initialize JIT generator types, CinderX module state doesn't "
-      "exist");
 
   // Copy base type functions.
   BorrowedRef<PyTypeObject> gen_type = state->gen_type;

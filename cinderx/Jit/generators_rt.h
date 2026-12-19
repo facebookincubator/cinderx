@@ -66,7 +66,7 @@ inline bool deopt_jit_gen(PyGenObject* gen) {
   return deopt_jit_gen(reinterpret_cast<PyObject*>(gen));
 }
 
-void init_jit_genobject_type();
+void init_jit_genobject_type(ModuleState* state);
 void shutdown_jit_genobject_type();
 
 // Swap am_send on JIT gen/coro types to a wrapper that deopts generators
