@@ -9,6 +9,7 @@
 
 #if defined(__linux__)
 #include <sys/mman.h>
+#include <sys/resource.h>
 #endif
 
 #include <array>
@@ -89,6 +90,58 @@ void addSplitTestCode(
   result = allocator->addCode(&code);
   ASSERT_EQ(result.error, asmjit::kErrorOk);
   ASSERT_NE(result.addr, nullptr);
+}
+
+#endif
+
+#if defined(__linux__)
+
+TEST_F(CodeAllocatorTest, MappingFailureIsRecoverable) {
+  for (bool split : {false, true}) {
+    SCOPED_TRACE(split);
+    auto& mem = getMutableConfig().mem;
+    mem.multiple_code_sections = split;
+    mem.hinted_code_allocation = false;
+    CodeAllocatorCinder allocator{nullptr};
+
+    asmjit::CodeHolder code;
+    ASSERT_EQ(code.init(allocator.asmJitEnvironment()), asmjit::kErrorOk);
+    arch::Builder as(&code);
+    const uint32_t word = 0;
+    ASSERT_EQ(as.embed(&word, sizeof(word)), asmjit::kErrorOk);
+    if (split) {
+      asmjit::Section* coldtext = nullptr;
+      ASSERT_EQ(
+          code.newSection(
+              &coldtext,
+              codeSectionName(CodeSection::kCold),
+              SIZE_MAX,
+              code.textSection()->flags(),
+              code.textSection()->alignment()),
+          asmjit::kErrorOk);
+      ASSERT_EQ(as.section(coldtext), asmjit::kErrorOk);
+      ASSERT_EQ(as.embed(&word, sizeof(word)), asmjit::kErrorOk);
+    }
+    ASSERT_EQ(as.finalize(), asmjit::kErrorOk);
+
+    struct rlimit saved_limit;
+    ASSERT_EQ(getrlimit(RLIMIT_AS, &saved_limit), 0);
+    struct rlimit limit = saved_limit;
+    limit.rlim_cur = 0;
+    ASSERT_EQ(setrlimit(RLIMIT_AS, &limit), 0);
+    AllocateResult failed = allocator.addCode(&code);
+    ASSERT_EQ(setrlimit(RLIMIT_AS, &saved_limit), 0);
+
+    EXPECT_EQ(failed.error, asmjit::kErrorOutOfMemory);
+    EXPECT_EQ(failed.addr, nullptr);
+    EXPECT_EQ(allocator.usedBytes(), 0);
+    EXPECT_EQ(allocator.lostBytes(), 0);
+
+    AllocateResult retry = allocator.addCode(&code);
+    EXPECT_EQ(retry.error, asmjit::kErrorOk);
+    EXPECT_NE(retry.addr, nullptr);
+    EXPECT_EQ(allocator.usedBytes(), sizeof(word) * (split ? 2 : 1));
+  }
 }
 
 #endif

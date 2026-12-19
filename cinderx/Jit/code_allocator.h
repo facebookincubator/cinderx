@@ -182,7 +182,7 @@ class CodeAllocatorCinder : public CodeAllocator {
 
   // Ensure the given bump allocator has at least `size` bytes free, allocating
   // a new chunk if necessary.
-  void ensureSpace(
+  asmjit::Error ensureSpace(
       uint8_t*& alloc,
       size_t& alloc_free,
       size_t size,
@@ -193,7 +193,7 @@ class CodeAllocatorCinder : public CodeAllocator {
   // allocated and split between hot (first half) and cold (second half). This
   // guarantees cross-section jumps are within ARM64's relative branch range
   // (±128MB for B/BL, ±1MB for B.cond). Used only on aarch64.
-  void ensureSplitSpace(size_t hot_needed, size_t cold_needed);
+  asmjit::Error ensureSplitSpace(size_t hot_needed, size_t cold_needed);
 
   // Register unwind info for a whole chunk.  Chunks are never freed
   // or reused while the allocator lives, so one registration covers

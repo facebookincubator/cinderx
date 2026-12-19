@@ -260,15 +260,12 @@ uint8_t* allocPages(
 #endif
   void* res =
       mmap(nullptr, size, PROT_EXEC | PROT_READ | PROT_WRITE, flags, -1, 0);
-  JIT_CHECK(
-      res != MAP_FAILED,
-      "Failed to allocate {} bytes of memory for code",
-      size);
+  if (res == MAP_FAILED) {
+    return nullptr;
+  }
 #else
   void* res = VirtualAlloc(
       nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-  JIT_CHECK(
-      res != nullptr, "Failed to allocate {} bytes of memory for code", size);
 #endif
   return static_cast<uint8_t*>(res);
 }
@@ -463,20 +460,22 @@ CodeAllocatorCinder::~CodeAllocatorCinder() {
   }
 }
 
-void CodeAllocatorCinder::ensureSpace(
+asmjit::Error CodeAllocatorCinder::ensureSpace(
     uint8_t*& alloc,
     size_t& alloc_free,
     size_t size,
     bool use_huge_pages) {
   if (alloc_free >= size) {
-    return;
+    return asmjit::kErrorOk;
   }
-
-  lost_bytes_.fetch_add(alloc_free, std::memory_order_relaxed);
 
   size_t chunk_size =
       (((size + kChunkHeaderSize) / kAllocSize) + 1) * kAllocSize;
   uint8_t* res = allocChunk(chunk_size);
+  if (res == nullptr) {
+    return asmjit::kErrorOutOfMemory;
+  }
+  lost_bytes_.fetch_add(alloc_free, std::memory_order_relaxed);
   if (use_huge_pages && setHugePages(res, chunk_size)) {
     huge_allocs_.fetch_add(1, std::memory_order_relaxed);
   } else {
@@ -487,6 +486,7 @@ void CodeAllocatorCinder::ensureSpace(
   alloc = res + kChunkHeaderSize;
   alloc_free = chunk_size - kChunkHeaderSize;
   registerChunkUnwindInfo(res, chunk_size);
+  return asmjit::kErrorOk;
 }
 
 void CodeAllocatorCinder::registerChunkUnwindInfo(
@@ -499,11 +499,11 @@ void CodeAllocatorCinder::registerChunkUnwindInfo(
   }
 }
 
-void CodeAllocatorCinder::ensureSplitSpace(
+asmjit::Error CodeAllocatorCinder::ensureSplitSpace(
     size_t hot_needed,
     size_t cold_needed) {
   if (hot_alloc_free_ >= hot_needed && cold_alloc_free_ >= cold_needed) {
-    return;
+    return asmjit::kErrorOk;
   }
 
   // When either side needs a new allocation, allocate a single contiguous
@@ -513,13 +513,15 @@ void CodeAllocatorCinder::ensureSplitSpace(
   // independent mmap() calls could place hot and cold regions too far apart,
   // causing asmjit's relocateToBase()/resolveUnresolvedLinks() to fail with
   // kErrorInvalidDisplacement.
-  lost_bytes_.fetch_add(
-      hot_alloc_free_ + cold_alloc_free_, std::memory_order_relaxed);
-
   size_t total_needed = hot_needed + cold_needed;
   size_t chunk_size =
       (((total_needed + kChunkHeaderSize) / kAllocSize) + 1) * kAllocSize;
   uint8_t* res = allocChunk(chunk_size);
+  if (res == nullptr) {
+    return asmjit::kErrorOutOfMemory;
+  }
+  lost_bytes_.fetch_add(
+      hot_alloc_free_ + cold_alloc_free_, std::memory_order_relaxed);
   if (setHugePages(res, chunk_size)) {
     huge_allocs_.fetch_add(1, std::memory_order_relaxed);
   } else {
@@ -539,6 +541,7 @@ void CodeAllocatorCinder::ensureSplitSpace(
   cold_alloc_ = hot_alloc_ + hot_share;
   cold_alloc_free_ = usable_size - hot_share;
   registerChunkUnwindInfo(res, chunk_size);
+  return asmjit::kErrorOk;
 }
 
 AllocateResult CodeAllocatorCinder::addSplitCode(asmjit::CodeHolder* code) {
@@ -563,18 +566,18 @@ AllocateResult CodeAllocatorCinder::addSplitCode(asmjit::CodeHolder* code) {
     // On ARM64, branch displacements are limited (±128MB for B/BL, ±1MB for
     // B.cond). Allocate hot and cold from a single contiguous region so
     // cross-section jumps are always in range.
-    ensureSplitSpace(
-        roundUp(hot_size, kCodeAlignment), roundUp(cold_size, kCodeAlignment));
+    PROPAGATE_ERROR(ensureSplitSpace(
+        roundUp(hot_size, kCodeAlignment), roundUp(cold_size, kCodeAlignment)));
 #else
     // On x86-64, RIP-relative addressing has a ±2GB range, and on Linux hot
     // and cold chunks are carved out of the same address space reservation.
-    ensureSpace(
-        hot_alloc_, hot_alloc_free_, roundUp(hot_size, kCodeAlignment), true);
-    ensureSpace(
+    PROPAGATE_ERROR(ensureSpace(
+        hot_alloc_, hot_alloc_free_, roundUp(hot_size, kCodeAlignment), true));
+    PROPAGATE_ERROR(ensureSpace(
         cold_alloc_,
         cold_alloc_free_,
         roundUp(cold_size, kCodeAlignment),
-        getConfig().mem.cold_code_huge_pages);
+        getConfig().mem.cold_code_huge_pages));
 #endif
 
     // Fix up offsets for each code section before resolving links.
@@ -649,11 +652,11 @@ AllocateResult CodeAllocatorCinder::addCode(asmjit::CodeHolder* code) {
   PROPAGATE_ERROR(code->resolveUnresolvedLinks());
 
   size_t max_code_size = code->codeSize();
-  ensureSpace(
+  PROPAGATE_ERROR(ensureSpace(
       hot_alloc_,
       hot_alloc_free_,
       roundUp(max_code_size, kCodeAlignment),
-      true);
+      true));
 
   PROPAGATE_ERROR(code->relocateToBase(uintptr_t(hot_alloc_)));
 
