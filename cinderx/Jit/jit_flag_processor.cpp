@@ -185,6 +185,9 @@ bool FlagProcessor::hasHandled(std::string_view option_name) {
 }
 
 void FlagProcessor::setFlags(PyObject* cmdline_args) {
+  if (cmdline_args == nullptr) {
+    return;
+  }
   for (auto& option : options_) {
     option->handled = false;
 
@@ -193,10 +196,16 @@ void FlagProcessor::setFlags(PyObject* cmdline_args) {
     if (handleCliFlag(*option, cmdline_args)) {
       found = option->cmdline_flag;
     }
+    if (PyErr_Occurred()) {
+      return;
+    }
 
     // Otherwise check to see if it can be found via an environment variable.
     if (found.empty() && handleEnvVar(*option)) {
       found = option->environment_variable;
+    }
+    if (PyErr_Occurred()) {
+      return;
     }
 
     if (!found.empty()) {
@@ -217,11 +226,18 @@ void FlagProcessor::setFlags(PyObject* cmdline_args) {
   PyObject* key;
   PyObject* value;
   for (Py_ssize_t pos = 0; PyDict_Next(cmdline_args, &pos, &key, &value);) {
+    if (!PyUnicode_Check(key)) {
+      continue;
+    }
     const char* raw_option = PyUnicode_AsUTF8(key);
-    JIT_CHECK(
-        raw_option != nullptr,
-        "Failed to convert command line key of type '{}' to a string",
-        Py_TYPE(key)->tp_name);
+    if (raw_option == nullptr) {
+      // On POSIX, CPython can preserve undecodable argv bytes as surrogates.
+      if (!PyErr_ExceptionMatches(PyExc_UnicodeEncodeError)) {
+        return;
+      }
+      PyErr_Clear();
+      continue;
+    }
     std::string_view option = raw_option;
     if (option.starts_with("cinderx-jit") && !canHandle(option)) {
       JIT_LOG("Warning: JIT cannot handle X-option {}", option);
@@ -234,31 +250,34 @@ bool FlagProcessor::handleCliFlag(
     BorrowedRef<> cmdline_args) {
   const char* flag = option.cmdline_flag.c_str();
   auto key = Ref<>::steal(PyUnicode_FromString(flag));
-  JIT_CHECK(key != nullptr, "Failed to allocate Python string for '{}'", flag);
+  if (key == nullptr) {
+    return false;
+  }
 
   // Check if option is specified in the command line arguments.
-  std::string found;
-  BorrowedRef<> resolves_to = PyDict_GetItem(cmdline_args, key);
+  BorrowedRef<> resolves_to = PyDict_GetItemWithError(cmdline_args, key);
 
   // If it wasn't found, try the old school "-X jit-..." scheme.
-  if (resolves_to == nullptr) {
+  if (resolves_to == nullptr && !PyErr_Occurred()) {
     constexpr std::string_view prefix = "cinderx-";
     std::string_view flag_view = flag;
     if (flag_view.starts_with(prefix)) {
       flag_view.remove_prefix(prefix.size());
       // This is safe because the string view is still NUL-terminated.
       key = Ref<>::steal(PyUnicode_FromString(flag_view.data()));
-      JIT_CHECK(
-          key != nullptr,
-          "Failed to allocate Python string for '{}'",
-          flag_view);
-      resolves_to = PyDict_GetItem(cmdline_args, key);
+      if (key == nullptr) {
+        return false;
+      }
+      resolves_to = PyDict_GetItemWithError(cmdline_args, key);
     }
   }
 
   if (resolves_to != nullptr) {
     const char* resolved =
         PyUnicode_Check(resolves_to) ? PyUnicode_AsUTF8(resolves_to) : "";
+    if (resolved == nullptr) {
+      return false;
+    }
     option.callback_on_match(resolved);
     return true;
   }

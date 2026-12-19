@@ -847,6 +847,17 @@ class CmdLineTest(unittest.TestCase):
                 check,
             )
 
+    @unittest.skipUnless(os.name == "posix", "requires surrogateescaped argv")
+    def test_undecodable_unrelated_x_option_is_ignored(self) -> None:
+        self._assert_ok(self._run(["-X", "other-\udcff", "-c", _COMPILE_SAMPLE]))
+
+    @unittest.skipUnless(os.name == "posix", "requires surrogateescaped argv")
+    def test_undecodable_jit_x_option_value_does_not_abort(self) -> None:
+        proc = self._run(["-X", "cinderx-jit-max-code-size=\udcff", "-c", _HELLO])
+        self.assertGreater(proc.returncode, 0, proc.stderr)
+        self.assertIn("UnicodeEncodeError", proc.stderr)
+        self.assertNotIn(_OK, proc.stdout)
+
     # Help.
 
     def test_help(self) -> None:

@@ -1044,6 +1044,9 @@ FlagProcessor initFlagProcessor() {
       "Support instrumentation (e.g. monitoring/tracing/profiling)");
 
   flag_processor.setFlags(PySys_GetXOptions());
+  if (PyErr_Occurred()) {
+    return flag_processor;
+  }
 
   // Perf sets this for Intel PT/BTS. Match its JVM jitdump agent's handling of
   // empty and "0" values.
