@@ -752,6 +752,30 @@ class CheckedListTests(StaticTestBase):
             # pyrefly: ignore [unsupported-operation]
             self.assertEqual(type(li), CheckedList[int])
 
+    def test_checked_list_comprehension_invokes_append(self) -> None:
+        codestr = """
+            from __static__ import CheckedList
+            def testfunc(n: int):
+                a: CheckedList[int] = [
+                    int(x * 10 + y) for x in range(n) if x != 1 for y in range(2)
+                ]
+                return a
+        """
+        with self.in_module(codestr) as mod:
+            f = mod.testfunc
+            self.assertNotInBytecode(f, "LIST_APPEND")
+            self.assertInBytecode(
+                f,
+                "INVOKE_FUNCTION",
+                (
+                    (("__static__", "chklist", (("builtins", "int"),), "!"), "append"),
+                    2,
+                ),
+            )
+            self.assertEqual(f(3), [0, 1, 20, 21])
+            # pyrefly: ignore [unsupported-operation]
+            self.assertEqual(type(f(3)), CheckedList[int])
+
     def test_checked_list_literal_comprehension_type_error(self) -> None:
         codestr = """
             from __static__ import CheckedList

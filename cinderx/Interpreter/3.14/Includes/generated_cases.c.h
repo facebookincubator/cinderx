@@ -9471,42 +9471,13 @@
             _PyStackRef v;
             v = stack_pointer[-1];
             list = stack_pointer[-2 - (oparg-1)];
-            #ifdef Py_GIL_DISABLED
-            PyObject *lst = PyStackRef_AsPyObjectBorrow(list);
-            int err;
-            if (PyList_Check(lst)) {
-                _PyFrame_SetStackPointer(frame, stack_pointer);
-                err = PyList_Append(lst, PyStackRef_AsPyObjectBorrow(v));
-                stack_pointer = _PyFrame_GetStackPointer(frame);
-            }
-            else {
-                _PyFrame_SetStackPointer(frame, stack_pointer);
-                err = Ci_ListOrCheckedList_Append(
-                    (PyListObject *)lst, PyStackRef_AsPyObjectBorrow(v));
-                stack_pointer = _PyFrame_GetStackPointer(frame);
+            int err = _PyList_AppendTakeRef((PyListObject *)PyStackRef_AsPyObjectBorrow(list),
+                PyStackRef_AsPyObjectSteal(v));
+            if (err < 0) {
+                JUMP_TO_LABEL(pop_1_error);
             }
             stack_pointer += -1;
             assert(WITHIN_STACK_BOUNDS());
-            _PyFrame_SetStackPointer(frame, stack_pointer);
-            PyStackRef_CLOSE(v);
-            stack_pointer = _PyFrame_GetStackPointer(frame);
-            if (err < 0) {
-                JUMP_TO_LABEL(error);
-            }
-            #else
-            _PyFrame_SetStackPointer(frame, stack_pointer);
-            int err = Ci_ListOrCheckedList_Append(
-                (PyListObject*)PyStackRef_AsPyObjectBorrow(list), PyStackRef_AsPyObjectBorrow(v));
-            stack_pointer = _PyFrame_GetStackPointer(frame);
-            stack_pointer += -1;
-            assert(WITHIN_STACK_BOUNDS());
-            _PyFrame_SetStackPointer(frame, stack_pointer);
-            PyStackRef_CLOSE(v);
-            stack_pointer = _PyFrame_GetStackPointer(frame);
-            if (err < 0) {
-                JUMP_TO_LABEL(error);
-            }
-            #endif
             DISPATCH();
         }
 
@@ -11672,8 +11643,6 @@
             value = stack_pointer[-1];
             key = stack_pointer[-2];
             dict_st = stack_pointer[-3 - (oparg - 1)];
-            #ifdef Py_GIL_DISABLED
-
             PyObject *dict = PyStackRef_AsPyObjectBorrow(dict_st);
             assert(PyDict_CheckExact(dict));
             _PyFrame_SetStackPointer(frame, stack_pointer);
@@ -11683,28 +11652,6 @@
                 PyStackRef_AsPyObjectSteal(value)
             );
             stack_pointer = _PyFrame_GetStackPointer(frame);
-            if (err != 0) {
-                JUMP_TO_LABEL(pop_2_error);
-            }
-            #else
-            PyObject *dict = PyStackRef_AsPyObjectBorrow(dict_st);
-            _PyFrame_SetStackPointer(frame, stack_pointer);
-            int err = Ci_DictOrChecked_SetItem(dict,
-                PyStackRef_AsPyObjectBorrow(key),
-                PyStackRef_AsPyObjectBorrow(value));
-            stack_pointer = _PyFrame_GetStackPointer(frame);
-            stack_pointer += -1;
-            assert(WITHIN_STACK_BOUNDS());
-            _PyFrame_SetStackPointer(frame, stack_pointer);
-            PyStackRef_CLOSE(value);
-            stack_pointer = _PyFrame_GetStackPointer(frame);
-            stack_pointer += -1;
-            assert(WITHIN_STACK_BOUNDS());
-            _PyFrame_SetStackPointer(frame, stack_pointer);
-            PyStackRef_CLOSE(key);
-            stack_pointer = _PyFrame_GetStackPointer(frame);
-            stack_pointer += 2;
-            #endif
             if (err != 0) {
                 JUMP_TO_LABEL(pop_2_error);
             }

@@ -261,14 +261,11 @@ class StrictCodeGenBase(CinderCodeGenBase):
         self.visitFunctionDef(func)
 
     def emit_append_class_list(self) -> None:
-        """
-        Assumes the class to append is TOS1.
-        Assumes `<classes>` is at TOS
-        Pops that class and append to `<classes>`
-        Do not Leave `<classes>` on the stack
-        """
-        self.emit_rotate_stack(2)
-        self.emit("LIST_APPEND", 1)
+        """Appends the class at TOS to `<classes>`, leaving the class on the stack."""
+        self.emit_load_class_list()
+        self.graph.emit_load_method("append")
+        self.emit("COPY", 3)
+        self.graph.emit_call_method(1)
         self.emit("POP_TOP")
 
     def emit_create_class_list(self) -> None:
@@ -324,8 +321,6 @@ class StrictCodeGenBase(CinderCodeGenBase):
 
     def register_immutability(self, node: ClassDef, flag: bool) -> None:
         if self.has_class and flag:
-            self.emit_dup()
-            self.emit_load_class_list()
             self.emit_append_class_list()
         super().register_immutability(node, flag)
 

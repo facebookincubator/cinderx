@@ -40,6 +40,7 @@ from ..pyassem import (
     PyFlowGraph314,
     PyFlowGraph315,
     PyFlowGraph316,
+    SrcLocation,
 )
 from ..pycodegen import (
     CinderCodeGenerator312,
@@ -975,6 +976,49 @@ class StaticCodeGenBase(StrictCodeGenBase):
             "BUILD_CHECKED_LIST",
             (list_type.klass.type_descr, 0),
         )
+
+    def get_checked_type_descr(self, node: AST, generic: Class) -> TypeDescr | None:
+        klass = self.get_type(node).klass
+        if isinstance(klass, GenericClass) and klass.type_def is generic:
+            return klass.type_descr
+        return None
+
+    def compile_list_comp_append(
+        self, comp: CompNode, elt: ast.expr, depth: int
+    ) -> None:
+        list_descr = self.get_checked_type_descr(
+            comp, self.compiler.type_env.checked_list
+        )
+        if list_descr is None:
+            return super().compile_list_comp_append(comp, elt, depth)
+
+        self.set_pos(elt)
+        self.emit("COPY", depth + 1)
+        self.visit(elt)
+        self.set_pos(elt)
+        self.emit_invoke_function((list_descr, "append"), 2)
+        self.emit("POP_TOP")
+
+    def compile_dict_comp_add(
+        self,
+        comp: CompNode,
+        elt: ast.expr,
+        val: ast.expr,
+        loc: SrcLocation,
+        depth: int,
+    ) -> None:
+        dict_descr = self.get_checked_type_descr(
+            comp, self.compiler.type_env.checked_dict
+        )
+        if dict_descr is None:
+            return super().compile_dict_comp_add(comp, elt, val, loc, depth)
+
+        self.set_pos(loc)
+        self.emit("COPY", depth + 1)
+        self.compile_dictcomp_element(elt, val)
+        self.set_pos(loc)
+        self.emit_invoke_function((dict_descr, "__setitem__"), 3)
+        self.emit("POP_TOP")
 
     def visitList(self, node: ast.List) -> None:
         list_type = self.get_type(node)

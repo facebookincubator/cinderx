@@ -734,7 +734,16 @@
             #line 734 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
         }
 
-        // TARGET(LIST_APPEND) overridden by later definition
+        TARGET(LIST_APPEND) {
+            PyObject *v = stack_pointer[-1];
+            PyObject *list = stack_pointer[-(2 + (oparg-1))];
+            #line 523 "Python/bytecodes.c"
+            if (_PyList_AppendTakeRef((PyListObject *)list, v) < 0) goto pop_1_error;
+            #line 742 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            STACK_SHRINK(1);
+            PREDICT(JUMP_BACKWARD);
+            DISPATCH();
+        }
 
         TARGET(SET_ADD) {
             PyObject *v = stack_pointer[-1];
@@ -2066,7 +2075,20 @@
             DISPATCH();
         }
 
-        // TARGET(MAP_ADD) overridden by later definition
+        TARGET(MAP_ADD) {
+            PyObject *value = stack_pointer[-1];
+            PyObject *key = stack_pointer[-2];
+            #line 1677 "Python/bytecodes.c"
+            PyObject *dict = PEEK(oparg + 2);  // key, value are still on the stack
+            assert(PyDict_CheckExact(dict));
+            /* dict[key] = value */
+            // Do not DECREF INPUTS because the function steals the references
+            if (_PyDict_SetItem_Take2((PyDictObject *)dict, key, value) != 0) goto pop_2_error;
+            #line 2088 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
+            STACK_SHRINK(2);
+            PREDICT(JUMP_BACKWARD);
+            DISPATCH();
+        }
 
         TARGET(INSTRUMENTED_LOAD_SUPER_ATTR) {
             #line 1685 "Python/bytecodes.c"
@@ -4777,40 +4799,6 @@
             PRE_DISPATCH_GOTO();
             DISPATCH_GOTO();
             #line 4779 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
-        }
-
-        // Override
-        TARGET(MAP_ADD) {
-            PyObject *value = stack_pointer[-1];
-            PyObject *key = stack_pointer[-2];
-            #line 320 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
-            PyObject *dict = PEEK(oparg + 2);  // key, value are still on the stack
-            assert(PyDict_CheckExact(dict) || Ci_CheckedDict_Check(dict));
-            /* dict[key] = value */
-            int set = Ci_DictOrChecked_SetItem(dict, key, value);
-            #line 4791 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
-            Py_DECREF(key);
-            Py_DECREF(value);
-            #line 325 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
-            if (set != 0) goto pop_2_error;
-            #line 4796 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
-            STACK_SHRINK(2);
-            PREDICT(JUMP_BACKWARD);
-            DISPATCH();
-        }
-
-        // Override
-        TARGET(LIST_APPEND) {
-            PyObject *v = stack_pointer[-1];
-            PyObject *list = stack_pointer[-(2 + (oparg-1))];
-            #line 330 "../../../fbcode/cinderx/Interpreter/3.12/cinder-bytecodes.c"
-            int append = Ci_ListOrCheckedList_Append((PyListObject*)list, v);
-            Py_DECREF(v);
-            if (append < 0) goto pop_1_error;
-            #line 4810 "../../../fbcode/cinderx/Interpreter/3.12/Includes/generated_cases.c.h"
-            STACK_SHRINK(1);
-            PREDICT(JUMP_BACKWARD);
-            DISPATCH();
         }
 
         TARGET(POP_JUMP_IF_ZERO) {

@@ -316,23 +316,6 @@ dummy_func(
             DISPATCH_GOTO();
         }
 
-        override inst(MAP_ADD, (key, value --)) {
-            PyObject *dict = PEEK(oparg + 2);  // key, value are still on the stack
-            assert(PyDict_CheckExact(dict) || Ci_CheckedDict_Check(dict));
-            /* dict[key] = value */
-            int set = Ci_DictOrChecked_SetItem(dict, key, value);
-            DECREF_INPUTS();
-            ERROR_IF(set != 0, error);
-            PREDICT(JUMP_BACKWARD);
-        }
-
-        override inst(LIST_APPEND, (list, unused[oparg-1], v -- list, unused[oparg-1])) {
-            int append = Ci_ListOrCheckedList_Append((PyListObject*)list, v);
-            Py_DECREF(v);
-            ERROR_IF(append < 0, error);
-            PREDICT(JUMP_BACKWARD);
-        }
-
         inst(POP_JUMP_IF_ZERO, (cond --)) {
             int is_nonzero = PyObject_IsTrue(cond);
             Py_DECREF(cond);

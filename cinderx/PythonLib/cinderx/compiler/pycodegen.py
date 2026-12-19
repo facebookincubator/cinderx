@@ -1054,6 +1054,27 @@ class CodeGenerator(ASTVisitor):
         self.visit(elt)
         self.visit(val)
 
+    def compile_list_comp_append(
+        self, comp: CompNode, elt: ast.expr, depth: int
+    ) -> None:
+        """Appends elt to the result list, which is depth entries below TOS."""
+        self.visit(elt)
+        self.set_pos(elt)
+        self.emit("LIST_APPEND", depth + 1)
+
+    def compile_dict_comp_add(
+        self,
+        comp: CompNode,
+        elt: ast.expr,
+        val: ast.expr,
+        loc: SrcLocation,
+        depth: int,
+    ) -> None:
+        """Adds elt: val to the result dict, which is depth entries below TOS."""
+        self.compile_dictcomp_element(elt, val)
+        self.set_pos(loc)
+        self.emit("MAP_ADD", depth + 1)
+
     def compile_unpack_starred(
         self, comp: CompNode, elt: ast.Starred, yield_: bool
     ) -> None:
@@ -4744,24 +4765,20 @@ class CodeGenerator312(CodeGenerator):
             self.emit_yield(self.scopes[comp])
             self.emit("POP_TOP")
         elif type is ast.ListComp:
-            self.visit(elt)
-            self.set_pos(elt)
-            self.emit("LIST_APPEND", depth + 1)
+            self.compile_list_comp_append(comp, elt, depth)
         elif type is ast.SetComp:
             self.visit(elt)
             self.set_pos(elt)
             self.emit("SET_ADD", depth + 1)
         elif type is ast.DictComp:
             assert val is not None
-            self.compile_dictcomp_element(elt, val)
             elt_loc = SrcLocation(
                 elt.lineno,
                 val.end_lineno or 0,
                 elt.col_offset,
                 val.end_col_offset or 0,
             )
-            self.set_pos(elt_loc)
-            self.emit("MAP_ADD", depth + 1)
+            self.compile_dict_comp_add(comp, elt, val, elt_loc, depth)
         else:
             raise NotImplementedError("unknown comprehension type")
 
@@ -4831,24 +4848,20 @@ class CodeGenerator312(CodeGenerator):
                 self.emit_yield(self.scopes[comp])
                 self.emit("POP_TOP")
             elif type is ast.ListComp:
-                self.visit(elt)
-                self.set_pos(elt)
-                self.emit("LIST_APPEND", depth + 1)
+                self.compile_list_comp_append(comp, elt, depth)
             elif type is ast.SetComp:
                 self.set_pos(elt)
                 self.visit(elt)
                 self.emit("SET_ADD", depth + 1)
             elif type is ast.DictComp:
                 assert elt is not None and val is not None
-                self.compile_dictcomp_element(elt, val)
                 elt_loc = SrcLocation(
                     elt.lineno,
                     val.end_lineno or 0,
                     elt.col_offset,
                     val.end_col_offset or 0,
                 )
-                self.set_pos(elt_loc)
-                self.emit("MAP_ADD", depth + 1)
+                self.compile_dict_comp_add(comp, elt, val, elt_loc, depth)
             else:
                 raise NotImplementedError("unknown comprehension type")
 
@@ -5693,9 +5706,7 @@ class CodeGenerator314(CodeGenerator312):
                 self.set_pos(elt)
                 self.emit("LIST_EXTEND", depth + 1)
             else:
-                self.visit(elt)
-                self.set_pos(elt)
-                self.emit("LIST_APPEND", depth + 1)
+                self.compile_list_comp_append(comp, elt, depth)
         elif type is ast.SetComp:
             if isinstance(elt, ast.Starred):
                 # PEP 798: {*x for ...} updates the result set.
@@ -5708,15 +5719,13 @@ class CodeGenerator314(CodeGenerator312):
                 self.emit("SET_ADD", depth + 1)
         elif type is ast.DictComp:
             assert val is not None
-            self.compile_dictcomp_element(elt, val)
             elt_loc = SrcLocation(
                 elt.lineno,
                 val.end_lineno or 0,
                 elt.col_offset,
                 val.end_col_offset or 0,
             )
-            self.set_pos(elt_loc)
-            self.emit("MAP_ADD", depth + 1)
+            self.compile_dict_comp_add(comp, elt, val, elt_loc, depth)
         else:
             raise NotImplementedError("unknown comprehension type")
 
@@ -6700,9 +6709,7 @@ class CodeGenerator315(CodeGenerator314):
                 self.set_pos(elt)
                 self.emit("LIST_EXTEND", depth + 1)
             else:
-                self.visit(elt)
-                self.set_pos(elt)
-                self.emit("LIST_APPEND", depth + 1)
+                self.compile_list_comp_append(comp, elt, depth)
         elif type is ast.SetComp:
             if isinstance(elt, ast.Starred):
                 # PEP 798: {*x for ...} updates the result set.
@@ -6715,15 +6722,13 @@ class CodeGenerator315(CodeGenerator314):
                 self.emit("SET_ADD", depth + 1)
         elif type is ast.DictComp:
             assert val is not None
-            self.compile_dictcomp_element(elt, val)
             elt_loc = SrcLocation(
                 elt.lineno,
                 val.end_lineno or 0,
                 elt.col_offset,
                 val.end_col_offset or 0,
             )
-            self.set_pos(elt_loc)
-            self.emit("MAP_ADD", depth + 1)
+            self.compile_dict_comp_add(comp, elt, val, elt_loc, depth)
         else:
             raise NotImplementedError("unknown comprehension type")
 
@@ -6820,9 +6825,7 @@ class CodeGenerator315(CodeGenerator314):
                     self.set_pos(elt)
                     self.emit("LIST_EXTEND", depth + 1)
                 else:
-                    self.visit(elt)
-                    self.set_pos(elt)
-                    self.emit("LIST_APPEND", depth + 1)
+                    self.compile_list_comp_append(comp, elt, depth)
             elif type is ast.SetComp:
                 if isinstance(elt, ast.Starred):
                     # PEP 798: {*x for ...} updates the result set.
@@ -6835,15 +6838,13 @@ class CodeGenerator315(CodeGenerator314):
                     self.emit("SET_ADD", depth + 1)
             elif type is ast.DictComp:
                 assert elt is not None and val is not None
-                self.compile_dictcomp_element(elt, val)
                 elt_loc = SrcLocation(
                     elt.lineno,
                     val.end_lineno or 0,
                     elt.col_offset,
                     val.end_col_offset or 0,
                 )
-                self.set_pos(elt_loc)
-                self.emit("MAP_ADD", depth + 1)
+                self.compile_dict_comp_add(comp, elt, val, elt_loc, depth)
             else:
                 raise NotImplementedError("unknown comprehension type")
 

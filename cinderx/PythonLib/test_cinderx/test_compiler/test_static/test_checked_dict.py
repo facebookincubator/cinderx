@@ -437,6 +437,39 @@ class CheckedDictTests(StaticTestBase):
             # pyrefly: ignore [unsupported-operation]
             self.assertEqual(type(test()), chkdict[int, object])
 
+    def test_checked_dict_comprehension_invokes_setitem(self) -> None:
+        codestr = """
+            from __static__ import CheckedDict
+
+            def testfunc(n: int):
+                x: CheckedDict[int, str] = {
+                    int(i * 10 + j): str(j) for i in range(n) for j in range(2)
+                }
+                return x
+        """
+        with self.in_module(codestr) as mod:
+            test = mod.testfunc
+            self.assertNotInBytecode(test, "MAP_ADD")
+            self.assertInBytecode(
+                test,
+                "INVOKE_FUNCTION",
+                (
+                    (
+                        (
+                            "__static__",
+                            "chkdict",
+                            (("builtins", "int"), ("builtins", "str")),
+                            "!",
+                        ),
+                        "__setitem__",
+                    ),
+                    3,
+                ),
+            )
+            self.assertEqual(test(2), {0: "0", 1: "1", 10: "0", 11: "1"})
+            # pyrefly: ignore [unsupported-operation]
+            self.assertEqual(type(test(2)), chkdict[int, str])
+
     def test_compile_checked_dict_with_annotation(self) -> None:
         codestr = """
             from __static__ import CheckedDict

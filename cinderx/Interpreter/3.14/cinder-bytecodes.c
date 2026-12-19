@@ -486,53 +486,6 @@ dummy_func(
             retval = PyStackRef_FromPyObjectSteal(retval_o);
         }
 
-        override inst(MAP_ADD, (dict_st, unused[oparg - 1], key, value -- dict_st, unused[oparg - 1])) {
-#ifdef Py_GIL_DISABLED
-            // T250369690: Need thread-safe checked collections
-            PyObject *dict = PyStackRef_AsPyObjectBorrow(dict_st);
-            assert(PyDict_CheckExact(dict));
-            /* dict[key] = value */
-            // Do not DECREF INPUTS because the function steals the references
-            int err = _PyDict_SetItem_Take2(
-                (PyDictObject *)dict,
-                PyStackRef_AsPyObjectSteal(key),
-                PyStackRef_AsPyObjectSteal(value)
-            );
-            ERROR_IF(err != 0);
-#else
-            PyObject *dict = PyStackRef_AsPyObjectBorrow(dict_st);
-            /* dict[key] = value */
-            int err = Ci_DictOrChecked_SetItem(dict,
-                PyStackRef_AsPyObjectBorrow(key),
-                PyStackRef_AsPyObjectBorrow(value));
-            PyStackRef_CLOSE(value);
-            PyStackRef_CLOSE(key);
-#endif
-            ERROR_IF(err != 0);
-        }
-
-        override inst(LIST_APPEND, (list, unused[oparg-1], v -- list, unused[oparg-1])) {
-#ifdef Py_GIL_DISABLED
-            PyObject *lst = PyStackRef_AsPyObjectBorrow(list);
-            int err;
-            if (PyList_Check(lst)) {
-                err = PyList_Append(lst, PyStackRef_AsPyObjectBorrow(v));
-            }
-            else {
-                // T250369690: Need thread-safe checked collections
-                err = Ci_ListOrCheckedList_Append(
-                    (PyListObject *)lst, PyStackRef_AsPyObjectBorrow(v));
-            }
-            PyStackRef_CLOSE(v);
-            ERROR_IF(err < 0);
-#else
-            int err = Ci_ListOrCheckedList_Append(
-                (PyListObject*)PyStackRef_AsPyObjectBorrow(list), PyStackRef_AsPyObjectBorrow(v));
-            PyStackRef_CLOSE(v);
-            ERROR_IF(err < 0);
-#endif
-        }
-
         override op(_LOAD_ATTR, (owner -- attr, self_or_null[oparg&1])) {
 #if PY_VERSION_HEX >= 0x030E0400
             // New version in Python 3.14.4 that uses _Py_LoadAttr_StackRefSteal.
