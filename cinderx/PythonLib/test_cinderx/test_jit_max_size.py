@@ -317,7 +317,9 @@ class SizeLimitTest(unittest.TestCase):
             self.assertIn(
                 "Invalid unsigned integer in input string: '1.1'", run_proc("1.1")
             )
-            self.assertIn("Invalid character in input string", run_proc("dogs"))
+            self.assertIn(
+                "Invalid unsigned integer in input string: 'dogs'", run_proc("dogs")
+            )
             self.assertIn(
                 "Unsigned Integer overflow in input string: '1152921504606846976g'",
                 run_proc("1152921504606846976g"),

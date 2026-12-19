@@ -820,6 +820,33 @@ class CmdLineTest(unittest.TestCase):
                 )
             )
 
+    def test_invalid_code_size_does_not_abort(self) -> None:
+        def check(proc: subprocess.CompletedProcess[str]) -> None:
+            self.assertGreater(proc.returncode, 0, proc.stderr)
+            self.assertIn("Invalid unsigned integer", proc.stderr)
+            self.assertNotIn(_OK, proc.stdout)
+
+        self._check_both_forms(
+            "cinderx-jit-max-code-size=1T",
+            "CINDERX_JIT_MAX_CODE_SIZE=1T",
+            ["-c", _HELLO],
+            check,
+        )
+
+    def test_invalid_attr_cache_size_does_not_abort(self) -> None:
+        def check(proc: subprocess.CompletedProcess[str]) -> None:
+            self.assertGreater(proc.returncode, 0, proc.stderr)
+            self.assertIn("must be between 1 and 16", proc.stderr)
+            self.assertNotIn(_OK, proc.stdout)
+
+        for size in (0, 17, (1 << 32) + 1):
+            self._check_both_forms(
+                f"cinderx-jit-attr-cache-size={size}",
+                f"CINDERX_JIT_ATTR_CACHE_SIZE={size}",
+                ["-c", _HELLO],
+                check,
+            )
+
     # Help.
 
     def test_help(self) -> None:

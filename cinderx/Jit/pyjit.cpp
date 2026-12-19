@@ -328,15 +328,16 @@ size_t parse_sized_argument(const std::string& val) {
   std::string parsed;
   // " 1024 k" should parse OK - so remove the space.
   std::remove_copy_if(
-      val.begin(), val.end(), std::back_inserter(parsed), ::isspace);
+      val.begin(), val.end(), std::back_inserter(parsed), [](unsigned char c) {
+        return std::isspace(c);
+      });
   JIT_THROW_IF(parsed.empty(), "Input string is empty");
   static_assert(
       sizeof(decltype(std::stoull(parsed))) == sizeof(size_t),
       "stoull parses to size_t size");
   size_t scale = 1;
   // "1024k" and "1024K" are the same - so upper case.
-  char lastChar = std::toupper(parsed.back());
-  switch (lastChar) {
+  switch (std::toupper(static_cast<unsigned char>(parsed.back()))) {
     case 'K':
       scale = 1024;
       parsed.pop_back();
@@ -350,8 +351,7 @@ size_t parse_sized_argument(const std::string& val) {
       parsed.pop_back();
       break;
     default:
-      JIT_CHECK(
-          std::isdigit(lastChar), "Invalid character in input string: {}", val);
+      break;
   }
   size_t ret_value{0};
   auto p_last = parsed.data() + parsed.size();
@@ -892,13 +892,12 @@ FlagProcessor initFlagProcessor() {
   flag_processor.addOption(
       "cinderx-jit-attr-cache-size",
       "CINDERX_JIT_ATTR_CACHE_SIZE",
-      [](uint32_t entries) {
-        JIT_CHECK(
-            entries > 0 && entries <= 16,
-            "Using {} entries for attribute access inline "
-            "caches is not within the appropriate range",
+      [](size_t entries) {
+        JIT_THROW_IF(
+            entries == 0 || entries > 16,
+            "Attribute cache size must be between 1 and 16, got {}",
             entries);
-        getMutableConfig().attr_cache_size = entries;
+        getMutableConfig().attr_cache_size = static_cast<uint32_t>(entries);
       },
       "Set the number of entries in the JIT's attribute access inline "
       "caches");
