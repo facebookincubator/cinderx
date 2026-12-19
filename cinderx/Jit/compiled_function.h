@@ -123,6 +123,7 @@ bool isJitCompiled(const PyFunctionObject* func);
 #include "cinderx/Jit/hir/function.h"
 #include "cinderx/Jit/profile.h"
 #include "cinderx/Jit/stable_storage.h"
+#include "cinderx/module_state.h"
 
 #include <chrono>
 #include <cstddef>
@@ -483,7 +484,7 @@ class CompiledFunction {
 
 // Initialize the CompiledFunction key and types. Should be called during
 // module initialization.
-int initCompiledFunctionType();
+int initCompiledFunctionType(ModuleState* state);
 
 BorrowedRef<PyTypeObject> getCompiledFunctionType();
 

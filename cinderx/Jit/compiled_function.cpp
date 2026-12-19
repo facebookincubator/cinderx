@@ -213,15 +213,7 @@ PyType_Spec CompiledFunctionData_Spec = {
 
 } // namespace
 
-int initCompiledFunctionType() {
-  cinderx::ModuleState* mod_state = cinderx::getModuleState();
-  if (mod_state == nullptr) {
-    PyErr_SetString(
-        PyExc_RuntimeError,
-        "Can't initialize compiled function types, lacking module state");
-    return -1;
-  }
-
+int initCompiledFunctionType(ModuleState* mod_state) {
   auto data_type = reinterpret_cast<PyTypeObject*>(
       PyType_FromSpec(&CompiledFunctionData_Spec));
   if (data_type == nullptr) {

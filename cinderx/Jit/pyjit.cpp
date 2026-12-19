@@ -5285,10 +5285,10 @@ int initialize(BorrowedRef<> cinderx_module) {
       mod_state == nullptr,
       "Cannot initialize JIT, CinderX module state doesn't exist");
 
-  jit::init_jit_genobject_type(mod_state);
+  init_jit_genobject_type(mod_state);
 
   // Initialize the CompiledFunction type.
-  if (jit::initCompiledFunctionType() < 0) {
+  if (initCompiledFunctionType(mod_state) < 0) {
     return -1;
   }
 
