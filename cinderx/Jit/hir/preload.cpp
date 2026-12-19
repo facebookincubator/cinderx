@@ -677,6 +677,7 @@ std::unique_ptr<Function> Preloader::makeFunction() const {
   // We touch refcounts of Python objects here, so must serialize
   auto irfunc = std::make_unique<Function>();
   irfunc->fullname = fullname_;
+  irfunc->perf_name = perf_name_;
   irfunc->setCode(code_);
   irfunc->builtins = builtins_;
   irfunc->globals = globals_;
@@ -765,11 +766,24 @@ BorrowedRef<> Preloader::constArg(BytecodeInstruction& bc_instr) const {
 }
 
 bool Preloader::preload(
-    [[maybe_unused]] BorrowedRef<> module,
+    BorrowedRef<> module,
     [[maybe_unused]] bool register_code) {
 #ifndef ENABLE_CODE_OBJECT_GC
   registerNestedCompileData(module, code_, register_code);
 #endif
+
+  // functools.wraps can replace both __module__ and __qualname__. Resolve
+  // the code's name here, before background compilation releases the GIL.
+  const auto& perf = getConfig().perf_map;
+  if (perf.enabled || !perf.jit_dump_dir.empty()) {
+    Ref<> name = getDictRef(globals_, &_Py_ID(__name__));
+    if (name == nullptr) {
+      PyErr_Clear();
+    }
+    perf_name_ = codeFullname(
+        name != nullptr && PyUnicode_Check(name) ? name.get() : module.get(),
+        code_);
+  }
 
   // Precompute UTF-8 names from co_names for use during HIR building without
   // GIL.

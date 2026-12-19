@@ -183,6 +183,26 @@ class PerfMapTests(unittest.TestCase):
             path = os.path.join(dump_dir, f"jit-{m[1]}.dump")
             return self._read_jitdump_timestamps(path)
 
+    @passIf(sys.platform == "win32", "Perf JIT dumps are not supported on Windows")
+    def test_decorated_function_uses_code_name(self) -> None:
+        script = """
+import cinderx.jit
+import functools
+import os
+
+@functools.wraps(functools.reduce)
+def wrapper(*args):
+    return len(args)
+
+cinderx.jit.force_compile(wrapper)
+print(os.getpid())
+"""
+        with tempfile.TemporaryDirectory() as dump_dir:
+            pid = int(self._run_script(script, dump_dir))
+            names = self._read_jitdump_names(os.path.join(dump_dir, f"jit-{pid}.dump"))
+            self.assertIn(f"{_FUNC_PREFIX}wrapper", names)
+            self.assertIn(f"{_FUNC_PREFIX}wrapper\n", self._read_perf_map(pid))
+
     @passUnless(hasattr(os, "fork"), "fork not available on Windows")
     def test_forked_pid_map(self) -> None:
         stdout = self._run_perf_helper("perf_fork_helper.py")

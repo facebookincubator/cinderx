@@ -2273,10 +2273,11 @@ void NativeGenerator::generateCode(
   }
 
   const hir::Function* func = getFunction();
-
-  auto symbol_name =
-      fmt::format("{}:{}", perf::kFuncSymbolPrefix, func->fullname);
-  emitPerfEvents(codeholder, code_start_, symbol_name.c_str());
+  if (!func->perf_name.empty()) {
+    auto symbol_name =
+        fmt::format("{}:{}", perf::kFuncSymbolPrefix, func->perf_name);
+    emitPerfEvents(codeholder, code_start_, symbol_name.c_str());
+  }
 
   // Unwind info for this code was registered by the code allocator in
   // `finalizeCode`, once per chunk or once per allocation, and is

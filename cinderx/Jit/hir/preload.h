@@ -278,6 +278,7 @@ class Preloader {
   Ref<PyTupleObject> func_defaults_;
   std::unique_ptr<AnnotationIndex> annotations_;
   std::string fullname_;
+  std::string perf_name_;
   Ref<> reifier_;
   bool executable_immortal_{false};
   std::vector<std::string> names_;

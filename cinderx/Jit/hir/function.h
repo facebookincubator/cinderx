@@ -12,6 +12,7 @@
 #include "cinderx/StaticPython/typed-args-info.h"
 
 #include <memory>
+#include <string_view>
 
 namespace cinderx::jit::hir {
 
@@ -38,6 +39,9 @@ class Function {
 
   // Fully-qualified name of the function
   std::string fullname;
+
+  // Borrows the preloader's code name when perf maps or jitdump are enabled.
+  std::string_view perf_name;
 
   // Does this function have primitive args?
   bool has_primitive_args{false};
