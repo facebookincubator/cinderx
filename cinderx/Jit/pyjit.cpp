@@ -5072,14 +5072,23 @@ void scheduleBackgroundCompile(
         return;
       }
     }
+    // removeActiveCompile() below, and in the cleanup after this scope, can
+    // detach this thread and then park it in PyEval_RestoreThread() while the
+    // world is stopped.  Never call it with reg->mutex held: it is a plain
+    // mutex, so another attached thread blocked on it would never reach a
+    // safepoint and the stop-the-world would never complete.
+    bool shutting_down;
     {
       std::lock_guard<std::mutex> lock(reg->mutex);
-      if (reg->shutdown) {
-        jit_ctx->removeActiveCompile(key);
-        return;
+      shutting_down = reg->shutdown;
+      if (!shutting_down) {
+        reg->in_flight_count++;
+        generation = reg->generation;
       }
-      reg->in_flight_count++;
-      generation = reg->generation;
+    }
+    if (shutting_down) {
+      jit_ctx->removeActiveCompile(key);
+      return;
     }
   }
 
@@ -5091,13 +5100,23 @@ void scheduleBackgroundCompile(
   bool reservation_released = false;
   SCOPE_EXIT({
     if (!reservation_released) {
-      std::lock_guard<std::mutex> lock(reg->mutex);
-      if (reg->generation == generation) {
+      bool current;
+      {
+        std::lock_guard<std::mutex> lock(reg->mutex);
+        current = reg->generation == generation;
+      }
+      if (current) {
+        // Drop the admission first, without reg->mutex held (see above), and
+        // only then release the in-flight slot: a drain that sees
+        // in_flight_count reach zero must find the key already gone.
         jit_ctx->removeActiveCompile(key);
-        if (reg->in_flight_count) {
-          reg->in_flight_count--;
+        std::lock_guard<std::mutex> lock(reg->mutex);
+        if (reg->generation == generation) {
+          if (reg->in_flight_count) {
+            reg->in_flight_count--;
+          }
+          reg->drain_cv.notify_all();
         }
-        reg->drain_cv.notify_all();
       }
     }
   });

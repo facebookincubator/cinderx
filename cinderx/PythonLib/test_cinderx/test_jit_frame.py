@@ -62,6 +62,60 @@ def _call_collect_getframe_cycle():
     return _collect_getframe_cycle()
 
 
+@cinder_support.failUnlessJITCompiled
+def _code_refcount_in_jit_frame():
+    return sys.getrefcount(_code_refcount_in_jit_frame.__code__)
+
+
+@jit_suppress
+def _code_refcount_in_interpreter_frame():
+    return sys.getrefcount(_code_refcount_in_interpreter_frame.__code__)
+
+
+def _code_refcount_in_inlinee():
+    return sys.getrefcount(_code_refcount_in_inlinee.__code__)
+
+
+@cinder_support.failUnlessJITCompiled
+def _call_code_refcount_in_inlinee():
+    return _code_refcount_in_inlinee()
+
+
+@cinder_support.failUnlessJITCompiled
+def _getframe_in_jit_frame():
+    return sys._getframe()
+
+
+@jit_suppress
+def _getframe_in_interpreter_frame():
+    return sys._getframe()
+
+
+def _getframe_in_inlinee():
+    return sys._getframe()
+
+
+@cinder_support.failUnlessJITCompiled
+def _call_getframe_in_inlinee():
+    return _getframe_in_inlinee()
+
+
+def _make_closure_in_jit_frame():
+    @cinder_support.failUnlessJITCompiled
+    def closure():
+        return sys.getrefcount(closure.__code__)
+
+    return closure
+
+
+def _make_closure_in_interpreter_frame():
+    @jit_suppress
+    def closure():
+        return sys.getrefcount(closure.__code__)
+
+    return closure
+
+
 class TestException(Exception):
     # Tells pytest that this isn't a test case.
     __test__: bool = False
@@ -360,6 +414,99 @@ class FreeThreadedGCFrameTests(unittest.TestCase):
         self.assertIs(frame.f_code, _collect_getframe_cycle.__code__)
         self.assertIsNotNone(frame.f_back)
         self.assertIs(frame.f_back.f_code, _call_collect_getframe_cycle.__code__)
+
+
+@cinder_support.passUnless(
+    cinder_support.FREE_THREADING_BUILD,
+    "Code objects only use deferred reference counting in free-threaded builds",
+)
+class FreeThreadedCodeRefcountTests(unittest.TestCase):
+    """A frame must not add to its code object's reference count.
+
+    The interpreter keeps the code object in `f_executable` as a deferred
+    stackref that owns nothing, and a frame object that takes over a finished
+    frame carries the same stackref. A JIT frame that took a real reference
+    instead would make every thread running the function write to the same
+    cache line."""
+
+    def interpreter_frame_refs(self) -> int:
+        # What the interpreter's own frame holds is the reference value.
+        return _code_refcount_in_interpreter_frame() - sys.getrefcount(
+            _code_refcount_in_interpreter_frame.__code__
+        )
+
+    def frame_object_refs(self, get_frame: Callable[[], object], code) -> int:
+        # What frame objects of finished frames hold, in total.
+        before = sys.getrefcount(code)
+        frames = [get_frame() for _ in range(8)]
+        refs = sys.getrefcount(code) - before
+        for frame in frames:
+            self.assertIs(frame.f_code, code)
+        return refs
+
+    def interpreter_frame_object_refs(self) -> int:
+        return self.frame_object_refs(
+            _getframe_in_interpreter_frame,
+            _getframe_in_interpreter_frame.__code__,
+        )
+
+    @jit_suppress
+    def test_jit_frame(self) -> None:
+        refs = _code_refcount_in_jit_frame() - sys.getrefcount(
+            _code_refcount_in_jit_frame.__code__
+        )
+        self.assertEqual(refs, self.interpreter_frame_refs())
+
+    @jit_suppress
+    def test_closure_frame(self) -> None:
+        # A frame with free variables is unlinked by rt::unlinkFrame(), which
+        # closes f_executable according to its tag rather than the JIT's static
+        # decision to skip the incref, so the two have to agree.
+        interpreter = _make_closure_in_interpreter_frame()
+        closure = _make_closure_in_jit_frame()
+        expected = interpreter() - sys.getrefcount(interpreter.__code__)
+        self.assertEqual(closure() - sys.getrefcount(closure.__code__), expected)
+
+        before = sys.getrefcount(closure.__code__)
+        for _ in range(100):
+            closure()
+        self.assertEqual(sys.getrefcount(closure.__code__), before)
+
+    @jit_suppress
+    @cinder_support.passUnless(
+        cinderx.jit.is_hir_inliner_enabled(),
+        "meaningless without HIR inliner enabled",
+    )
+    def test_inlined_frame(self) -> None:
+        self.assertGreater(
+            cinderx.jit.get_num_inlined_functions(_call_code_refcount_in_inlinee),
+            0,
+        )
+        refs = _call_code_refcount_in_inlinee() - sys.getrefcount(
+            _code_refcount_in_inlinee.__code__
+        )
+        self.assertEqual(refs, self.interpreter_frame_refs())
+
+    @jit_suppress
+    def test_frame_object_of_jit_frame(self) -> None:
+        refs = self.frame_object_refs(
+            _getframe_in_jit_frame, _getframe_in_jit_frame.__code__
+        )
+        self.assertEqual(refs, self.interpreter_frame_object_refs())
+
+    @jit_suppress
+    @cinder_support.passUnless(
+        cinderx.jit.is_hir_inliner_enabled(),
+        "meaningless without HIR inliner enabled",
+    )
+    def test_frame_object_of_inlined_frame(self) -> None:
+        self.assertGreater(
+            cinderx.jit.get_num_inlined_functions(_call_getframe_in_inlinee), 0
+        )
+        refs = self.frame_object_refs(
+            _call_getframe_in_inlinee, _getframe_in_inlinee.__code__
+        )
+        self.assertEqual(refs, self.interpreter_frame_object_refs())
 
 
 # Keeps `_cinderx`, and with it the JIT, alive until the interpreter's last GC
