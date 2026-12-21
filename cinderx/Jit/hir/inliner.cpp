@@ -402,9 +402,9 @@ Register* populateVarArgs(
   }
 
   varargs_reg->setType(TMortalTupleExact);
-  // In the callee frame state, the tuple is created before the callee frame
-  // is pushed on the stack.
-  auto make_tuple = MakeTuple::create(varargs_reg, num_extra, pre_call_state);
+  // Binding errors raise as if from the call, so use the call's FrameState.
+  auto make_tuple = MakeTuple::create(
+      varargs_reg, num_extra, *call_instr.instr->frameState());
   make_tuple->insertBefore(*call_instr.instr);
 
   auto fill = InitTupleElements::create(num_extra + 1);
@@ -517,6 +517,31 @@ std::vector<Register*> resolveArgs(
   return param_regs;
 }
 
+// The interpreter state just before the call: the snapshot dominating it, if
+// only replayable instructions are in between (as in bindGuards()). It can't be
+// rebuilt from the call's operands: a 3.14 VectorCall drops the null self slot,
+// and Simplify may rewrite the call.
+std::optional<FrameState> preCallState(const AbstractCall& call_instr) {
+  const FrameState* call_state = call_instr.instr->frameState();
+  BasicBlock* block = call_instr.instr->block();
+  auto it = block->iterator_to(*call_instr.instr);
+  while (it != block->begin()) {
+    --it;
+    if (it->isSnapshot()) {
+      const FrameState* fs = static_cast<Snapshot&>(*it).frameState();
+      if (fs != nullptr && fs->code == call_state->code &&
+          fs->parent == call_state->parent) {
+        return *fs;
+      }
+      break;
+    }
+    if (!it->isReplayable()) {
+      break;
+    }
+  }
+  return std::nullopt;
+}
+
 // Fold the callee's own last compilation into the profile driving this one.
 //
 // The profile only carries entries for code the previous generation compiled,
@@ -578,6 +603,14 @@ std::optional<InlineResult> inlineFunctionCall(
   if (!mapping) {
     return std::nullopt;
   }
+  std::optional<FrameState> pre_call_state_opt = preCallState(call_instr);
+  if (!pre_call_state_opt) {
+    LOG_INLINER(
+        "Can't inline {} into {}: no snapshot before the call",
+        preloader.fullname(),
+        caller.fullname);
+    return std::nullopt;
+  }
 
   HIRBuilder hir_builder(preloader, 0, profile);
 
@@ -620,17 +653,8 @@ std::optional<InlineResult> inlineFunctionCall(
   const size_t starargs_idx = co_argcount + co_kwonly;
   const size_t varkw_idx = starargs_idx + (has_varargs ? 1 : 0);
 
-  // FrameState to attach to the fixup instructions below. The call
-  // instruction's own FrameState reflects the stack after its operands were
-  // popped -- a state that never exists in the interpreter -- so it cannot
-  // be used to resume the call. Rebuild the pre-call state (operands back
-  // on the stack, in order); deopting with it re-executes the call in the
-  // interpreter.
-  FrameState pre_call_state(*call_instr.instr->frameState());
-  pre_call_state.stack.clear();
-  for (size_t i = 0, n = call_instr.instr->numOperands(); i < n; ++i) {
-    pre_call_state.stack.push(call_instr.instr->getOperand(i));
-  }
+  // FrameState for the fixups below; deopting with it re-executes the call.
+  FrameState& pre_call_state = *pre_call_state_opt;
 
   // In PEP 523-only mode the call site is split (below) and the fixup
   // instructions emitted next, which all insert themselves before the call,
@@ -687,7 +711,9 @@ std::optional<InlineResult> inlineFunctionCall(
     const auto& excess = mapping->excess_kwargs;
     varkw_reg = caller.env.allocateRegister();
     varkw_reg->setType(TMortalDictExact);
-    auto make_dict = MakeDict::create(varkw_reg, excess.size(), pre_call_state);
+    // As for the varargs tuple, errors raise from the call's FrameState.
+    const FrameState& call_state = *call_instr.instr->frameState();
+    auto make_dict = MakeDict::create(varkw_reg, excess.size(), call_state);
     make_dict->insertBefore(*call_instr.instr);
     for (const auto& [key, value_reg] : excess) {
       auto key_type = Type::fromObject(caller.env.addReference(key.get()));
@@ -699,7 +725,7 @@ std::optional<InlineResult> inlineFunctionCall(
       set_reg->setType(TCInt32);
       auto set_item =
           SetDictItem::create(set_reg, varkw_reg, key_reg, value_reg);
-      set_item->setFrameState(pre_call_state);
+      set_item->setFrameState(call_state);
       set_item->insertBefore(*call_instr.instr);
     }
     // MakeDict/SetDictItem are not replayable either; restore snapshot

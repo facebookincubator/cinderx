@@ -46,7 +46,7 @@ fun jittestmodule:test {
       GuiltyReg v10
       FrameState {
         CurInstrOffset 12
-        Stack<1> v10
+        Stack<2> v8 v10
       }
     }
     v18:CInt32 = LoadEvalBreaker
@@ -88,7 +88,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     v18:CInt64 = LoadEvalBreaker
@@ -138,7 +138,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     v18:CInt64 = LoadEvalBreaker
@@ -188,7 +188,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     v18:CInt64 = LoadEvalBreaker
@@ -239,7 +239,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     AtQuiescentState
@@ -291,7 +291,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     AtQuiescentState
@@ -353,7 +353,7 @@ fun jittestmodule:test {
       GuiltyReg v14
       FrameState {
         CurInstrOffset 12
-        Stack<1> v14
+        Stack<2> v12 v14
       }
     }
     v28:CInt32 = LoadEvalBreaker
@@ -370,7 +370,7 @@ fun jittestmodule:test {
       GuiltyReg v18
       FrameState {
         CurInstrOffset 30
-        Stack<1> v18
+        Stack<3> v29 v16 v18
       }
     }
     v37:CInt32 = LoadEvalBreaker
@@ -418,7 +418,7 @@ fun jittestmodule:test {
       GuiltyReg v13
       FrameState {
         CurInstrOffset 12
-        Stack<1> v13
+        Stack<2> v13 v14
       }
     }
     v28:CInt64 = LoadEvalBreaker
@@ -435,7 +435,7 @@ fun jittestmodule:test {
       GuiltyReg v17
       FrameState {
         CurInstrOffset 30
-        Stack<1> v17
+        Stack<3> v29 v17 v18
       }
     }
     v36:CInt64 = LoadEvalBreaker
@@ -483,7 +483,7 @@ fun jittestmodule:test {
       GuiltyReg v13
       FrameState {
         CurInstrOffset 14
-        Stack<1> v13
+        Stack<2> v13 v14
       }
     }
     v28:CInt64 = LoadEvalBreaker
@@ -500,7 +500,7 @@ fun jittestmodule:test {
       GuiltyReg v17
       FrameState {
         CurInstrOffset 32
-        Stack<1> v17
+        Stack<3> v29 v17 v18
       }
     }
     v36:CInt64 = LoadEvalBreaker
@@ -548,7 +548,7 @@ fun jittestmodule:test {
       GuiltyReg v13
       FrameState {
         CurInstrOffset 14
-        Stack<1> v13
+        Stack<2> v13 v14
       }
     }
     v28:CInt64 = LoadEvalBreaker
@@ -565,7 +565,7 @@ fun jittestmodule:test {
       GuiltyReg v17
       FrameState {
         CurInstrOffset 32
-        Stack<1> v17
+        Stack<3> v29 v17 v18
       }
     }
     v36:CInt64 = LoadEvalBreaker
@@ -614,7 +614,7 @@ fun jittestmodule:test {
       GuiltyReg v13
       FrameState {
         CurInstrOffset 12
-        Stack<1> v13
+        Stack<2> v13 v14
       }
     }
     AtQuiescentState
@@ -632,7 +632,7 @@ fun jittestmodule:test {
       GuiltyReg v17
       FrameState {
         CurInstrOffset 30
-        Stack<1> v17
+        Stack<3> v29 v17 v18
       }
     }
     AtQuiescentState
@@ -682,7 +682,7 @@ fun jittestmodule:test {
       GuiltyReg v13
       FrameState {
         CurInstrOffset 14
-        Stack<1> v13
+        Stack<2> v13 v14
       }
     }
     AtQuiescentState
@@ -700,7 +700,7 @@ fun jittestmodule:test {
       GuiltyReg v17
       FrameState {
         CurInstrOffset 32
-        Stack<1> v17
+        Stack<3> v29 v17 v18
       }
     }
     AtQuiescentState
@@ -758,8 +758,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v12
       FrameState {
-        CurInstrOffset 16
-        Stack<3> v12 v13 v14
+        CurInstrOffset 12
+        Stack<2> v10 v12
       }
     }
     BeginInlinedFunction<jittestmodule:add, lazy> {
@@ -830,8 +830,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v11
       FrameState {
-        CurInstrOffset 16
-        Stack<3> v11 v13 v14
+        CurInstrOffset 14
+        Stack<3> v11 v12 v13
       }
     }
     BeginInlinedFunction<jittestmodule:add, lazy> {
@@ -902,8 +902,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v11
       FrameState {
-        CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        CurInstrOffset 16
+        Stack<3> v11 v12 v13
       }
     }
     BeginInlinedFunction<jittestmodule:add, lazy> {
@@ -974,8 +974,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v11
       FrameState {
-        CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        CurInstrOffset 16
+        Stack<3> v11 v12 v13
       }
     }
     BeginInlinedFunction<jittestmodule:add, lazy> {
@@ -1047,8 +1047,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v11
       FrameState {
-        CurInstrOffset 16
-        Stack<3> v11 v13 v14
+        CurInstrOffset 14
+        Stack<3> v11 v12 v13
       }
     }
     BeginInlinedFunction<jittestmodule:add, lazy> {
@@ -1121,8 +1121,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v11
       FrameState {
-        CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        CurInstrOffset 16
+        Stack<3> v11 v12 v13
       }
     }
     BeginInlinedFunction<jittestmodule:add, lazy> {

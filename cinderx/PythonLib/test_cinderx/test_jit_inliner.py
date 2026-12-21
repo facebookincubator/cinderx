@@ -792,6 +792,21 @@ def swappable_caller():
     return swappable_callee()
 
 
+@failUnlessJITCompiled
+def swappable_varargs_callee(x, *args):
+    return x + len(args)
+
+
+@failUnlessJITCompiled
+def swappable_varargs_callee_replacement(x, *args):
+    return x + 100
+
+
+@failUnlessJITCompiled
+def swappable_varargs_caller():
+    return swappable_varargs_callee(1, 2, 3)
+
+
 _LAZY_GLOBAL = [1]
 
 
@@ -1546,6 +1561,23 @@ class InlinedFunctionTests(unittest.TestCase):
         finally:
             swappable_callee.__code__ = original_code
         self.assertEqual(swappable_caller(), 1)
+
+    @jit_suppress
+    def test_code_swap_deopts_after_varargs_packing(self) -> None:
+        # Deopting after packing *args must resume with the bytecode stack.
+        self.assertEqual(swappable_varargs_caller(), 3)
+        self.assertGreater(
+            cinderx.jit.get_num_inlined_functions(swappable_varargs_caller), 0
+        )
+        original_code = swappable_varargs_callee.__code__
+        try:
+            swappable_varargs_callee.__code__ = (
+                swappable_varargs_callee_replacement.__code__
+            )
+            self.assertEqual(swappable_varargs_caller(), 101)
+        finally:
+            swappable_varargs_callee.__code__ = original_code
+        self.assertEqual(swappable_varargs_caller(), 3)
 
     @jit_suppress
     def test_deopt_through_lazy_frame(self) -> None:

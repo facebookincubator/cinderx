@@ -45,7 +45,7 @@ fun jittestmodule:test {
       GuiltyReg v10
       FrameState {
         CurInstrOffset 12
-        Stack<1> v10
+        Stack<2> v8 v10
       }
     }
     v18:CInt32 = LoadEvalBreaker
@@ -87,7 +87,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     v18:CInt64 = LoadEvalBreaker
@@ -137,7 +137,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     v18:CInt64 = LoadEvalBreaker
@@ -187,7 +187,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     v18:CInt64 = LoadEvalBreaker
@@ -238,7 +238,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     AtQuiescentState
@@ -290,7 +290,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     AtQuiescentState
@@ -352,7 +352,7 @@ fun jittestmodule:test {
       GuiltyReg v14
       FrameState {
         CurInstrOffset 12
-        Stack<1> v14
+        Stack<2> v12 v14
       }
     }
     v28:CInt32 = LoadEvalBreaker
@@ -369,7 +369,7 @@ fun jittestmodule:test {
       GuiltyReg v18
       FrameState {
         CurInstrOffset 30
-        Stack<1> v18
+        Stack<3> v29 v16 v18
       }
     }
     v37:CInt32 = LoadEvalBreaker
@@ -417,7 +417,7 @@ fun jittestmodule:test {
       GuiltyReg v13
       FrameState {
         CurInstrOffset 12
-        Stack<1> v13
+        Stack<2> v13 v14
       }
     }
     v28:CInt64 = LoadEvalBreaker
@@ -434,7 +434,7 @@ fun jittestmodule:test {
       GuiltyReg v17
       FrameState {
         CurInstrOffset 30
-        Stack<1> v17
+        Stack<3> v29 v17 v18
       }
     }
     v36:CInt64 = LoadEvalBreaker
@@ -482,7 +482,7 @@ fun jittestmodule:test {
       GuiltyReg v13
       FrameState {
         CurInstrOffset 14
-        Stack<1> v13
+        Stack<2> v13 v14
       }
     }
     v28:CInt64 = LoadEvalBreaker
@@ -499,7 +499,7 @@ fun jittestmodule:test {
       GuiltyReg v17
       FrameState {
         CurInstrOffset 32
-        Stack<1> v17
+        Stack<3> v29 v17 v18
       }
     }
     v36:CInt64 = LoadEvalBreaker
@@ -547,7 +547,7 @@ fun jittestmodule:test {
       GuiltyReg v13
       FrameState {
         CurInstrOffset 14
-        Stack<1> v13
+        Stack<2> v13 v14
       }
     }
     v28:CInt64 = LoadEvalBreaker
@@ -564,7 +564,7 @@ fun jittestmodule:test {
       GuiltyReg v17
       FrameState {
         CurInstrOffset 32
-        Stack<1> v17
+        Stack<3> v29 v17 v18
       }
     }
     v36:CInt64 = LoadEvalBreaker
@@ -613,7 +613,7 @@ fun jittestmodule:test {
       GuiltyReg v13
       FrameState {
         CurInstrOffset 12
-        Stack<1> v13
+        Stack<2> v13 v14
       }
     }
     AtQuiescentState
@@ -631,7 +631,7 @@ fun jittestmodule:test {
       GuiltyReg v17
       FrameState {
         CurInstrOffset 30
-        Stack<1> v17
+        Stack<3> v29 v17 v18
       }
     }
     AtQuiescentState
@@ -681,7 +681,7 @@ fun jittestmodule:test {
       GuiltyReg v13
       FrameState {
         CurInstrOffset 14
-        Stack<1> v13
+        Stack<2> v13 v14
       }
     }
     AtQuiescentState
@@ -699,7 +699,7 @@ fun jittestmodule:test {
       GuiltyReg v17
       FrameState {
         CurInstrOffset 32
-        Stack<1> v17
+        Stack<3> v29 v17 v18
       }
     }
     AtQuiescentState
@@ -775,9 +775,9 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v20
       FrameState {
-        CurInstrOffset 24
+        CurInstrOffset 20
         Locals<1> v14
-        Stack<3> v20 v14 v21
+        Stack<2> v18 v20
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -872,7 +872,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 24
         Locals<1> v14
-        Stack<3> v19 v14 v21
+        Stack<4> v19 v20 v14 v21
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -967,7 +967,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 26
         Locals<1> v14
-        Stack<3> v19 v14 v21
+        Stack<4> v19 v20 v14 v21
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -1062,7 +1062,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 26
         Locals<1> v14
-        Stack<3> v19 v14 v21
+        Stack<4> v19 v20 v14 v21
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -1158,7 +1158,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 24
         Locals<1> v14
-        Stack<3> v19 v14 v21
+        Stack<4> v19 v20 v14 v21
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -1251,7 +1251,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 26
         Locals<1> v14
-        Stack<3> v19 v14 v21
+        Stack<4> v19 v20 v14 v21
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -1331,8 +1331,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v12
       FrameState {
-        CurInstrOffset 16
-        Stack<3> v12 v13 v14
+        CurInstrOffset 12
+        Stack<2> v10 v12
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -1404,7 +1404,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 16
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -1476,7 +1476,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -1548,7 +1548,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -1621,7 +1621,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 16
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -1695,7 +1695,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -2247,7 +2247,6 @@ fun jittestmodule:test {
     v36:MortalTupleExact = MakeTuple<2> {
       FrameState {
         CurInstrOffset 16
-        Stack<3> v12 v13 v14
       }
     }
     InitTupleElements<2> v36 v13 v14
@@ -2256,8 +2255,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v12
       FrameState {
-        CurInstrOffset 16
-        Stack<3> v12 v13 v14
+        CurInstrOffset 12
+        Stack<2> v10 v12
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -2341,7 +2340,6 @@ fun jittestmodule:test {
     v36:MortalTupleExact = MakeTuple<2> {
       FrameState {
         CurInstrOffset 16
-        Stack<3> v11 v13 v14
       }
     }
     InitTupleElements<2> v36 v13 v14
@@ -2351,7 +2349,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 16
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -2437,7 +2435,6 @@ fun jittestmodule:test {
     v36:MortalTupleExact = MakeTuple<2> {
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
       }
     }
     InitTupleElements<2> v36 v13 v14
@@ -2447,7 +2444,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -2533,7 +2530,6 @@ fun jittestmodule:test {
     v36:MortalTupleExact = MakeTuple<2> {
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
       }
     }
     InitTupleElements<2> v36 v13 v14
@@ -2543,7 +2539,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -2630,7 +2626,6 @@ fun jittestmodule:test {
     v36:MortalTupleExact = MakeTuple<2> {
       FrameState {
         CurInstrOffset 16
-        Stack<3> v11 v13 v14
       }
     }
     InitTupleElements<2> v36 v13 v14
@@ -2640,7 +2635,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 16
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -2728,7 +2723,6 @@ fun jittestmodule:test {
     v36:MortalTupleExact = MakeTuple<2> {
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
       }
     }
     InitTupleElements<2> v36 v13 v14
@@ -2738,7 +2732,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -3320,7 +3314,7 @@ fun jittestmodule:test {
       GuiltyReg v10
       FrameState {
         CurInstrOffset 12
-        Stack<1> v10
+        Stack<2> v8 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -3418,7 +3412,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -3518,7 +3512,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -3618,7 +3612,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -3719,7 +3713,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -3820,7 +3814,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo> {
@@ -4966,7 +4960,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 34
         Locals<1> v14
-        Stack<2> v24 v26
+        Stack<4> v14 v22 v24 v26
       }
     }
     BeginInlinedFunction<jittestmodule:test> {
@@ -5140,7 +5134,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 48
         Locals<1> v17
-        Stack<2> v28 v31
+        Stack<4> v17 v28 v29 v31
       }
     }
     BeginInlinedFunction<jittestmodule:test> {
@@ -5320,7 +5314,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 50
         Locals<1> v17
-        Stack<2> v28 v31
+        Stack<4> v17 v28 v29 v31
       }
     }
     BeginInlinedFunction<jittestmodule:test> {
@@ -5500,7 +5494,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 50
         Locals<1> v17
-        Stack<2> v28 v31
+        Stack<4> v17 v28 v29 v31
       }
     }
     BeginInlinedFunction<jittestmodule:test> {
@@ -5682,7 +5676,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 48
         Locals<1> v20
-        Stack<2> v30 v33
+        Stack<4> v20 v30 v31 v33
       }
     }
     BeginInlinedFunction<jittestmodule:test> {
@@ -5865,7 +5859,7 @@ fun jittestmodule:test {
       FrameState {
         CurInstrOffset 50
         Locals<1> v20
-        Stack<2> v30 v33
+        Stack<4> v20 v30 v31 v33
       }
     }
     BeginInlinedFunction<jittestmodule:test> {
@@ -6012,8 +6006,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v12
       FrameState {
-        CurInstrOffset 16
-        Stack<3> v12 v13 v14
+        CurInstrOffset 12
+        Stack<2> v10 v12
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6085,7 +6079,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 16
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6157,7 +6151,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6229,7 +6223,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6302,7 +6296,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 16
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6376,7 +6370,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6458,7 +6452,7 @@ fun jittestmodule:test {
       GuiltyReg v10
       FrameState {
         CurInstrOffset 12
-        Stack<3> v10 v14 v15
+        Stack<2> v8 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6531,7 +6525,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<3> v9 v14 v15
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6604,7 +6598,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<3> v9 v14 v15
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6677,7 +6671,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<3> v9 v14 v15
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6751,7 +6745,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<3> v9 v14 v15
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6826,7 +6820,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<3> v9 v14 v15
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6909,8 +6903,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v12
       FrameState {
-        CurInstrOffset 16
-        Stack<5> v12 v13 v14 v18 v19
+        CurInstrOffset 12
+        Stack<2> v10 v12
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -6999,7 +6993,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 16
-        Stack<5> v11 v13 v14 v18 v19
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7088,7 +7082,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<5> v11 v13 v14 v18 v19
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7177,7 +7171,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<5> v11 v13 v14 v18 v19
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7267,7 +7261,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 16
-        Stack<5> v11 v13 v14 v18 v19
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7358,7 +7352,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<5> v11 v13 v14 v18 v19
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7449,8 +7443,8 @@ fun jittestmodule:test {
       Descr 'func_code swap'
       GuiltyReg v12
       FrameState {
-        CurInstrOffset 16
-        Stack<3> v12 v13 v14
+        CurInstrOffset 12
+        Stack<2> v10 v12
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7523,7 +7517,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 16
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7596,7 +7590,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7669,7 +7663,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7743,7 +7737,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 16
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7818,7 +7812,7 @@ fun jittestmodule:test {
       GuiltyReg v11
       FrameState {
         CurInstrOffset 18
-        Stack<3> v11 v13 v14
+        Stack<4> v11 v12 v13 v14
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7897,7 +7891,7 @@ fun jittestmodule:test {
       GuiltyReg v10
       FrameState {
         CurInstrOffset 12
-        Stack<1> v10
+        Stack<2> v8 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -7971,7 +7965,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -8045,7 +8039,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -8119,7 +8113,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -8194,7 +8188,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -8270,7 +8264,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -8353,7 +8347,7 @@ fun jittestmodule:test {
       GuiltyReg v10
       FrameState {
         CurInstrOffset 12
-        Stack<1> v10
+        Stack<2> v8 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -8420,7 +8414,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -8487,7 +8481,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -8554,7 +8548,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -8622,7 +8616,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 12
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
@@ -8691,7 +8685,7 @@ fun jittestmodule:test {
       GuiltyReg v9
       FrameState {
         CurInstrOffset 14
-        Stack<1> v9
+        Stack<2> v9 v10
       }
     }
     BeginInlinedFunction<jittestmodule:foo, lazy> {
