@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <queue>
 #include <span>
 #include <utility>
 
@@ -823,19 +824,23 @@ void LinearScanAllocator::linearScan() {
   UnorderedSet<LiveInterval*> active;
   UnorderedSet<LiveInterval*> inactive;
 
-  struct LiveIntervalPtrEndLess {
-    bool operator()(const LiveInterval* lhs, const LiveInterval* rhs) const {
-      const auto& lhs_end = lhs->endLocation();
-      const auto& rhs_end = rhs->endLocation();
-
-      if (lhs_end == rhs_end) {
-        return lhs->operand() < rhs->operand();
+  // Stack-allocated intervals, ordered by their virtual register's last use so
+  // that dead ones can be popped from the front.
+  struct StackInterval {
+    LIRLocation last_use;
+    RegAllocVRegId id;
+    LiveInterval* interval;
+  };
+  struct LaterLastUse {
+    bool operator()(const StackInterval& lhs, const StackInterval& rhs) const {
+      if (lhs.last_use != rhs.last_use) {
+        return lhs.last_use > rhs.last_use;
       }
-      return lhs_end < rhs_end;
+      return lhs.id > rhs.id;
     }
   };
-
-  OrderedSet<LiveInterval*, LiveIntervalPtrEndLess> stack_intervals;
+  std::priority_queue<StackInterval, std::vector<StackInterval>, LaterLastUse>
+      stack_intervals;
 
   UnhandledQueue unhandled;
   for (auto& interval : allocated_) {
@@ -848,14 +853,16 @@ void LinearScanAllocator::linearScan() {
 
     auto position = current->startLocation();
 
-    // Return no longer needed stack slots to the allocator.
-    for (LiveInterval* interval : stack_intervals) {
-      RegAllocVRegId id = interval->vregId();
-      if (vreg_global_last_uses_.at(id) < position) {
-        freeStackSlot(interval);
+    // Return the slots of stack-allocated virtual registers that are dead.
+    while (!stack_intervals.empty() &&
+           stack_intervals.top().last_use < position) {
+      const StackInterval& dead = stack_intervals.top();
+      // Split intervals of one virtual register share a slot.
+      if (vreg_stack_slots_.at(dead.id) != PhyLocation::REG_INVALID) {
+        freeStackSlot(dead.interval);
       }
+      stack_intervals.pop();
     }
-    stack_intervals.clear();
 
     // Process active intervals, updating to inactive.
     for (auto iter = active.begin(); iter != active.end();) {
@@ -897,7 +904,8 @@ void LinearScanAllocator::linearScan() {
       }
       active.insert(current);
     } else {
-      stack_intervals.emplace(current);
+      RegAllocVRegId id = current->vregId();
+      stack_intervals.push({vreg_global_last_uses_.at(id), id, current});
     }
   }
 

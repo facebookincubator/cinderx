@@ -4406,6 +4406,28 @@ class OtherTests(unittest.TestCase):
         self.assertTrue(len(qualnames) > 0)
 
 
+class SpillSlotReuseTests(unittest.TestCase):
+    @staticmethod
+    def _make_calls(n: int) -> Callable[[list[object]], None]:
+        # The unpacked locals stay live across every call.
+        body = "\n".join(f"    f(a, ({i}, 1), b)" for i in range(n))
+        namespace: dict[str, object] = {"f": max}
+        exec(f"def calls(args):\n    a, b = args\n{body}\n", namespace)
+        return cast(Callable[[list[object]], None], namespace["calls"])
+
+    @skip_unless_jit("Requires inspecting JIT-compiled frame sizes")
+    def test_spill_size_independent_of_call_count(self) -> None:
+        few = self._make_calls(10)
+        many = self._make_calls(200)
+        self.assertTrue(force_compile(few))
+        self.assertTrue(force_compile(many))
+        many([(1, 1), (2, 1)])
+        self.assertEqual(
+            cinderx.jit.get_compiled_spill_stack_size(many),
+            cinderx.jit.get_compiled_spill_stack_size(few),
+        )
+
+
 class CallIntrinsicTests(unittest.TestCase):
     @cinder_support.failUnlessJITCompiled
     @failUnlessHasOpcodes("CALL_INTRINSIC_1")
