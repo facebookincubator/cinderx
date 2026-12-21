@@ -162,7 +162,7 @@ void CompilationPhaseTimer::dumpPhaseTimingsAndTidy() {
           unattributed_time / (static_cast<double>(time_span)) * 100);
     }
 
-    phase_info += "\n";
+    phase_info += '\n';
   }
 
   std::string header = fmt::format(
