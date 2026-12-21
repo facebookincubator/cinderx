@@ -50,7 +50,7 @@ int loadGlobalIndex(int oparg);
 
 // Initialize and finalize the index of the extra data Cinder attaches onto code
 // objects.
-void initCodeExtraIndex();
+int initCodeExtraIndex();
 void finiCodeExtraIndex();
 
 // Get the extra data object associated with a code object. Lazily allocates

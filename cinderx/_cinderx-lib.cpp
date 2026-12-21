@@ -1443,7 +1443,9 @@ int _cinderx_exec_impl(PyObject* m) {
 
   // Initialize the code object extra data index early, before we hook into the
   // interpreter and try to use it.
-  initCodeExtraIndex();
+  if (initCodeExtraIndex() < 0) {
+    return -1;
+  }
 
   if (watcher_state.init() < 0) {
     return -1;

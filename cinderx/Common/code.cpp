@@ -147,16 +147,33 @@ int loadGlobalIndex(int oparg) {
   return oparg >> 1;
 }
 
-void initCodeExtraIndex() {
+int initCodeExtraIndex() {
   auto state = cinderx::getModuleState();
-  JIT_CHECK(
-      state != nullptr,
-      "Trying to initialize code extra index but there's no module state");
-  JIT_CHECK(
-      state->code_extra_index == -1,
-      "Cannot re-initialize code extra index without finalizing it first");
+  if (state == nullptr) {
+    PyErr_SetString(
+        PyExc_RuntimeError,
+        "Trying to initialize code extra index but there's no module state");
+    return -1;
+  }
 
-  state->code_extra_index = PyUnstable_Eval_RequestCodeExtraIndex(PyMem_Free);
+  if (state->code_extra_index != -1) {
+    PyErr_SetString(
+        PyExc_RuntimeError,
+        "Cannot re-initialize code extra index without finalizing it first");
+    return -1;
+  }
+
+  Py_ssize_t index = PyUnstable_Eval_RequestCodeExtraIndex(PyMem_Free);
+  if (index < 0) {
+    if (!PyErr_Occurred()) {
+      PyErr_SetString(
+          PyExc_RuntimeError, "Failed to allocate code-extra slot for CinderX");
+    }
+    return -1;
+  }
+
+  state->code_extra_index = index;
+  return 0;
 }
 
 void finiCodeExtraIndex() {
