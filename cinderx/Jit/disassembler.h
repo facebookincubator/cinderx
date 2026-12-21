@@ -11,8 +11,8 @@ class Symbolizer;
 struct Disassembler {
   Disassembler(Symbolizer* symbolizer, const char* buf, size_t size);
 
-  // Disassemble a single instruction.
-  void disassembleOne(std::ostream& os);
+  // Disassemble a single instruction. Returns false at the end or on error.
+  bool disassembleOne(std::ostream& os);
 
   // Disassemble the entire buffer.
   void disassembleAll(std::ostream& os);
@@ -34,7 +34,7 @@ struct Disassembler {
   bool print_instr_bytes_{true};
 
   size_t disassemblerHandle();
-  void disassemble(std::ostream& os, size_t handle);
+  bool disassemble(std::ostream& os, size_t handle);
 #endif
 };
 

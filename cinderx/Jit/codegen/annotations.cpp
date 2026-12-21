@@ -102,7 +102,9 @@ std::string Annotations::disassembleSection(
 
     // Print the raw instruction.
     result << "  ";
-    dis.disassembleOne(result);
+    if (!dis.disassembleOne(result)) {
+      break;
+    }
     result << '\n';
     cursor = dis.cursor();
   }

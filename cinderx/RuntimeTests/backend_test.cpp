@@ -9,6 +9,7 @@
 #include "cinderx/Jit/codegen/environ.h"
 #include "cinderx/Jit/codegen/gen_asm.h"
 #include "cinderx/Jit/codegen/tsan.h"
+#include "cinderx/Jit/disassembler.h"
 #include "cinderx/Jit/jit_rt.h"
 #include "cinderx/Jit/lir/instruction.h"
 #include "cinderx/Jit/lir/linear_scan.h"
@@ -24,6 +25,7 @@
 #include <cstddef>
 // NOLINTNEXTLINE(facebook-hte-BadInclude-regex)
 #include <regex>
+#include <sstream>
 
 #ifdef CINDERX_RUNTIME_TESTS_USE_BUCK_RESOURCES
 #include "tools/cxx/Resources.h"
@@ -33,6 +35,32 @@ using namespace cinderx::jit;
 using namespace cinderx::jit::lir;
 
 namespace cinderx::jit::codegen {
+
+TEST(DisassemblerTest, EmptyInputDoesNotDecode) {
+  Disassembler dis{nullptr, nullptr, 0};
+  std::ostringstream output;
+  EXPECT_FALSE(dis.disassembleOne(output));
+  dis.disassembleAll(output);
+  EXPECT_TRUE(output.str().empty());
+}
+
+#if defined(ENABLE_DISASSEMBLER) && \
+    (defined(CINDER_X86_64) || defined(CINDER_AARCH64))
+TEST(DisassemblerTest, DecodesOneInstructionThenStops) {
+#if defined(CINDER_X86_64)
+  const unsigned char bytes[]{0x90};
+#else
+  const unsigned char bytes[]{0x1f, 0x20, 0x03, 0xd5};
+#endif
+  auto code = reinterpret_cast<const char*>(bytes);
+  Disassembler dis{nullptr, code, sizeof(bytes)};
+  std::ostringstream output;
+  EXPECT_TRUE(dis.disassembleOne(output));
+  EXPECT_NE(output.str().find("nop"), std::string::npos);
+  EXPECT_EQ(dis.cursor(), code + sizeof(bytes));
+  EXPECT_FALSE(dis.disassembleOne(output));
+}
+#endif
 
 class BackendTest : public RuntimeTest {
  public:

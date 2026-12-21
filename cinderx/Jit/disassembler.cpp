@@ -2,9 +2,10 @@
 
 #include "cinderx/Jit/disassembler.h"
 
-#include "cinderx/Common/log.h"
 #include "cinderx/Jit/symbolizer.h"
 #include "fmt/ostream.h"
+
+#include <memory>
 
 #if defined(__x86_64__)
 #include "cinderx/Jit/config.h"
@@ -15,7 +16,9 @@ namespace cinderx::jit {
 
 Disassembler::Disassembler(Symbolizer*, const char*, size_t) {}
 
-void Disassembler::disassembleOne(std::ostream&) {}
+bool Disassembler::disassembleOne(std::ostream&) {
+  return false;
+}
 void Disassembler::disassembleAll(std::ostream&) {}
 
 const char* Disassembler::cursor() const {
@@ -43,16 +46,30 @@ namespace cinderx::jit {
 Disassembler::Disassembler(Symbolizer* symbolizer, const char* buf, size_t size)
     : buf_(buf), size_{size}, symbolizer_{symbolizer} {}
 
-void Disassembler::disassembleOne(std::ostream& os) {
+bool Disassembler::disassembleOne(std::ostream& os) {
+  if (start_ >= size_) {
+    return false;
+  }
   csh handle = disassemblerHandle();
-  disassemble(os, handle);
+  if (handle == 0) {
+    os << "<disassembly unavailable>\n";
+    return false;
+  }
+  bool decoded = disassemble(os, handle);
   cs_close(&handle);
+  return decoded;
 }
 
 void Disassembler::disassembleAll(std::ostream& os) {
+  if (start_ >= size_) {
+    return;
+  }
   csh handle = disassemblerHandle();
-  while (start_ < size_) {
-    disassemble(os, handle);
+  if (handle == 0) {
+    os << "<disassembly unavailable>\n";
+    return;
+  }
+  while (start_ < size_ && disassemble(os, handle)) {
     os << '\n';
   }
   cs_close(&handle);
@@ -83,16 +100,42 @@ size_t Disassembler::disassemblerHandle() {
   cs_arch = CS_ARCH_ARM64;
   cs_mode = CS_MODE_ARM;
 #else
-  throw std::runtime_error{"Unsupported architecture"};
+  return 0;
 #endif
 
   err = cs_open(cs_arch, cs_mode, &handle);
-  JIT_CHECK(err == CS_ERR_OK, "Failed to open Capstone handle");
+  if (err != CS_ERR_OK) {
+    return 0;
+  }
 
+  err = cs_option(handle, CS_OPT_DETAIL, CS_OPT_ON);
+  if (err != CS_ERR_OK) {
+    cs_close(&handle);
+    return 0;
+  }
+#if defined(__x86_64__)
+  err = cs_option(
+      handle,
+      CS_OPT_SYNTAX,
+      getConfig().asm_syntax == AsmSyntax::ATT ? CS_OPT_SYNTAX_ATT
+                                               : CS_OPT_SYNTAX_INTEL);
+  if (err != CS_ERR_OK) {
+    cs_close(&handle);
+    return 0;
+  }
+#endif
   return handle;
 }
 
-void Disassembler::disassemble(std::ostream& os, size_t handle) {
+bool Disassembler::disassemble(std::ostream& os, size_t handle) {
+  auto insn_deleter = [](cs_insn* insn) { cs_free(insn, 1); };
+  auto insn = std::unique_ptr<cs_insn, decltype(insn_deleter)>(
+      cs_malloc(handle), insn_deleter);
+  if (insn == nullptr) {
+    os << "<disassembly unavailable>\n";
+    return false;
+  }
+
   if (print_addr_) {
     fmt::print(
         os,
@@ -102,29 +145,13 @@ void Disassembler::disassemble(std::ostream& os, size_t handle) {
         "");
   }
 
-  cs_err err = cs_option(handle, CS_OPT_DETAIL, CS_OPT_ON);
-  JIT_CHECK(err == CS_ERR_OK, "Failed to enable Capstone detail");
-
-#if defined(__x86_64__)
-  err = cs_option(
-      handle,
-      CS_OPT_SYNTAX,
-      getConfig().asm_syntax == AsmSyntax::ATT ? CS_OPT_SYNTAX_ATT
-                                               : CS_OPT_SYNTAX_INTEL);
-  JIT_CHECK(err == CS_ERR_OK, "Failed to set Capstone syntax");
-#endif
-
   auto code = reinterpret_cast<const uint8_t*>(cursor());
   size_t size = size_ - start_;
   uint64_t address = reinterpret_cast<uint64_t>(code);
 
-  auto insn_deleter = [](cs_insn* insn) { cs_free(insn, 1); };
-  auto insn = std::unique_ptr<cs_insn, decltype(insn_deleter)>(
-      cs_malloc(handle), insn_deleter);
-
   if (!cs_disasm_iter(handle, &code, &size, &address, insn.get())) {
     fmt::print(os, "RAW: 0x{:02x}", static_cast<unsigned char>(buf_[start_++]));
-    return;
+    return true;
   }
 
   fmt::print(os, "{} {}", insn->mnemonic, insn->op_str);
@@ -231,6 +258,7 @@ void Disassembler::disassemble(std::ostream& os, size_t handle) {
   }
 
   start_ += insn->size;
+  return true;
 }
 
 } // namespace cinderx::jit
