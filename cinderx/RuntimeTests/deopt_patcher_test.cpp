@@ -31,9 +31,6 @@ class CodePatcherTest : public RuntimeTest {
     data.spill_stack_size = spill_stack_size;
     return CompiledFunction::create(std::move(data), *getContext(), false);
   }
-
- protected:
-  asmjit::JitRuntime rt_;
 };
 
 class MyDeoptPatcher : public JumpPatcher {
