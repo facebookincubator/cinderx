@@ -26,9 +26,12 @@ TEST(BoundedVectorTest, RejectsOversizedReserveBeforeAllocation) {
 TEST(BoundedVectorTest, RejectsReserveBeyondSizeTypeLimit) {
   BoundedVector<int, uint8_t> values;
   values.resize(255, 42);
+  values.front() = 7;
+  const BoundedVector<int, uint8_t> expected = values;
+  const size_t capacity = values.capacity();
 
   EXPECT_EQ(values.max_size(), 255);
   EXPECT_THROW(values.reserve(256), std::length_error);
-  EXPECT_EQ(values.size(), 255);
-  EXPECT_EQ(values.back(), 42);
+  EXPECT_EQ(values.capacity(), capacity);
+  EXPECT_EQ(values, expected);
 }
