@@ -2,6 +2,8 @@
 
 #include "cinderx/Jit/hir/cfg.h"
 
+#include <ranges>
+
 namespace cinderx::jit::hir {
 
 namespace {
@@ -11,45 +13,20 @@ void postorder_traverse(
     std::vector<BasicBlock*>* traversal,
     std::unordered_set<BasicBlock*>* visited) {
   JIT_CHECK(block != nullptr, "visiting null block!");
-  visited->emplace(block);
+  if (!visited->emplace(block).second) {
+    return;
+  }
 
-  // Add successors to be visited
   Instr* instr = block->getTerminator();
-  switch (instr->opcode()) {
-    case Opcode::kCondBranch:
-    case Opcode::kCondBranchIterNotDone:
-    case Opcode::kCondBranchCheckType: {
-      auto cbr = static_cast<CondBranch*>(instr);
-      if (!visited->contains(cbr->false_bb())) {
-        postorder_traverse(cbr->false_bb(), traversal, visited);
-      }
-      if (!visited->contains(cbr->true_bb())) {
-        postorder_traverse(cbr->true_bb(), traversal, visited);
-      }
-      break;
-    }
-    case Opcode::kBranch: {
-      auto br = static_cast<Branch*>(instr);
-      if (!visited->contains(br->target())) {
-        postorder_traverse(br->target(), traversal, visited);
-      }
-      break;
-    }
-    case Opcode::kDeopt:
-    case Opcode::kRaise:
-    case Opcode::kRaiseUnhandled:
-    case Opcode::kRaiseAwaitableError:
-    case Opcode::kRaiseStatic:
-    case Opcode::kUnreachable:
-    case Opcode::kReturn: {
-      // No successor blocks
-      break;
-    }
-    default: {
-      /* NOTREACHED */
-      JIT_ABORT(
-          "Block {} has invalid terminator {}", block->id, instr->opname());
-    }
+  JIT_CHECK(instr != nullptr, "Block {} has no terminator", block->id);
+  JIT_CHECK(
+      instr->isTerminator(),
+      "Block {} has invalid terminator {}",
+      block->id,
+      instr->opname());
+
+  for (const Edge& edge : instr->edges() | std::views::reverse) {
+    postorder_traverse(edge.to(), traversal, visited);
   }
 
   traversal->emplace_back(block);
