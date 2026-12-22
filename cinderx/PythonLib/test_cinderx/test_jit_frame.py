@@ -11,6 +11,7 @@ import threading
 import traceback
 import tracemalloc
 import unittest
+import weakref
 from collections.abc import Callable, Iterator
 
 import cinderx.jit
@@ -647,3 +648,38 @@ class DeoptAtExhaustedForIterTests(unittest.TestCase):
             paused.set()
             worker.join(timeout=10)
         self.assertEqual(results, [[1]])
+
+
+class WeakrefCallbackDeoptTests(unittest.TestCase):
+    """
+    A weakref callback may drop the last other reference to its weakref, which
+    a compiled callback only borrows, and then deopt.
+    """
+
+    @run_in_fresh_process
+    def test_deopt_after_dropping_the_weakref(self) -> None:
+        refs = {}
+        seen = []
+
+        class Target:
+            pass
+
+        def callback(ref: weakref.ref[Target]) -> None:
+            if refs.get("key") is ref:
+                del refs["key"]
+            # Reuse the freed weakref's memory before the deopt reads it.
+            filler = [(i,) for i in range(100)]
+            try:
+                raise ValueError
+            except ValueError:
+                seen.append(type(ref))
+            del filler
+
+        self.assertTrue(force_compile(callback))
+        for _ in range(100):
+            target = Target()
+            refs["key"] = weakref.ref(target, callback)
+            del target
+
+        self.assertEqual(refs, {})
+        self.assertEqual(seen, [weakref.ReferenceType] * 100)
