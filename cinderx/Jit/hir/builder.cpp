@@ -3389,9 +3389,21 @@ void HIRBuilder::emitStoreDeref(
     const jit::BytecodeInstruction& bc_instr) {
   int idx = bc_instr.oparg();
 
+  Register* src = tc.frame.stack.pop();
+  if constexpr (PY_VERSION_HEX >= 0x03100000) {
+    // Since 3.16a3 (magic 3710) DELETE_DEREF was removed and `del x` on a cell
+    // compiles to PUSH_NULL; STORE_DEREF. The JIT does not compile cell
+    // deletion (which must raise UnboundLocalError/NameError when the cell is
+    // already empty), so bail out when storing NULL.
+    Instr* src_def = src->instr();
+    if (src_def != nullptr && src_def->isLoadConst() &&
+        static_cast<const LoadConst*>(src_def)->type() <= TNullptr) {
+      BUILDER_THROW("STORE_DEREF with NULL (cell delete) is not supported");
+    }
+  }
+
   Register* old = allocateTemp();
   Register* dst = tc.frame.localsplus[idx];
-  Register* src = tc.frame.stack.pop();
   if constexpr (kFreeThreadedBuild) {
     // Use atomic swap for thread-safe cell access in FT-Python.
     tc.emit<SwapCellItem>(old, dst, src);

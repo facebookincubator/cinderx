@@ -3353,18 +3353,22 @@ class PyFlowGraph316(PyFlowGraph315):
         )
 
     def emit_with_loc(self, opcode: str, oparg: object, loc: AST | SrcLocation) -> None:
-        # 3.16a1 removed DELETE_NAME/DELETE_GLOBAL (magic 3702/3703) and
-        # DELETE_ATTR (gh-145855): deleting is now PUSH_NULL; STORE_{NAME,GLOBAL,
-        # ATTR}, where storing NULL performs the delete. DELETE_FAST/DELETE_DEREF
-        # are unchanged. We rewrite in emit_with_loc (not emit) because attribute
-        # ops call emit_with_loc directly while emit() delegates here, so this
-        # single override catches every emission site.
+        # 3.16 removed DELETE_NAME/DELETE_GLOBAL (magic 3702/3703),
+        # DELETE_ATTR (gh-145855), and DELETE_DEREF (magic 3710): deleting is
+        # now PUSH_NULL; STORE_{NAME,GLOBAL,ATTR,DEREF}, where storing NULL
+        # performs the delete. DELETE_FAST is unchanged. We rewrite in
+        # emit_with_loc (not emit) because attribute ops call emit_with_loc
+        # directly while emit() delegates here, so this single override catches
+        # every emission site.
         if opcode == "DELETE_NAME":
             super().emit_with_loc("PUSH_NULL", 0, loc)
             super().emit_with_loc("STORE_NAME", oparg, loc)
         elif opcode == "DELETE_GLOBAL":
             super().emit_with_loc("PUSH_NULL", 0, loc)
             super().emit_with_loc("STORE_GLOBAL", oparg, loc)
+        elif opcode == "DELETE_DEREF":
+            super().emit_with_loc("PUSH_NULL", 0, loc)
+            super().emit_with_loc("STORE_DEREF", oparg, loc)
         elif opcode == "DELETE_ATTR":
             # The owner is already on the stack, so swap it above the pushed NULL
             # to get the STORE_ATTR operand order (value, owner) right.

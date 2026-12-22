@@ -13,6 +13,7 @@ import argparse
 import dataclasses
 import difflib
 import gc
+import inspect
 import json
 import multiprocessing
 import os
@@ -397,6 +398,11 @@ class MultiWorkerCinderRegrtest:
             for field in dataclasses.fields(libregrtest_runtests.RunTests)
         ):
             extra_opts["match_labels"] = []
+        if any(
+            field.name == "peak_memory_usage"
+            for field in dataclasses.fields(libregrtest_runtests.RunTests)
+        ):
+            extra_opts["peak_memory_usage"] = False
 
         self._runtests_config = libregrtest_runtests.RunTests(
             tests=tuple(tests),
@@ -570,8 +576,7 @@ class MultiWorkerCinderRegrtest:
                 replay_infos,
             )
 
-        # False, False => quiet, print_slowest
-        self._results.display_result(self._runtests_config.tests, False, False)
+        self._display_result()
 
         self._show_replay_infos(replay_infos)
 
@@ -612,8 +617,7 @@ class MultiWorkerCinderRegrtest:
                 )
                 libregrtest_utils.printlist(self._results.bad)
 
-            # False, False => quiet, print_slowest
-            self._results.display_result(self._runtests_config.tests, False, False)
+            self._display_result()
 
         if self._json_summary_file:
             print("Writing JSON summary to", self._json_summary_file)
@@ -642,6 +646,15 @@ class MultiWorkerCinderRegrtest:
                 sys.exit(0)
             sys.exit(self._results.get_exitcode(False, False))
         sys.exit(0)
+
+    def _display_result(self) -> None:
+        display_kwargs: dict[str, bool] = {"quiet": False, "print_slowest": False}
+        if (
+            "peak_memory_usage"
+            in inspect.signature(self._results.display_result).parameters
+        ):
+            display_kwargs["peak_memory_usage"] = False
+        self._results.display_result(self._runtests_config.tests, **display_kwargs)
 
     def write_new_failures(
         self, failures: list[str], missing_failures: list[str]
