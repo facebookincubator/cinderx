@@ -192,18 +192,13 @@ constexpr int kPageSize = 4 * kKiB;
 #endif
 
 template <typename T>
-constexpr bool isPowerOfTwo(T x) {
-  return (x & (x - 1)) == 0;
-}
-
-template <typename T>
   requires std::is_integral_v<T>
 constexpr T roundDown(T x, size_t n) {
   if (n == 0) {
     return n;
   }
 
-  JIT_DCHECK(isPowerOfTwo(n), "Must be 0 or a power of 2");
+  JIT_DCHECK(std::has_single_bit(n), "Must be 0 or a power of 2");
   return (x & -n);
 }
 
@@ -214,7 +209,7 @@ constexpr T roundUp(T x, size_t n) {
     return T{0};
   }
 
-  JIT_DCHECK(isPowerOfTwo(n), "Must be 0 or a power of 2");
+  JIT_DCHECK(std::has_single_bit(n), "Must be 0 or a power of 2");
 
   using UnsignedT = std::make_unsigned_t<T>;
   constexpr auto max = static_cast<UnsignedT>(std::numeric_limits<T>::max());

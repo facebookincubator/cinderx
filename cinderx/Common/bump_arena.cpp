@@ -5,6 +5,7 @@
 #include "cinderx/Common/util.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 
 namespace cinderx {
@@ -23,7 +24,7 @@ BumpArena::~BumpArena() {
 }
 
 void* BumpArena::allocateBytes(size_t size, size_t alignment) {
-  JIT_DCHECK(isPowerOfTwo(alignment), "Alignment must be a power of 2");
+  JIT_DCHECK(std::has_single_bit(alignment), "Alignment must be a power of 2");
 
   Block* block;
   size_t offset;
