@@ -80,14 +80,11 @@ class Slab {
   }
 
   Slab(Slab&& other) noexcept
-      : base_{other.base_},
+      : base_{std::exchange(other.base_, nullptr)},
         arena_(std::move(other.arena_)),
         owned_base_{std::move(other.owned_base_)},
-        fill_{other.fill_},
-        increment_{other.increment_} {
-    other.fill_ = nullptr;
-    other.base_ = nullptr;
-  }
+        fill_{std::exchange(other.fill_, nullptr)},
+        increment_{other.increment_} {}
 
   ~Slab() {
     for (T& obj : *this) {

@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #ifndef WIN32
@@ -35,11 +36,9 @@ namespace cinderx {
 
 HugePageArena::HugePageArena(HugePageArena&& other) noexcept {
   std::lock_guard<std::mutex> lock{other.mutex_};
-  fill_ = other.fill_;
-  end_ = other.end_;
+  fill_ = std::exchange(other.fill_, nullptr);
+  end_ = std::exchange(other.end_, nullptr);
   chunks_ = std::move(other.chunks_);
-  other.fill_ = nullptr;
-  other.end_ = nullptr;
 }
 
 HugePageArena::~HugePageArena() {

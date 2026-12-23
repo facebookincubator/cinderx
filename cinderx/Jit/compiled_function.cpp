@@ -319,9 +319,7 @@ CompiledFunctionData* CompiledFunction::data() const {
 }
 
 CompiledFunctionData* CompiledFunction::stealData() {
-  CompiledFunctionData* d = data_;
-  data_ = nullptr;
-  return d;
+  return std::exchange(data_, nullptr);
 }
 
 Ref<CompiledFunction> CompiledFunction::create(
