@@ -76,3 +76,26 @@ TEST(DataFlowTest, ReachingTest) {
   ASSERT_EQ(b6.out_.getBitChunk(), 0xf1);
   ASSERT_EQ(EXIT.out_.getBitChunk(), 0xff);
 }
+
+TEST(DataFlowTest, IntersectionDropsFactKilledOnBackedge) {
+  DataFlowAnalyzer<std::string> analyzer;
+  analyzer.addObject("preserved");
+  analyzer.addObject("killed");
+
+  DataFlowBlock& entry = analyzer.createBlock();
+  DataFlowBlock& header = analyzer.createBlock();
+  DataFlowBlock& body = analyzer.createBlock();
+  DataFlowBlock& exit = analyzer.createBlock();
+  entry.connectTo(header);
+  header.connectTo(body);
+  body.connectTo(header);
+  header.connectTo(exit);
+
+  analyzer.setBlockGenBit(entry, "preserved");
+  analyzer.setBlockGenBit(entry, "killed");
+  analyzer.setBlockKillBit(body, "killed");
+  analyzer.solve(Direction::Forward, Meet::Intersect);
+
+  EXPECT_TRUE(analyzer.getBlockInBit(exit, "preserved"));
+  EXPECT_FALSE(analyzer.getBlockInBit(exit, "killed"));
+}
