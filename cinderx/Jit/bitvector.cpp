@@ -244,8 +244,7 @@ void BitVector::setShortBits(uint64_t new_bits) {
       new_bits,
       num_bits_);
   JIT_THROW_IF(
-      num_bits_ != kChunkBitWidth &&
-          (new_bits & ~((uint64_t{1} << num_bits_) - 1)) != 0,
+      num_bits_ != kChunkBitWidth && std::bit_width(new_bits) > num_bits_,
       "BitVector::setShortBits() with value {} can't fit in vector of size {}",
       new_bits,
       num_bits_);
