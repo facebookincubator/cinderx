@@ -261,6 +261,26 @@ class ImmortalizeTests(unittest.TestCase):
         self.assertEqual(rc, sys.getrefcount(BIGCHARSET))
         self.assertTrue(cinderx.is_immortal(x))
 
+    @run_in_fork
+    def test_obflags_is_immortalized(self) -> None:
+        """
+        the cpython interpreter looks at ob_flags to determine when to decrement
+        the ref count
+        """
+        value = object()
+        mapping = {"key": value}
+
+        cinderx.immortalize_heap()
+
+        refcount = sys.getrefcount(value)
+
+        # subscripting into the dict gives cpython a new ref to the value...
+        self.assertIs(mapping["key"], value)
+
+        # ... so when we get here its ref count shouldn't have dropped
+        # if ob_flags was set to be immortal
+        self.assertEqual(sys.getrefcount(value), refcount)
+
     @passIf(
         _PY_DEBUG_BUILD,
         "Python 3.12 debug builds only allow interned immortal unicode",
