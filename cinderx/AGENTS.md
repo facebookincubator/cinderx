@@ -135,6 +135,33 @@ The `JIT_DCHECK` macro is intended for invariants that we'd like to enforce, but
 cannot do so in production builds because they lie in performance-sensitive code
 paths (e.g. the function vectorcall entry point that we install).
 
+## C++ exceptions in JIT runtime helpers
+
+C++ exceptions must not unwind through JIT code. The JIT's unwind info doesn't
+describe the callee-saved registers it spills, so C++ frames above the JIT frame
+would run their cleanup and `catch` blocks with garbage in those registers.
+Adding callee-saved register info isn't sufficient, because unwinding JIT frames
+needs to free their owned references and we could unwind through the runtime's C
+code, which won't have cleanups for C++ exceptions. A `try` block only helps if
+it's in the helper itself, below the JIT frame.
+
+When adding or changing a C++ function that JIT code calls, such as those in
+`Jit/jit_rt.cpp`, do one of the following:
+
+- **Catch and convert.** This is the default. Use a function `try` block to turn
+  the exception into a Python exception with `setRuntimeError()`, and return the
+  helper's error value. If the exception may have unwound a Python frame, abort
+  instead, as the thread state still refers to that frame.
+- **Mark it `noexcept`** if it's not reasonable to catch exceptions, and it can't
+  run Python code or wait for the GIL. Arithmetic helpers are an example.
+- **Catch and `JIT_ABORT`** if it can run Python code but can't report an error,
+  for example when releasing references. Don't use `noexcept` here: Python 3.12
+  ends daemon threads during shutdown with `pthread_exit()`, and unwinding that
+  through a `noexcept` function terminates the process.
+
+Catch `const std::exception&` rather than `...`, which would also catch that
+thread exit.
+
 ## Investigating JIT failures
 
 If you're investigating a JIT issue you may want to isolate the issue to a
