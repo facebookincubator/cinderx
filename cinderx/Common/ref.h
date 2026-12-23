@@ -30,9 +30,7 @@ class RefBase {
   }
 
   [[nodiscard]] T* release() {
-    auto ref = ptr_;
-    ptr_ = nullptr;
-    return ref;
+    return std::exchange(ptr_, nullptr);
   }
 
   T* get() const {
@@ -188,8 +186,7 @@ class Ref : public RefBase<T> {
   }
 
   Ref(Ref&& other) noexcept {
-    ptr_ = other.ptr_;
-    other.ptr_ = nullptr;
+    ptr_ = other.release();
   }
 
   template <typename X = T>
@@ -203,8 +200,7 @@ class Ref : public RefBase<T> {
       return *this;
     }
     Py_XDECREF(ptr_);
-    ptr_ = other.ptr_;
-    other.ptr_ = nullptr;
+    ptr_ = other.release();
     return *this;
   }
 
