@@ -2,14 +2,20 @@
 
 #include <gtest/gtest.h>
 
+#include "cinderx/Common/define.h"
 #include "cinderx/Jit/config.h"
 #include "cinderx/Jit/jit_unwind.h"
+#include "cinderx/Jit/pyjit.h"
 #include "cinderx/RuntimeTests/fixtures.h"
+#include "cinderx/module_c_state.h"
 
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -89,13 +95,21 @@ ParsedEhFrame parseEhFrame(const uint8_t* buffer, size_t size) {
   parsed.cie_id = readU32(p);
   p += 4;
   parsed.cie_version = *p++;
-  // Augmentation string "zR\0".
-  EXPECT_STREQ(reinterpret_cast<const char*>(p), "zR");
-  p += 3;
+  // Augmentation string "zPR\0".
+  EXPECT_STREQ(reinterpret_cast<const char*>(p), "zPR");
+  p += 4;
   parsed.code_alignment = readUleb(p);
   parsed.data_alignment = readSleb(p);
   parsed.ra_reg = *p++;
-  EXPECT_EQ(readUleb(p), 1u); // Augmentation data length.
+  EXPECT_EQ(readUleb(p), 10u); // Augmentation data length.
+  EXPECT_EQ(*p++, 0); // Personality encoding: absolute.
+  const uint64_t personality = readU64(p);
+  if constexpr (kOS == OS::kLinux) {
+    EXPECT_NE(personality, 0u);
+  } else {
+    EXPECT_EQ(personality, 0u);
+  }
+  p += 8;
   parsed.fde_encoding = *p++;
   // The initial program runs to the end of the CIE section, including any
   // trailing DW_CFA_nop (0) alignment padding.
@@ -374,6 +388,79 @@ TEST_F(JitUnwindPermanentRegistryTest, PermanentRegistrationIsRetained) {
   EXPECT_EQ(
       registerPermanentJitUnwindInfo((const void*)&someFunction, 0), nullptr);
 }
+
+// The locals checked below only live in registers in optimized code; ASAN
+// builds keep them on the stack.
+#if defined(__linux__) && defined(__OPTIMIZE__) && !CINDER_ASAN_ENABLED
+
+class JitUnwindExceptionTest : public RuntimeTest {};
+
+PyObject* throwCppException(PyObject*, PyObject*) {
+  throw std::runtime_error("thrown through Python code");
+}
+
+PyMethodDef kThrowerDef = {"thrower", throwCppException, METH_O, nullptr};
+
+// Keeps values live across the call so that JIT code has callee-saved
+// registers to save.
+const char* kCallThrowerSrc = R"(
+def f(fn, x):
+    a = x + 1
+    b = x + 2
+    c = x + 3
+    r = fn(x)
+    return a, b, c, r, fn, x
+)";
+
+volatile uint64_t g_seed = 0x1111111111111111ULL;
+
+// Exit with the number of locals that changed across a call that throws.  They
+// are live across the call, so optimized builds keep them in callee-saved
+// registers.
+[[noreturn]] __attribute__((noinline)) void
+exitWithLostLocals(PyObject* func, PyObject** args, vectorcallfunc entry) {
+  const uint64_t seed = g_seed;
+  uint64_t a = seed;
+  uint64_t b = seed + 1;
+  uint64_t c = seed + 2;
+  uint64_t d = seed + 3;
+  uint64_t e = seed + 4;
+  try {
+    entry(func, args, 2, nullptr);
+  } catch (const std::runtime_error&) {
+    const uint64_t s = g_seed;
+    std::_Exit(
+        (a != s) + (b != s + 1) + (c != s + 2) + (d != s + 3) + (e != s + 4));
+  }
+  std::_Exit(100);
+}
+
+[[noreturn]] void throwThrough(PyObject* func, vectorcallfunc entry) {
+  auto thrower = Ref<>::steal(PyCFunction_New(&kThrowerDef, nullptr));
+  auto x = Ref<>::steal(PyLong_FromLong(5));
+  PyObject* args[] = {thrower, x};
+  exitWithLostLocals(func, args, entry);
+}
+
+TEST_F(JitUnwindExceptionTest, InterpretedCodePreservesCalleeSavedRegisters) {
+  Ref<PyFunctionObject> func(compileAndGet(kCallThrowerSrc, "f"));
+  EXPECT_EXIT(
+      throwThrough(func.getObj(), getInterpretedVectorcall(func)),
+      ::testing::ExitedWithCode(0),
+      "");
+}
+
+// C++ exceptions must not propagate through JIT code.
+TEST_F(JitUnwindExceptionTest, CompiledCodeTerminates) {
+  Ref<PyFunctionObject> func(compileAndGet(kCallThrowerSrc, "f"));
+  ASSERT_EQ(compileFunction(*moduleState(), func), Result::OK);
+  EXPECT_EXIT(
+      throwThrough(func.getObj(), func->vectorcall),
+      ::testing::KilledBySignal(SIGABRT),
+      "thrown through Python code");
+}
+
+#endif
 
 #endif
 

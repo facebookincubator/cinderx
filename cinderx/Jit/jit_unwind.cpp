@@ -21,6 +21,10 @@
 #include <new>
 #include <vector>
 
+#if defined(__linux__)
+#include <unwind.h>
+#endif
+
 namespace cinderx::jit {
 namespace {
 
@@ -143,6 +147,36 @@ void appendString(EHFrameContext* ctx, const char* str) {
     std::memcpy(szp_##name, &section_size_##name, sizeof(uint32_t));           \
   }
 
+#if defined(__linux__)
+// Personality routine for JIT code, called for each JIT frame that an exception
+// reaches.
+//
+// C++ exceptions must not propagate through JIT code: it has no cleanups for
+// the references it holds, and its unwind info doesn't describe the
+// callee-saved registers it pushed, so callers would resume with the wrong
+// values in them.  Failing the search phase makes the C++ runtime call
+// std::terminate() with the stack still intact at the throw.
+//
+// Forced unwinds, such as pthread_exit(), are allowed through.
+_Unwind_Reason_Code jitPersonality(
+    int /* version */,
+    _Unwind_Action actions,
+    _Unwind_Exception_Class /* exception_class */,
+    _Unwind_Exception* /* exception */,
+    _Unwind_Context* /* context */) {
+  return (actions & _UA_SEARCH_PHASE) ? _URC_FATAL_PHASE1_ERROR
+                                      : _URC_CONTINUE_UNWIND;
+}
+#endif
+
+uintptr_t personalityAddress() {
+#if defined(__linux__)
+  return reinterpret_cast<uintptr_t>(&jitPersonality);
+#else
+  return 0;
+#endif
+}
+
 // Generate one CIE and one FDE covering the whole code range.
 //
 // The FDE's program first walks through the entry sequence shared by every
@@ -168,11 +202,14 @@ void emitEhFrame(EHFrameContext* ctx) {
   const uintptr_t initial_location = debug_frame ? 0 : ctx->code_addr;
 
   DWRF_SECTION(
-      CIE, DWRF_U32(cie_id); DWRF_U8(DWRF_CIE_VERSION); DWRF_STR("zR");
+      CIE, DWRF_U32(cie_id); DWRF_U8(DWRF_CIE_VERSION); DWRF_STR("zPR");
       DWRF_UV(kCodeAlignment);
       DWRF_SV(-(int64_t)sizeof(uintptr_t));
       DWRF_U8(kRaReg);
-      DWRF_UV(1);
+      // Augmentation data: the personality routine, then the FDE encoding.
+      DWRF_UV(1 + sizeof(uintptr_t) + 1);
+      DWRF_U8(DWRF_EH_PE_absptr);
+      DWRF_ADDR(personalityAddress());
       DWRF_U8(DWRF_EH_PE_absptr);
       DWRF_U8(DWRF_CFA_def_cfa);
       DWRF_UV(kSpReg);
