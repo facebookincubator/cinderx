@@ -326,6 +326,23 @@ class SpecializationTests(CinderXTestCase):
         self.assertIn("COMPARE_OP_INT", opnames(f))
         self.assertEqual(f(2, 3), True)
 
+    def test_compare_noncompact_constant(self) -> None:
+        def needs_int64(x: int, y: int) -> bool:
+            return x * y > 2**31 - 1
+
+        specialize(needs_int64, lambda: needs_int64(32, 64))
+        self.assertIn("BINARY_OP_MULTIPLY_INT", opnames(needs_int64))
+        cinderx.jit.clear_runtime_stats()
+        self.assertFalse(needs_int64(32, 64))
+        self.assertTrue(needs_int64(65536, 65536))
+        deopts = cinderx.jit.get_and_clear_runtime_stats().get("deopt") or []
+        if not isinstance(deopts, list):
+            self.fail("Deopt runtime stats are not a list")
+        self.assertNotIn(
+            needs_int64.__qualname__,
+            [event["normal"]["func_qualname"] for event in deopts],
+        )
+
     def test_compare_op_str(self) -> None:
         def f(a: str, b: str) -> bool:
             return a == b

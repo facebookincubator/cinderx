@@ -718,6 +718,17 @@ Register* simplifyLongCompare(Env& env, const LongCompare* instr) {
     }
   }
 
+  // A compactness guard on a known non-compact integer always deopts.
+  // Keep the full-width LongCompare in that case.
+  for (Register* operand : {left, right}) {
+    Type type = operand->type();
+    if (type.hasObjectSpec() &&
+        !_PyLong_IsCompact(
+            reinterpret_cast<PyLongObject*>(type.objectSpec()))) {
+      return nullptr;
+    }
+  }
+
   guardBothCompact(env, left, right);
 
   Register* compact_left = env.emit<PrimitiveUnbox>(
