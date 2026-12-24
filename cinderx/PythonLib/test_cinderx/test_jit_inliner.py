@@ -318,6 +318,18 @@ def get_stack2():
 
 
 @failUnlessJITCompiled
+def get_caller_line():
+    return sys._getframe(1).f_lineno
+
+
+@failUnlessJITCompiled
+def get_caller_line_twice():
+    first = get_caller_line()
+    second = get_caller_line()
+    return first, second
+
+
+@failUnlessJITCompiled
 def get_stack_siblings():
     return [get_stack(), get_stack2()]
 
@@ -1337,6 +1349,14 @@ class InlinedFunctionTests(unittest.TestCase):
             cinderx.jit.get_num_inlined_functions(caller_of_warm_branch), 1
         )
         self.assertEqual(caller_of_warm_branch(10, True), (10 + (10 + 1)) + 1)
+
+    @jit_suppress
+    def test_outer_frame_line_from_inlined_calls(self) -> None:
+        self.assertEqual(
+            cinderx.jit.get_num_inlined_functions(get_caller_line_twice), 2
+        )
+        start = firstlineno(get_caller_line_twice)
+        self.assertEqual(get_caller_line_twice(), (start + 2, start + 3))
 
     @jit_suppress
     def test_line_numbers_with_sibling_inlined_functions(self) -> None:

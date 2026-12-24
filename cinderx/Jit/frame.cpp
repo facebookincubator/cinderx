@@ -35,15 +35,6 @@ namespace cinderx::jit {
 
 namespace {
 
-struct FrameAndLoc {
-  FrameAndLoc(_PyInterpreterFrame* sf, const CodeObjLoc& l)
-      : frame(sf), loc(l) {}
-  _PyInterpreterFrame* frame;
-  CodeObjLoc loc;
-};
-
-using UnitState = std::vector<FrameAndLoc>;
-
 #if PY_VERSION_HEX >= 0x030E0000
 
 void updatePrevInstr(_PyInterpreterFrame* frame);
@@ -237,9 +228,33 @@ std::vector<_PyInterpreterFrame*> getUnitFrames(_PyInterpreterFrame* frame) {
 #endif
 }
 
-UnitState getUnitState(_PyInterpreterFrame* frame) {
 #ifdef ENABLE_LIGHTWEIGHT_FRAMES
-  std::vector<_PyInterpreterFrame*> unit_frames = getUnitFrames(frame);
+void updateFrameLocation(_PyInterpreterFrame* frame, const CodeObjLoc& loc) {
+  PyCodeObject* code = _PyFrame_GetCode(frame);
+  JIT_DCHECK(
+      code == loc.code,
+      "code mismatch {} vs {}",
+      codeName(code),
+      codeName(loc.code));
+  _Py_CODEUNIT* new_loc =
+      _PyCode_CODE(code) + loc.instr_offset.asIndex().value();
+  JIT_DCHECK(new_loc >= _PyCode_CODE(code), "code prev instr underflow");
+  JIT_DCHECK(
+      new_loc < _PyCode_CODE(code) + Py_SIZE(code), "code prev instr overflow");
+  setFrameInstruction(frame, new_loc);
+}
+#endif
+
+void updatePrevInstr(_PyInterpreterFrame* frame) {
+#ifdef ENABLE_LIGHTWEIGHT_FRAMES
+  // Skip if IP was already patched to a deopt exit (no debug info there).
+  if (jitFrameGetHeader(frame)->frame_status & JIT_FRAME_DEOPT_PATCHED) {
+    return;
+  }
+  std::vector<_PyInterpreterFrame*> unit_frames;
+  if (isInlined(frame)) {
+    unit_frames = getUnitFrames(frame);
+  }
   // Look up bytecode offsets for the frames in the unit.
   //
   // This is accomplished by combining a few different things:
@@ -256,82 +271,44 @@ UnitState getUnitState(_PyInterpreterFrame* frame) {
   //    native frame at a fixed offset from the base, while the frame base is
   //    stored directly in the JIT data for the generator.
   //
-  UnitState unit_state;
-  unit_state.reserve(unit_frames.size());
-  _PyInterpreterFrame* non_inlined_sf = unit_frames[0];
+  _PyInterpreterFrame* non_inlined_sf =
+      unit_frames.empty() ? frame : unit_frames.front();
   CodeRuntime* code_rt = jitFrameGetCodeRuntime(non_inlined_sf);
   JIT_CHECK(
       code_rt != nullptr,
       "failed to find code runtime for {}",
       codeName(_PyFrame_GetCode(non_inlined_sf)));
 
-  auto logUnitFrames = [&unit_frames] {
-    JIT_LOG("Unit frames (increasing order of inline depth):");
-    for (_PyInterpreterFrame* sf : unit_frames) {
-      JIT_LOG("code={}", codeName(_PyFrame_GetCode(sf)));
-    }
-  };
-
-  // Look up bytecode offsets from the unit's current instruction pointer.
   uintptr_t ip = getIP(non_inlined_sf, code_rt->frameSize());
-  std::optional<UnitCallStack> locs =
-      code_rt->debugInfo()->getUnitCallStack(ip);
-  if (locs.has_value()) {
-    // We may have a different number of unit_frames than locs, this happens
-    // when we're updating the outer frame while we're in an inlined function,
-    // but our code objects should all line up.
-    for (std::size_t i = 0; i < unit_frames.size(); i++) {
-      JIT_DCHECK(
-          _PyFrame_GetCode(unit_frames[i]) == locs->at(i).code,
-          "code mismatch {} vs {}",
-          codeName(_PyFrame_GetCode(unit_frames[i])),
-          codeName(locs->at(i).code));
-      unit_state.emplace_back(unit_frames[i], locs->at(i));
+  if (unit_frames.empty()) {
+    if (auto loc = code_rt->debugInfo()->getOuterLocation(ip)) {
+      updateFrameLocation(frame, *loc);
+      return;
     }
-  } else {
-    auto* module_state = getModuleState();
-    auto* symbolizer =
-        module_state != nullptr ? module_state->symbolizer.get() : nullptr;
-    JIT_LOG(
-        "No debug info for addr {:x} {}",
-        ip,
-        symbolize(symbolizer, reinterpret_cast<void*>(ip))
-            .value_or("no symbol"));
-    logUnitFrames();
-    JIT_DABORT("No debug info for addr {:x}", ip);
-    for (_PyInterpreterFrame* unit_frame : unit_frames) {
-      unit_state.emplace_back(
-          unit_frame, CodeObjLoc{_PyFrame_GetCode(unit_frame), BCOffset{-1}});
+    unit_frames.push_back(frame);
+  } else if (auto locs = code_rt->debugInfo()->getUnitCallStack(ip)) {
+    // The requested frame can be outside the innermost inlined call. Match
+    // the prefix of locations starting at the non-inlined frame.
+    for (std::size_t i = unit_frames.size(); i > 0; --i) {
+      updateFrameLocation(unit_frames[i - 1], locs->at(i - 1));
     }
-  }
-
-  return unit_state;
-#else
-  throw std::runtime_error{
-      "updatePrevInstr: Lightweight frames are not supported"};
-#endif
-}
-
-void updatePrevInstr(_PyInterpreterFrame* frame) {
-#ifdef ENABLE_LIGHTWEIGHT_FRAMES
-  // Skip if IP was already patched to a deopt exit (no debug info there).
-  if (jitFrameGetHeader(frame)->frame_status & JIT_FRAME_DEOPT_PATCHED) {
     return;
   }
-  auto unit_state = getUnitState(frame);
-  for (auto it = unit_state.rbegin(); it != unit_state.rend(); ++it) {
-    _PyInterpreterFrame* cur_frame = it->frame;
-    auto loc = it->loc.instr_offset;
-    _Py_CODEUNIT* new_loc =
-        _PyCode_CODE(_PyFrame_GetCode(cur_frame)) + loc.asIndex().value();
-    JIT_DCHECK(
-        new_loc >= (_Py_CODEUNIT*)(_PyCode_CODE(_PyFrame_GetCode(cur_frame))),
-        "code prev instr underflow");
-    JIT_DCHECK(
-        new_loc < (_Py_CODEUNIT*)(_PyCode_CODE(_PyFrame_GetCode(cur_frame)) +
-                                  Py_SIZE(_PyFrame_GetCode(cur_frame))),
-        "code prev instr overflow");
-    setFrameInstruction(cur_frame, new_loc);
+
+  auto* module_state = getModuleState();
+  auto* symbolizer =
+      module_state != nullptr ? module_state->symbolizer.get() : nullptr;
+  JIT_LOG(
+      "No debug info for addr {:x} {}",
+      ip,
+      symbolize(symbolizer, reinterpret_cast<void*>(ip)).value_or("no symbol"));
+  JIT_LOG("Unit frames (increasing order of inline depth):");
+  for (_PyInterpreterFrame* sf : unit_frames) {
+    JIT_LOG("code={}", codeName(_PyFrame_GetCode(sf)));
+  }
+  JIT_DABORT("No debug info for addr {:x}", ip);
+  for (auto it = unit_frames.rbegin(); it != unit_frames.rend(); ++it) {
+    updateFrameLocation(*it, CodeObjLoc{_PyFrame_GetCode(*it), BCOffset{-1}});
   }
 #else
   throw std::runtime_error{

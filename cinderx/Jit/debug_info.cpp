@@ -14,6 +14,18 @@ CodeObjLoc DebugInfo::getCodeObjLoc(const LocNode& node) const {
   return CodeObjLoc(code_objs_.at(node.code_obj_id), node.bc_off);
 }
 
+std::optional<CodeObjLoc> DebugInfo::getOuterLocation(uintptr_t addr) const {
+  auto it = addr_locs_.find(addr);
+  if (it == addr_locs_.end()) {
+    return std::nullopt;
+  }
+  LocNode node = it->second;
+  while (node.hasCaller()) {
+    node = inlined_calls_[node.caller_id];
+  }
+  return getCodeObjLoc(node);
+}
+
 std::optional<UnitCallStack> DebugInfo::getUnitCallStack(uintptr_t addr) const {
   auto it = addr_locs_.find(addr);
   if (it == addr_locs_.end()) {

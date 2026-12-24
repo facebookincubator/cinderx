@@ -59,6 +59,9 @@ using UnitCallStack = std::vector<CodeObjLoc>;
 // DebugInfo provides information about the runtime state of a unit.
 class DebugInfo {
  public:
+  // Location of the non-inlined frame, even when stopped in an inlined call.
+  std::optional<CodeObjLoc> getOuterLocation(uintptr_t addr) const;
+
   // Get the locations of all the active frames at the given address in the
   // generated code.
   //
