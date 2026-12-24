@@ -6011,6 +6011,15 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         PyObject* funcobj_val = func;
 #endif
 
+        // Deferred-RC code object on a free-threaded build (see Preloader):
+        // store a deferred-tagged stackref instead of taking a reference.
+        bool executable_deferred = false;
+#if defined(Py_GIL_DISABLED) && PY_VERSION_HEX >= 0x030E0000 && \
+    !defined(ENABLE_LIGHTWEIGHT_FRAMES)
+        executable_deferred =
+            instr->executableImmortal() && !_Py_IsImmortal(executable_obj);
+#endif
+
         // Build frame init plan using the shared table with an inlined
         // value provider.  The table defines WHICH fields to init; the
         // lambda defines WHERE each value comes from.
@@ -6023,6 +6032,17 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
                 [[maybe_unused]] DataType dt) -> Instruction* {
               switch (kind) {
                 case FrameFieldKind::kExecutable:
+#ifdef Py_GIL_DISABLED
+                  if (executable_deferred) {
+                    executable_reg = bbb.appendInstr(
+                        OutVReg{DataType::k64bit},
+                        Opcode::kMove,
+                        Imm{reinterpret_cast<uint64_t>(executable_obj) |
+                                kDeferredRcTag,
+                            DataType::k64bit});
+                    return executable_reg;
+                  }
+#endif
                   executable_reg =
                       bbb.appendInstr(OutVReg{}, Opcode::kMove, executable_obj);
                   return executable_reg;
@@ -6118,8 +6138,10 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         if (!instr->executableImmortal())
 #endif
         {
-          bbb.annotateNext("Incref executable/reifier");
-          makeIncref(bbb, executable_reg, false);
+          if (!executable_deferred) {
+            bbb.annotateNext("Incref executable/reifier");
+            makeIncref(bbb, executable_reg, false);
+          }
         }
 
 #ifdef ENABLE_LIGHTWEIGHT_FRAMES
@@ -7018,6 +7040,19 @@ void LIRGenerator::emitLoadFrame(BasicBlockBuilder& bbb) {
                       executable_or_reifier_obj == code_obj,
                   "should only be emitted once");
               executable_or_reifier_obj = code_obj;
+#ifdef Py_GIL_DISABLED
+              if (!is_gen_ && func_->executable_is_immortal &&
+                  !_Py_IsImmortal(code_obj)) {
+                // Deferred-RC code object (see Preloader): store a
+                // deferred-tagged stackref, which owns no reference.
+                executable_or_reifier = bbb.appendInstr(
+                    OutVReg{DataType::k64bit},
+                    Opcode::kMove,
+                    Imm{reinterpret_cast<uint64_t>(code_obj) | kDeferredRcTag,
+                        DataType::k64bit});
+                return executable_or_reifier;
+              }
+#endif
               executable_or_reifier =
                   bbb.appendInstr(OutVReg{}, Opcode::kMove, code_obj);
               return executable_or_reifier;
