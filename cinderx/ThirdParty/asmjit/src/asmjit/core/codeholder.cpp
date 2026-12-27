@@ -1372,7 +1372,7 @@ size_t CodeHolder::codeSize() const noexcept {
     }
   }
 
-  if ((sizeof(uint64_t) > sizeof(size_t) && offset > uint64_t(SIZE_MAX)) || of)
+  if (offset > SIZE_MAX || of)
     return SIZE_MAX;
 
   return size_t(offset);
