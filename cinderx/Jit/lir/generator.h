@@ -410,6 +410,16 @@ class LIRGenerator {
   CurrentFrameAccessor makeCurrentFrameAccessor(BasicBlockBuilder& bbb);
 
   void emitLoadFrame(BasicBlockBuilder& bbb);
+  // Link the root frame slot as a hidden frame (FrameMode::kHiddenRoot).
+  void emitLinkHiddenRootFrame(BasicBlockBuilder& bbb);
+
+  // Unlink a hidden root frame, or a root frame that was revealed while the
+  // function ran.
+  void emitUnlinkHiddenRootFrame(
+      BasicBlockBuilder& bbb,
+      PyObject* executable,
+      std::optional<destructor> exec_dtor);
+
   // The instruction pointer of the root frame at `instr`, which must have a
   // frame state.
   _Py_CODEUNIT* rootInstrPtr(const hir::Instr& instr) const;

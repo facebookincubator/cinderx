@@ -1134,6 +1134,11 @@ void unlinkFrame(PyThreadState* tstate) {
   cleanupFrameExecutable(frame);
 }
 
+int runPeriodicTasksWithHiddenFrames(PyThreadState* tstate) {
+  revealFrames(tstate);
+  return _Py_HandlePending(tstate);
+}
+
 int runPeriodicTasksWithRootFrame(
     [[maybe_unused]] PyThreadState* tstate,
     [[maybe_unused]] _PyInterpreterFrame* frame,

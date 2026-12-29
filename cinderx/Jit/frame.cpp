@@ -3,6 +3,8 @@
 #include "cinderx/Jit/frame.h"
 
 #include "internal/pycore_frame.h"
+
+#include "cinderx/Jit/root_frame.h"
 #ifdef Py_GIL_DISABLED
 #include "internal/pycore_ceval.h"
 #include "internal/pycore_interp_structs.h"
@@ -804,6 +806,35 @@ void Context::retireJitToJitCodeBatch(
 #endif
 }
 
+#if CINDER_CAN_IDENTIFY_JIT_FRAMES
+namespace {
+
+// Move the deferred data of the compilation `runtime` belongs to from
+// `pending` to `still_active`.
+void retainActiveRuntime(
+    CodeRuntime* runtime,
+    std::unordered_multimap<OwnedCompilationKey, Ref<CompiledFunctionData>>&
+        pending,
+    std::unordered_multimap<OwnedCompilationKey, Ref<CompiledFunctionData>>&
+        still_active) {
+  OwnedCompilationKey key{
+      Ref<>::create(runtime->code()),
+      Ref<>::create(runtime->builtins()),
+      Ref<>::create(runtime->globals())};
+  auto [it, end] = pending.equal_range(key);
+  while (it != end) {
+    if (it->second->runtime != runtime) {
+      ++it;
+      continue;
+    }
+    auto active = it++;
+    still_active.insert(pending.extract(active));
+  }
+}
+
+} // namespace
+#endif
+
 void retainActiveDeferredData(
     std::unordered_multimap<OwnedCompilationKey, Ref<CompiledFunctionData>>&
         pending,
@@ -821,6 +852,18 @@ void retainActiveDeferredData(
   while (ts != nullptr) {
     _PyInterpreterFrame* frame = currentFrame(ts);
     while (frame != nullptr) {
+#if CINDER_CAN_IDENTIFY_JIT_FRAMES
+      if (isHiddenJitFrame(frame)) {
+        // A hidden frame's owner says it's incomplete, but its function is
+        // running.
+        retainActiveRuntime(
+            (reinterpret_cast<FrameHeader*>(frame) - 1)->code_runtime,
+            pending,
+            still_active);
+        frame = frame->previous;
+        continue;
+      }
+#endif
       // Skip incomplete frames (interpreter/C-stack entry frames). Their
       // f_executable can spuriously satisfy isJitFrame() on 3.14+ while
       // f_funcobj still holds sentinel garbage, so treating them as JIT frames
@@ -839,28 +882,19 @@ void retainActiveDeferredData(
       // alive.
       if (func != nullptr && func != Py_None) {
 #if CINDER_CAN_IDENTIFY_JIT_FRAMES
-        CodeRuntime* runtime = jitFrameGetCodeRuntime(frame);
-        OwnedCompilationKey key{
-            Ref<>::create(runtime->code()),
-            Ref<>::create(runtime->builtins()),
-            Ref<>::create(runtime->globals())};
+        retainActiveRuntime(
+            jitFrameGetCodeRuntime(frame), pending, still_active);
 #else
         OwnedCompilationKey key{
             Ref<>::create(reinterpret_cast<PyObject*>(frameCode(frame))),
             Ref<>::create(func->func_builtins),
             Ref<>::create(func->func_globals)};
-#endif
         auto [it, end] = pending.equal_range(key);
         while (it != end) {
-#if CINDER_CAN_IDENTIFY_JIT_FRAMES
-          if (it->second->runtime != runtime) {
-            ++it;
-            continue;
-          }
-#endif
           auto active = it++;
           still_active.insert(pending.extract(active));
         }
+#endif
       }
       frame = frame->previous;
     }
@@ -922,6 +956,10 @@ void deoptAllJitFramesOnStack() {
   PyThreadState* ts = PyInterpreterState_ThreadHead(interp);
 
   while (ts != nullptr) {
+    // Hidden frames are skipped below like any frame that isn't a JIT frame,
+    // so reveal them first. Other threads are suspended in a call or in
+    // pending work, so their frames are stable.
+    revealFrames(ts);
     _PyInterpreterFrame* frame = currentFrame(ts);
 
     // Track innermost inlined frame. updatePrevInstr must be called on

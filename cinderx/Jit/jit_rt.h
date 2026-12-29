@@ -93,6 +93,14 @@ PyObject* callThroughFrameEvaluator(
     PyObject* kwnames);
 
 /*
+ * Run pending work for a function whose root frame is linked hidden (see
+ * isHiddenJitFrame()). Reveals every hidden frame on the thread first, so
+ * that signal handlers, finalizers, and other threads see a complete stack.
+ * The frames stay revealed. Returns the result of _Py_HandlePending().
+ */
+int runPeriodicTasksWithHiddenFrames(PyThreadState* tstate);
+
+/*
  * Run pending work (signal handlers, GIL handoff, finalizers, ...) for a
  * function compiled without linking its root interpreter frame.
  *

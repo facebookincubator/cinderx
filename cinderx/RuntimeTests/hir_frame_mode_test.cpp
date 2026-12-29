@@ -29,8 +29,11 @@ class LazyRootFrameBlockerTest : public RuntimeTest {
     Compiler::runPasses(*irfunc, PassConfig::kAll);
     EXPECT_EQ(
         irfunc->inline_function_stats.num_inlined_functions, expected_inlined);
-    return unlinked ? unlinkedRootFrameBlocker(*irfunc)
-                    : lazyRootFrameBlocker(*irfunc);
+    if (unlinked) {
+      return unlinkedRootFrameBlocker(*irfunc);
+    }
+    return hidden_ ? hiddenRootFrameBlocker(*irfunc)
+                   : lazyRootFrameBlocker(*irfunc);
   }
 
   std::optional<std::string> unlinkedBlockerFor(
@@ -38,7 +41,71 @@ class LazyRootFrameBlockerTest : public RuntimeTest {
       int expected_inlined = 0) {
     return blockerFor(src, expected_inlined, /*unlinked=*/true);
   }
+
+  // Report blockers for FrameMode::kHiddenRoot instead.
+  bool hidden_{false};
 };
+
+class HiddenRootFrameBlockerTest : public LazyRootFrameBlockerTest {
+ protected:
+  HiddenRootFrameBlockerTest() {
+    hidden_ = true;
+  }
+
+  void expectBlocker(const char* src, const char* reason) {
+    auto blocker = blockerFor(src);
+    ASSERT_TRUE(blocker.has_value());
+    EXPECT_NE(blocker->find(reason), std::string::npos) << *blocker;
+  }
+};
+
+TEST_F(HiddenRootFrameBlockerTest, CallNeedsNoFrame) {
+  const char* src = R"(
+def test(a):
+  return len(a)
+)";
+  EXPECT_EQ(blockerFor(src), std::nullopt);
+}
+
+TEST_F(HiddenRootFrameBlockerTest, AttributeAccessNeedsNoFrame) {
+  const char* src = R"(
+def test(a):
+  a.x = a.y
+  return a.method()
+)";
+  EXPECT_EQ(blockerFor(src), std::nullopt);
+}
+
+TEST_F(HiddenRootFrameBlockerTest, CellsNeedFrame) {
+  const char* src = R"(
+def test(a):
+  def inner():
+    return a
+  return inner
+)";
+  expectBlocker(src, "cell");
+}
+
+TEST_F(HiddenRootFrameBlockerTest, GeneratorNeedsFrame) {
+  const char* src = R"(
+def test(a):
+  yield a
+)";
+  expectBlocker(src, "generators");
+}
+
+TEST_F(HiddenRootFrameBlockerTest, InlinedCalleeWithCallNeedsFrame) {
+  const char* src = R"(
+def callee(a):
+  return len(a)
+
+def test(a):
+  return callee(a)
+)";
+  auto blocker = blockerFor(src, 1);
+  ASSERT_TRUE(blocker.has_value());
+  EXPECT_NE(blocker->find("inlined function"), std::string::npos) << *blocker;
+}
 
 TEST_F(LazyRootFrameBlockerTest, ReturningAnArgumentNeedsNoFrame) {
   const char* src = R"(

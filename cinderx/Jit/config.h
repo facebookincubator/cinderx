@@ -212,6 +212,11 @@ enum class FrameMode : uint8_t {
   // their time to the caller. Neither does C code that reads the current
   // frame, such as tracemalloc when it records an allocation.
   kLazyRoot,
+  // The root frame is linked as a hidden frame (see isHiddenJitFrame()):
+  // CPython skips it when it walks the frame chain, but CinderX finds it
+  // there. Deopt, forced deopt, and pending work reveal it as an ordinary
+  // lightweight frame first. Used for functions that can run arbitrary code.
+  kHiddenRoot,
 };
 
 constexpr uint32_t kDefaultAutoJitCallThreshold = 1'000;

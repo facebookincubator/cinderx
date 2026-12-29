@@ -31,6 +31,12 @@ inline bool unlinkedFramesEnabled() {
 // inspects the final HIR, including refcount operations.
 std::optional<std::string> lazyRootFrameBlocker(const Function& func);
 
+// Explain why `func` must set up its root interpreter frame on entry even when
+// the frame can be linked hidden (FrameMode::kHiddenRoot), or return nullopt.
+// Unlike lazyRootFrameBlocker(), the body may run arbitrary code. What remains
+// are features that read or own state in the root frame itself.
+std::optional<std::string> hiddenRootFrameBlocker(const Function& func);
+
 // Like lazyRootFrameBlocker(), but allows code outside the compiled body to
 // run while the root frame is unlinked, at the cost of that code seeing the
 // caller's frame (see JitConfig::unlinked_frames). Returns nullopt whenever
@@ -49,8 +55,8 @@ std::optional<std::string> unlinkedRootFrameBlocker(const Function& func);
 // module, sees the caller's frame.
 std::optional<std::string> unlinkedInstrBlocker(const Instr& instr);
 
-// Choose the frame mode to compile `func` with, from the JIT config and
-// lazyRootFrameBlocker() or unlinkedRootFrameBlocker().
+// Choose the frame mode to compile `func` with from the JIT config and
+// the applicable frame blockers.
 FrameMode selectFrameMode(const Function& func);
 
 } // namespace cinderx::jit::hir

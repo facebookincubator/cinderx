@@ -39,6 +39,7 @@ extern "C" {
 #include "cinderx/Jit/config.h"
 #include "cinderx/Jit/context.h"
 #include "cinderx/Jit/deopt.h"
+#include "cinderx/Jit/frame.h"
 #include "cinderx/Jit/frame_header.h"
 #include "cinderx/Jit/generators_rt.h"
 #include "cinderx/Jit/hir/analysis.h"
@@ -1629,15 +1630,23 @@ void LIRGenerator::generateExitBlocks() {
     executable = reinterpret_cast<PyObject*>(func_->code.get());
     exec_dtor = PyCode_Type.tp_dealloc;
 #endif
-    if (func_->frame_mode == FrameMode::kFramed) {
-      emitUnlinkFrame(
-          bbb,
-          has_freevars,
-          is_gen_,
-          env_->asm_func,
-          executable,
-          func_->executable_is_immortal,
-          exec_dtor);
+    switch (func_->frame_mode) {
+      case FrameMode::kFramed:
+        emitUnlinkFrame(
+            bbb,
+            has_freevars,
+            is_gen_,
+            env_->asm_func,
+            executable,
+            func_->executable_is_immortal,
+            exec_dtor);
+        break;
+      case FrameMode::kLazyRoot:
+        // The root frame isn't linked.
+        break;
+      case FrameMode::kHiddenRoot:
+        emitUnlinkHiddenRootFrame(bbb, executable, exec_dtor);
+        break;
     }
 
     // EpilogueEnd goes on the builder's current block which may differ
@@ -5883,25 +5892,36 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
         break;
       }
       case hir::Opcode::kRunPeriodicTasks: {
-        if (func_->frame_mode == FrameMode::kLazyRoot) {
-          Instruction* root_frame = bbb.appendInstr(
-              OutVReg{},
-              Opcode::kLea,
-              Stk{PhyLocation(
-                  static_cast<int32_t>(
-                      -jit::frameHeaderSize(func_->code) +
-                      jit::kFrameHeaderOverhead))});
-          bbb.appendCallInstruction(
-              i.output(),
-              rt::runPeriodicTasksWithRootFrame,
-              env_->asm_tstate,
-              root_frame,
-              env_->asm_func,
-              env_->code_rt,
-              rootInstrPtr(i));
-        } else {
-          auto helper = _Py_HandlePending;
-          bbb.appendCallInstruction(i.output(), helper, env_->asm_tstate);
+        switch (func_->frame_mode) {
+          case FrameMode::kFramed: {
+            auto helper = _Py_HandlePending;
+            bbb.appendCallInstruction(i.output(), helper, env_->asm_tstate);
+            break;
+          }
+          case FrameMode::kLazyRoot: {
+            Instruction* root_frame = bbb.appendInstr(
+                OutVReg{},
+                Opcode::kLea,
+                Stk{PhyLocation(
+                    static_cast<int32_t>(
+                        -jit::frameHeaderSize(func_->code) +
+                        jit::kFrameHeaderOverhead))});
+            bbb.appendCallInstruction(
+                i.output(),
+                rt::runPeriodicTasksWithRootFrame,
+                env_->asm_tstate,
+                root_frame,
+                env_->asm_func,
+                env_->code_rt,
+                rootInstrPtr(i));
+            break;
+          }
+          case FrameMode::kHiddenRoot:
+            bbb.appendCallInstruction(
+                i.output(),
+                rt::runPeriodicTasksWithHiddenFrames,
+                env_->asm_tstate);
+            break;
         }
         break;
       }
@@ -6490,9 +6510,10 @@ LIRGenerator::TranslatedBlock LIRGenerator::translateOneBasicBlock(
           break;
         }
         if (prev_instr.parent() == nullptr &&
-            func_->frame_mode == FrameMode::kLazyRoot) {
-          // The root frame isn't linked, so nothing can observe its location;
-          // deopt computes it from metadata.
+            func_->frame_mode != FrameMode::kFramed) {
+          // Nothing observes the location of a root frame that is unlinked or
+          // hidden. Deopt computes it from metadata, and revealing a hidden
+          // frame computes it from the return address.
           break;
         }
         [[maybe_unused]] Instruction* frame;
@@ -6962,23 +6983,30 @@ void LIRGenerator::emitLoadFrame(BasicBlockBuilder& bbb) {
     }
 #endif
 
-    if (func_->frame_mode == FrameMode::kLazyRoot) {
-      // Leave the root frame uninitialized and unlinked. Deopt builds it from
-      // metadata, but the function can differ between calls that share this
-      // compiled code, so store it where deopt will look for it: the
-      // f_funcobj field of the root frame's stack slot. The thread state is
-      // only kept if something uses it.
-      bbb.annotateNext("Lazy root frame: load thread state");
-      env_->asm_tstate = bbb.appendInstr(OutVReg{}, Opcode::kLoadThreadState);
-      int32_t funcobj_offset = static_cast<int32_t>(
-          -frameHeaderSize(func_->code) + jit::kFrameHeaderOverhead +
-          offsetof(_PyInterpreterFrame, f_funcobj));
-      bbb.annotateNext("Lazy root frame: store function");
-      bbb.appendInstr(
-          OutInd{codegen::arch::reg_frame_pointer_loc, funcobj_offset},
-          Opcode::kStore,
-          env_->asm_func);
-      return;
+    switch (func_->frame_mode) {
+      case FrameMode::kFramed:
+        break;
+      case FrameMode::kLazyRoot: {
+        // Leave the root frame uninitialized and unlinked. Deopt builds it
+        // from metadata, but the function can differ between calls that share
+        // this compiled code, so store it where deopt will look for it: the
+        // f_funcobj field of the root frame's stack slot. The thread state is
+        // only kept if something uses it.
+        bbb.annotateNext("Lazy root frame: load thread state");
+        env_->asm_tstate = bbb.appendInstr(OutVReg{}, Opcode::kLoadThreadState);
+        int32_t funcobj_offset = static_cast<int32_t>(
+            -frameHeaderSize(func_->code) + jit::kFrameHeaderOverhead +
+            offsetof(_PyInterpreterFrame, f_funcobj));
+        bbb.annotateNext("Lazy root frame: store function");
+        bbb.appendInstr(
+            OutInd{codegen::arch::reg_frame_pointer_loc, funcobj_offset},
+            Opcode::kStore,
+            env_->asm_func);
+        return;
+      }
+      case FrameMode::kHiddenRoot:
+        emitLinkHiddenRootFrame(bbb);
+        return;
     }
 
     // Lightweight frame linking: populate all _PyInterpreterFrame
@@ -7144,6 +7172,121 @@ void LIRGenerator::emitLoadFrame(BasicBlockBuilder& bbb) {
     cfa.store(frame);
     env_->asm_interpreter_frame = frame;
   }
+}
+
+void LIRGenerator::emitLinkHiddenRootFrame(
+    [[maybe_unused]] BasicBlockBuilder& bbb) {
+#if CINDER_LAZY_ROOT_FRAMES
+  int32_t base = static_cast<int32_t>(
+      -jit::frameHeaderSize(func_->code) + jit::kFrameHeaderOverhead);
+  auto store = [&](int32_t offset, Instruction* value) {
+    bbb.appendInstr(
+        OutInd{codegen::arch::reg_frame_pointer_loc, base + offset},
+        Opcode::kStore,
+        value);
+  };
+
+  bbb.annotateNext("Hidden root frame: link");
+  env_->asm_tstate = bbb.appendInstr(OutVReg{}, Opcode::kLoadThreadState);
+  Instruction* frame =
+      bbb.appendInstr(OutVReg{}, Opcode::kLea, Stk{PhyLocation(base)});
+  CurrentFrameAccessor cfa = makeCurrentFrameAccessor(bbb);
+  store(offsetof(_PyInterpreterFrame, previous), cfa.load());
+  store(offsetof(_PyInterpreterFrame, f_funcobj), env_->asm_func);
+  store(
+      FRAME_EXECUTABLE_OFFSET,
+      bbb.appendInstr(
+          OutVReg{},
+          Opcode::kMove,
+          reinterpret_cast<PyObject*>(func_->code.get())));
+  // CPython code that takes the current frame without skipping incomplete
+  // ones: legacy tracing reads frame_obj, and _Py_Dealloc asserts on debug
+  // builds that the stack pointer is set.
+  store(
+      offsetof(_PyInterpreterFrame, frame_obj),
+      bbb.appendInstr(
+          OutVReg{DataType::k64bit}, Opcode::kMove, Imm{0, DataType::k64bit}));
+  if constexpr (kPyDebug) {
+    store(
+        offsetof(_PyInterpreterFrame, stackpointer),
+        bbb.appendInstr(
+            OutVReg{},
+            Opcode::kLea,
+            Stk{PhyLocation(
+                base +
+                static_cast<int32_t>(
+                    offsetof(_PyInterpreterFrame, localsplus)))}));
+  }
+  // The owner and the flags byte after it, which a hidden frame leaves zero.
+  static_assert(kFrameFlagsOffset == offsetof(_PyInterpreterFrame, owner) + 1);
+  store(
+      offsetof(_PyInterpreterFrame, owner),
+      bbb.appendInstr(
+          OutVReg{DataType::k16bit},
+          Opcode::kMove,
+          Imm{FRAME_OWNED_BY_INTERPRETER, DataType::k16bit}));
+  store(
+      static_cast<int32_t>(offsetof(FrameHeader, code_runtime)) -
+          static_cast<int32_t>(jit::kFrameHeaderOverhead),
+      bbb.appendInstr(
+          OutVReg{DataType::k64bit},
+          Opcode::kMove,
+          Imm{reinterpret_cast<uint64_t>(env_->code_rt), DataType::k64bit}));
+  cfa.store(frame);
+  env_->asm_interpreter_frame = frame;
+#else
+  JIT_ABORT("Hidden root frames are not supported on this build");
+#endif
+}
+
+void LIRGenerator::emitUnlinkHiddenRootFrame(
+    [[maybe_unused]] BasicBlockBuilder& bbb,
+    [[maybe_unused]] PyObject* executable,
+    [[maybe_unused]] std::optional<destructor> exec_dtor) {
+#if CINDER_LAZY_ROOT_FRAMES
+  Instruction* frame = env_->asm_interpreter_frame;
+  auto hidden = bbb.allocateBlock();
+  auto revealed = bbb.allocateBlock();
+  auto done = bbb.allocateBlock();
+
+  emitAnnotation(bbb.curBlock(), "Unlink hidden root frame");
+  Instruction* owner = bbb.appendInstr(
+      OutVReg{DataType::k8bit},
+      Opcode::kLoad,
+      Ind{frame, static_cast<int32_t>(offsetof(_PyInterpreterFrame, owner))});
+  // A revealed frame is owned by the thread.
+  static_assert(FRAME_OWNED_BY_THREAD == 0);
+  static_assert(FRAME_OWNED_BY_INTERPRETER & 1);
+  bbb.appendBranch(Opcode::kBranchBitNotSet, revealed, owner, Imm{0});
+
+  bbb.appendBlock(hidden);
+  CurrentFrameAccessor cfa = makeCurrentFrameAccessor(bbb);
+  cfa.store(bbb.appendInstr(
+      OutVReg{},
+      Opcode::kLoad,
+      Ind{frame,
+          static_cast<int32_t>(offsetof(_PyInterpreterFrame, previous))}));
+  bbb.appendBranch(Opcode::kBranch, done);
+
+  bbb.switchBlock(revealed);
+  if (getConfig().mem.multiple_code_sections) {
+    revealed->setSection(codegen::CodeSection::kCold);
+  }
+  emitAnnotation(revealed, "Unlink revealed root frame");
+  emitInlineUnlinkFastFrame(
+      bbb,
+      false,
+      env_->asm_func,
+      executable,
+      func_->executable_is_immortal,
+      exec_dtor,
+      frame);
+  bbb.appendBranch(Opcode::kBranch, done);
+
+  bbb.switchBlock(done);
+#else
+  JIT_ABORT("Hidden root frames are not supported on this build");
+#endif
 }
 
 _Py_CODEUNIT* LIRGenerator::rootInstrPtr(const hir::Instr& instr) const {

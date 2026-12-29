@@ -109,6 +109,60 @@ def calls_len(a: list[int]) -> int:
     return len(a)
 
 
+def makes_closure(a: int) -> Callable[[], int]:
+    def inner() -> int:
+        return a
+
+    return inner
+
+
+def raiser(x: int) -> int:
+    raise ValueError(x)
+
+
+# Callees are passed as default arguments so that they aren't inlined.
+def calls_int_raiser(x: int, f: Callable[[int], int] = raiser) -> int:
+    y = x + 1
+    return f(y) + 1
+
+
+def call_then_read_unbound(arg: list[int]) -> object:
+    len(arg)
+    value: object
+    # pyre-ignore[61]: Deliberately unbound, so reading it deopts.
+    return value  # noqa: F821
+
+
+def own_and_caller_codes() -> tuple[types.CodeType, types.CodeType]:
+    frame = sys._getframe(0)
+    caller = frame.f_back
+    assert caller is not None
+    return frame.f_code, caller.f_code
+
+
+def calls_own_and_caller_codes(
+    f: Callable[[], tuple[types.CodeType, types.CodeType]] = own_and_caller_codes,
+) -> tuple[types.CodeType, types.CodeType]:
+    return f()
+
+
+def spin_calls(n: int) -> int:
+    i = 0
+    acc = 0
+    while i < n:
+        acc = (acc + max(i, 0)) & 0x7F
+        i += 1
+    return acc
+
+
+_CALLBACK: list[Callable[[], None]] = []
+
+
+def calls_callback(n: int) -> int:
+    _CALLBACK[0]()
+    return n + 1
+
+
 def caller_name(frame: types.FrameType) -> str:
     caller = frame.f_back
     assert caller is not None
@@ -305,10 +359,16 @@ class LazyRootFrameTest(unittest.TestCase):
         self.assertEqual(identity(1, 2), 2)
 
     @with_no_frames
-    def test_function_with_call_keeps_frame(self) -> None:
+    def test_function_with_call_hides_frame(self) -> None:
         self.compile(calls_len)
-        self.assertEqual(_get_frame_mode(calls_len), "framed")
+        self.assertEqual(_get_frame_mode(calls_len), "hidden_root")
         self.assertEqual(calls_len([1, 2]), 2)
+
+    @with_no_frames
+    def test_function_with_cells_keeps_frame(self) -> None:
+        self.compile(makes_closure)
+        self.assertEqual(_get_frame_mode(makes_closure), "framed")
+        self.assertEqual(makes_closure(3)(), 3)
 
     def call_and_catch(self, call: Callable[[], object]) -> types.FrameType:
         try:
@@ -432,9 +492,9 @@ class UnlinkedRootFrameTest(unittest.TestCase):
         )
 
     @with_no_frames
-    def test_callee_sees_function_frame_without_option(self) -> None:
+    def test_callee_sees_hidden_frame_without_unlinked_option(self) -> None:
         self.compile(calls_reporter)
-        self.assertEqual(_get_frame_mode(calls_reporter), "framed")
+        self.assertEqual(_get_frame_mode(calls_reporter), "hidden_root")
         self.assertEqual(calls_reporter(reports_caller), "calls_reporter")
 
     @with_unlinked_frames
@@ -875,6 +935,165 @@ class LazyRootPeriodicTasksTest(unittest.TestCase):
         assert caller is not None
         self.assertIs(caller.f_code, calls_inlined.__code__)
         self.assertEqual(caller_name(caller), "test_deopt_through_inlined_frame")
+
+
+@skip_unless_jit("Tests JIT frame management")
+@passUnless(LAZY_ROOT_SUPPORTED, "Lazy root frames are not supported here")
+class HiddenRootFrameTest(unittest.TestCase):
+    """Functions that can run arbitrary code link their root frame hidden."""
+
+    def compile(self, func: Callable[..., object]) -> None:
+        self.assertTrue(force_compile(func))
+        self.assertEqual(_get_frame_mode(func), "hidden_root")
+
+    def tearDown(self) -> None:
+        _CALLBACK.clear()
+
+    @with_no_frames
+    def test_getframe_reveals_hidden_frames(self) -> None:
+        # sys._getframe() reveals hidden frames, including the frame of a
+        # hidden function that calls it directly.
+        self.compile(own_and_caller_codes)
+        self.compile(calls_own_and_caller_codes)
+        self.assertEqual(
+            calls_own_and_caller_codes(),
+            (own_and_caller_codes.__code__, calls_own_and_caller_codes.__code__),
+        )
+
+    @with_no_frames
+    def test_exception_through_hidden_frame(self) -> None:
+        self.compile(calls_int_raiser)
+        try:
+            calls_int_raiser(1)
+        except ValueError as exc:
+            frame = innermost_frame(exc)
+            tb = exc.__traceback__
+        else:
+            self.fail("expected ValueError")
+        codes = []
+        lines = []
+        while tb is not None:
+            codes.append(tb.tb_frame.f_code)
+            lines.append(tb.tb_lineno)
+            tb = tb.tb_next
+        self.assertEqual(
+            codes[-2:], [calls_int_raiser.__code__, raiser.__code__], codes
+        )
+        # The `return` line, after the def and the assignment.
+        self.assertEqual(lines[-2], calls_int_raiser.__code__.co_firstlineno + 2)
+        # The raising frame was cleared while calls_int_raiser was still hidden,
+        # so CPython linked its f_back past calls_int_raiser.
+        self.assertEqual(caller_name(frame), "test_exception_through_hidden_frame")
+
+    @with_no_frames
+    def test_deopt_after_call(self) -> None:
+        self.compile(call_then_read_unbound)
+        try:
+            call_then_read_unbound([1])
+        except UnboundLocalError as exc:
+            frame = innermost_frame(exc)
+        else:
+            self.fail("expected UnboundLocalError")
+        self.assertIs(frame.f_code, call_then_read_unbound.__code__)
+        self.assertEqual(frame.f_locals, {"arg": [1]})
+        self.assertEqual(caller_name(frame), "test_deopt_after_call")
+
+    @with_no_frames
+    def test_frame_object_outlives_call(self) -> None:
+        # A callee reveals the frame by asking for it through the traceback of
+        # an exception it catches, keeps the frame object, and the hidden
+        # function then returns normally.
+        self.compile(calls_callback)
+        kept: list[types.FrameType] = []
+
+        def callback() -> None:
+            try:
+                raise KeyError
+            except KeyError:
+                frame = sys._getframe(1)
+                while frame is not None and frame.f_code is not calls_callback.__code__:
+                    frame = frame.f_back
+                if frame is not None:
+                    kept.append(frame)
+
+        _CALLBACK.append(callback)
+        self.assertEqual(calls_callback(1), 2)
+        for frame in kept:
+            self.assertIs(frame.f_code, calls_callback.__code__)
+
+    @with_no_frames
+    def test_forced_deopt_from_callee(self) -> None:
+        self.compile(calls_callback)
+        _CALLBACK.append(lambda: cinderx.jit.disable(deopt_all=True))
+        self.assertEqual(calls_callback(1), 2)
+        self.assertEqual(calls_callback(2), 3)
+
+    @with_no_frames
+    def test_compilation_retired_while_running(self) -> None:
+        # The callee retires the hidden function's compiled code, and a full
+        # collection frees retired code that no frame is running. The hidden
+        # function then returns through its code.
+        self.compile(calls_callback)
+
+        def callback() -> None:
+            self.assertTrue(cinderx.jit.force_uncompile(calls_callback))
+            gc.collect()
+
+        _CALLBACK.append(callback)
+        self.assertEqual(calls_callback(1), 2)
+        _CALLBACK.clear()
+        _CALLBACK.append(lambda: None)
+        self.assertEqual(calls_callback(2), 3)
+
+    def run_spin_calls(
+        self, handler: Callable[[int, types.FrameType | None], None]
+    ) -> int:
+        spin_calls(1000)
+        self.compile(spin_calls)
+        old = signal.signal(signal.SIGALRM, handler)
+        signal.setitimer(signal.ITIMER_REAL, 0.001, 0.001)
+        try:
+            return spin_calls(LazyRootPeriodicTasksTest.ITERATIONS)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+
+    @with_no_frames
+    def test_signal_handler_sees_hidden_frame(self) -> None:
+        callers: list[types.CodeType] = []
+        kept: list[types.FrameType] = []
+
+        def handler(signum: int, frame: types.FrameType | None) -> None:
+            assert frame is not None
+            callers.append(frame.f_code)
+            if len(kept) < 3:
+                kept.append(frame)
+
+        result = self.run_spin_calls(handler)
+        self.assertEqual(result, spin_reference(LazyRootPeriodicTasksTest.ITERATIONS))
+        self.assertIn(spin_calls.__code__, callers)
+        for frame in kept:
+            self.assertIsNotNone(frame.f_lineno)
+
+    @with_no_frames
+    def test_exception_from_signal_handler(self) -> None:
+        class Stop(Exception):
+            pass
+
+        def handler(signum: int, frame: types.FrameType | None) -> None:
+            raise Stop
+
+        tb: types.TracebackType | None = None
+        try:
+            self.run_spin_calls(handler)
+        except Stop as exc:
+            tb = exc.__traceback__
+        self.assertIsNotNone(tb, "expected Stop")
+        codes = []
+        while tb is not None:
+            codes.append(tb.tb_frame.f_code)
+            tb = tb.tb_next
+        self.assertIn(spin_calls.__code__, codes)
 
 
 def _stack_codes() -> list[types.CodeType]:

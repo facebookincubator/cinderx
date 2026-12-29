@@ -41,6 +41,7 @@
 #include "cinderx/Jit/lir/target_select.h"
 #include "cinderx/Jit/lir/verify.h"
 #include "cinderx/Jit/perf_jitdump.h"
+#include "cinderx/Jit/root_frame.h"
 #include "cinderx/Jit/threaded_compile.h"
 #include "cinderx/UpstreamBorrow/borrowed.h"
 
@@ -446,6 +447,15 @@ DeoptFrames acquireDeoptFrames(
   const uintptr_t frame_base = deoptFrameBase(regs, code_runtime);
   if (code_runtime->code()->co_flags & kCoFlagsAnyGenerator) {
     frame = linkUnstartedGeneratorFrame(tstate, frame_base, frame);
+  }
+
+  if (code_runtime->frameMode() == FrameMode::kHiddenRoot) {
+    // The root frame is always linked. Reveal it if nothing else has, and
+    // continue as for any linked frame.
+    auto root = reinterpret_cast<_PyInterpreterFrame*>(
+        frame_base + frameOffset(deopt_meta, 0));
+    JIT_DCHECK(frame == root, "Hidden root frame isn't the current frame");
+    revealFrame(tstate, root);
   }
 
   if (code_runtime->frameMode() == FrameMode::kLazyRoot &&

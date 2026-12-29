@@ -46,6 +46,7 @@
 #include "cinderx/Jit/jit_time_log.h"
 #include "cinderx/Jit/nested_compile.h"
 #include "cinderx/Jit/perf_jitdump.h"
+#include "cinderx/Jit/root_frame.h"
 #include "cinderx/Jit/threaded_compile.h"
 #include "cinderx/Jit/threaded_compile_queue.h"
 #include "cinderx/UpstreamBorrow/borrowed.h"
@@ -2251,6 +2252,24 @@ PyObject* callInstrumentedSysFunction(
   return result.release();
 }
 
+// sys._getframe(0) returns the current frame without skipping incomplete
+// frames, which a hidden frame is when the hidden function calls it directly.
+// Reveal hidden frames first, which also lets callers see hidden functions.
+PyObject* callRevealingSysFunction(
+    PyObject* original,
+    PyObject* const* args,
+    Py_ssize_t nargs) {
+  revealFrames(PyThreadState_Get());
+  return PyObject_Vectorcall(original, args, nargs, nullptr);
+}
+
+PyMethodDef revealing_sys_getframe_def = {
+    "_getframe",
+    reinterpret_cast<PyCFunction>(
+        reinterpret_cast<void (*)(void)>(callRevealingSysFunction)),
+    METH_FASTCALL,
+    nullptr};
+
 Ref<> makeInstrumentedSysFunction(PyMethodDef& def, BorrowedRef<> original) {
   Ref<> module = Ref<>::steal(PyObject_GetAttrString(original, "__module__"));
   if (module == nullptr) {
@@ -3704,6 +3723,8 @@ PyObject* get_frame_mode(PyObject* /* self */, PyObject* arg) {
       return PyUnicode_FromString("framed");
     case FrameMode::kLazyRoot:
       return PyUnicode_FromString("lazy_root");
+    case FrameMode::kHiddenRoot:
+      return PyUnicode_FromString("hidden_root");
   }
   Py_RETURN_NONE;
 }
@@ -3872,8 +3893,7 @@ void patchSysMonitoringFunctions(ModuleState& mod_state) {
   }
 }
 
-// Replace sys._getframe with getframeSkippingIncomplete().
-void patchSysGetframe() {
+void patchSysGetframe(PyMethodDef& def) {
   Ref<> sys = Ref<>::steal(PyImport_ImportModule("sys"));
   if (sys == nullptr) {
     PyErr_Clear();
@@ -3884,8 +3904,7 @@ void patchSysGetframe() {
     PyErr_Clear();
     return;
   }
-  Ref<> patched =
-      makeInstrumentedSysFunction(getframe_skipping_incomplete_def, original);
+  Ref<> patched = makeInstrumentedSysFunction(def, original);
   if (patched == nullptr ||
       PyObject_SetAttrString(sys, "_getframe", patched) < 0) {
     JIT_LOG("Failed to patch sys._getframe");
@@ -5335,7 +5354,9 @@ int initialize(BorrowedRef<> cinderx_module) {
     patchSysSetProfileAndSetTrace(*mod_state);
   }
   if (getConfig().unlinked_frames) {
-    patchSysGetframe();
+    patchSysGetframe(getframe_skipping_incomplete_def);
+  } else if (CINDER_LAZY_ROOT_FRAMES && getConfig().no_frames) {
+    patchSysGetframe(revealing_sys_getframe_def);
   }
 
   // Set up perf event writers.

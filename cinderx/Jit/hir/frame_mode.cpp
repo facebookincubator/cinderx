@@ -71,9 +71,7 @@ std::optional<std::string> instrBlocker(
   return std::nullopt;
 }
 
-std::optional<std::string> rootFrameBlocker(
-    const Function& func,
-    bool allow_arbitrary_execution) {
+std::optional<std::string> codeBlocker(const Function& func, bool allow_cells) {
   if (func.code == nullptr) {
     return "no code object";
   }
@@ -83,9 +81,38 @@ std::optional<std::string> rootFrameBlocker(
   // Compiled code keeps cells in registers. A frame that may stay unlinked
   // only gets its free variables while pending work runs with it linked, and
   // deopt builds them from metadata.
-  if (!allow_arbitrary_execution &&
+  if (!allow_cells &&
       (numCellvars(func.code) > 0 || numFreevars(func.code) > 0)) {
     return "cell and free variables live in the frame";
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> hiddenInstrBlocker(const Instr& instr) {
+  switch (instr.opcode()) {
+    case Opcode::kBeginInlinedFunction:
+      if (!static_cast<const BeginInlinedFunction&>(instr).lazyFrames()) {
+        return "an inlined function needs its frame linked";
+      }
+      return std::nullopt;
+    case Opcode::kEndInlinedFunction:
+      if (!static_cast<const EndInlinedFunction&>(instr).lazyFrames()) {
+        return "an inlined function needs its frame linked";
+      }
+      return std::nullopt;
+    case Opcode::kImportName:
+    case Opcode::kEagerImportName:
+      return "imports read globals from the current frame";
+    default:
+      return std::nullopt;
+  }
+}
+
+std::optional<std::string> rootFrameBlocker(
+    const Function& func,
+    bool allow_arbitrary_execution) {
+  if (auto blocker = codeBlocker(func, allow_arbitrary_execution)) {
+    return blocker;
   }
   for (const auto& block : func.cfg.blocks) {
     for (const auto& instr : block) {
@@ -149,19 +176,44 @@ std::optional<std::string> unlinkedRootFrameBlocker(const Function& func) {
   return blocker;
 }
 
+std::optional<std::string> hiddenRootFrameBlocker(const Function& func) {
+  if (auto blocker = codeBlocker(func, /*allow_cells=*/false)) {
+    return blocker;
+  }
+  if (getConfig().recompile_threshold != 0) {
+    return "recompile checks find their compilation through the current frame";
+  }
+  for (const auto& block : func.cfg.blocks) {
+    for (const auto& instr : block) {
+      if (auto blocker = hiddenInstrBlocker(instr)) {
+        return blocker;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 FrameMode selectFrameMode(const Function& func) {
   const auto& config = getConfig();
   if (!kLazyRootFramesSupported ||
       !(config.no_frames || config.unlinked_frames)) {
     return FrameMode::kFramed;
   }
-  auto blocker = config.unlinked_frames ? unlinkedRootFrameBlocker(func)
-                                        : lazyRootFrameBlocker(func);
-  if (blocker) {
+  if (config.unlinked_frames) {
+    if (auto blocker = unlinkedRootFrameBlocker(func)) {
+      JIT_DLOG("{} keeps its root frame: {}", func.fullname, *blocker);
+      return FrameMode::kFramed;
+    }
+    return FrameMode::kLazyRoot;
+  }
+  if (!lazyRootFrameBlocker(func)) {
+    return FrameMode::kLazyRoot;
+  }
+  if (auto blocker = hiddenRootFrameBlocker(func)) {
     JIT_DLOG("{} keeps its root frame: {}", func.fullname, *blocker);
     return FrameMode::kFramed;
   }
-  return FrameMode::kLazyRoot;
+  return FrameMode::kHiddenRoot;
 }
 
 } // namespace cinderx::jit::hir
