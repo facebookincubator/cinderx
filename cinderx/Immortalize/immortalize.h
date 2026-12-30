@@ -15,7 +15,15 @@ namespace cinderx {
 #if defined(Py_IMMORTAL_INSTANCES)
 #define IMMORTALIZE(OBJ) Py_SET_IMMORTAL(OBJ)
 #elif PY_VERSION_HEX >= 0x030E0000
-#define IMMORTALIZE(OBJ) Py_SET_REFCNT((OBJ), _Py_IMMORTAL_INITIAL_REFCNT)
+inline void set_immortal(PyObject* obj) {
+  Py_SET_REFCNT(obj, _Py_IMMORTAL_INITIAL_REFCNT);
+  // free threading builds don't use the immortal flag, and checking we're in a
+  // 64 bit build
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+  obj->ob_flags |= _Py_IMMORTAL_FLAGS;
+#endif
+}
+#define IMMORTALIZE(OBJ) ::cinderx::set_immortal(OBJ)
 #else
 #define IMMORTALIZE(OBJ) Py_SET_REFCNT((OBJ), _Py_IMMORTAL_REFCNT)
 #endif
