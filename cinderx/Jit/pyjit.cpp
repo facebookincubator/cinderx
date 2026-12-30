@@ -38,6 +38,7 @@
 #include "cinderx/Jit/gdb_support.h"
 #include "cinderx/Jit/generators_rt.h"
 #include "cinderx/Jit/hir/annotation_index.h"
+#include "cinderx/Jit/hir/frame_mode.h"
 #include "cinderx/Jit/hir/preload.h"
 #include "cinderx/Jit/inline_cache.h"
 #include "cinderx/Jit/jit_flag_processor.h"
@@ -3893,23 +3894,26 @@ void patchSysMonitoringFunctions(ModuleState& mod_state) {
   }
 }
 
-void patchSysGetframe(PyMethodDef& def) {
+// Replace sys._getframe with `def`. Returns whether it was replaced.
+bool patchSysGetframe(PyMethodDef& def) {
   Ref<> sys = Ref<>::steal(PyImport_ImportModule("sys"));
   if (sys == nullptr) {
     PyErr_Clear();
-    return;
+    return false;
   }
   Ref<> original = Ref<>::steal(PyObject_GetAttrString(sys, "_getframe"));
   if (original == nullptr) {
     PyErr_Clear();
-    return;
+    return false;
   }
   Ref<> patched = makeInstrumentedSysFunction(def, original);
   if (patched == nullptr ||
       PyObject_SetAttrString(sys, "_getframe", patched) < 0) {
     JIT_LOG("Failed to patch sys._getframe");
     PyErr_Clear();
+    return false;
   }
+  return true;
 }
 
 // Patch sys.setprofile and sys.settrace to intercept profiler/debugger
@@ -5356,7 +5360,8 @@ int initialize(BorrowedRef<> cinderx_module) {
   if (getConfig().unlinked_frames) {
     patchSysGetframe(getframe_skipping_incomplete_def);
   } else if (CINDER_LAZY_ROOT_FRAMES && getConfig().no_frames) {
-    patchSysGetframe(revealing_sys_getframe_def);
+    hir::setGetframeRevealsHiddenFrames(
+        patchSysGetframe(revealing_sys_getframe_def));
   }
 
   // Set up perf event writers.

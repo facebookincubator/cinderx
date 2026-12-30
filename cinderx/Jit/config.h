@@ -214,8 +214,11 @@ enum class FrameMode : uint8_t {
   kLazyRoot,
   // The root frame is linked as a hidden frame (see isHiddenJitFrame()):
   // CPython skips it when it walks the frame chain, but CinderX finds it
-  // there. Deopt, forced deopt, and pending work reveal it as an ordinary
-  // lightweight frame first. Used for functions that can run arbitrary code.
+  // there. Deopt, forced deopt, pending work, and sys._getframe reveal it as
+  // an ordinary lightweight frame first. Pending work only does so when it
+  // runs in the function's own body: a signal handler that runs inside a C
+  // function it calls, such as time.sleep(), gets the function's caller as its
+  // frame. Used for functions that can run arbitrary code.
   kHiddenRoot,
 };
 

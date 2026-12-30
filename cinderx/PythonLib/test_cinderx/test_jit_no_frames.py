@@ -7,6 +7,7 @@ import signal
 import sys
 import sysconfig
 import threading
+import time
 import types
 import unittest
 import weakref
@@ -129,8 +130,14 @@ def calls_int_raiser(x: int, f: Callable[[int], int] = raiser) -> int:
 def call_then_read_unbound(arg: list[int]) -> object:
     len(arg)
     value: object
-    # pyre-ignore[61]: Deliberately unbound, so reading it deopts.
+    # Deliberately unbound, so reading it deopts.
+    # pyrefly: ignore[unbound-name]
     return value  # noqa: F821
+
+
+def sleeps(seconds: float) -> int:
+    time.sleep(seconds)
+    return 1
 
 
 def own_and_caller_codes() -> tuple[types.CodeType, types.CodeType]:
@@ -1074,6 +1081,32 @@ class HiddenRootFrameTest(unittest.TestCase):
         self.assertIn(spin_calls.__code__, callers)
         for frame in kept:
             self.assertIsNotNone(frame.f_lineno)
+
+    @with_no_frames
+    def test_signal_handler_in_c_call(self) -> None:
+        # Pending work that runs inside a C function called by the hidden
+        # function doesn't reveal its frame, so the handler gets the hidden
+        # function's caller as its frame. sys._getframe() reveals it.
+        self.compile(sleeps)
+        frames: list[types.CodeType] = []
+        callers: list[types.CodeType] = []
+
+        def handler(signum: int, frame: types.FrameType | None) -> None:
+            assert frame is not None
+            frames.append(frame.f_code)
+            callers.append(sys._getframe(1).f_code)
+
+        old = signal.signal(signal.SIGALRM, handler)
+        signal.setitimer(signal.ITIMER_REAL, 0.01)
+        try:
+            self.assertEqual(sleeps(0.2), 1)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+        self.assertEqual(
+            [code.co_name for code in frames], ["test_signal_handler_in_c_call"]
+        )
+        self.assertEqual(callers, [sleeps.__code__])
 
     @with_no_frames
     def test_exception_from_signal_handler(self) -> None:

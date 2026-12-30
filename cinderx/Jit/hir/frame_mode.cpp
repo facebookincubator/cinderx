@@ -88,6 +88,8 @@ std::optional<std::string> codeBlocker(const Function& func, bool allow_cells) {
   return std::nullopt;
 }
 
+bool getframe_reveals_hidden_frames = false;
+
 std::optional<std::string> hiddenInstrBlocker(const Instr& instr) {
   switch (instr.opcode()) {
     case Opcode::kBeginInlinedFunction:
@@ -193,6 +195,10 @@ std::optional<std::string> hiddenRootFrameBlocker(const Function& func) {
   return std::nullopt;
 }
 
+void setGetframeRevealsHiddenFrames(bool reveals) {
+  getframe_reveals_hidden_frames = reveals;
+}
+
 FrameMode selectFrameMode(const Function& func) {
   const auto& config = getConfig();
   if (!kLazyRootFramesSupported ||
@@ -208,6 +214,12 @@ FrameMode selectFrameMode(const Function& func) {
   }
   if (!lazyRootFrameBlocker(func)) {
     return FrameMode::kLazyRoot;
+  }
+  if (!getframe_reveals_hidden_frames) {
+    JIT_DLOG(
+        "{} keeps its root frame: sys._getframe doesn't reveal hidden frames",
+        func.fullname);
+    return FrameMode::kFramed;
   }
   if (auto blocker = hiddenRootFrameBlocker(func)) {
     JIT_DLOG("{} keeps its root frame: {}", func.fullname, *blocker);

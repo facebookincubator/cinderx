@@ -55,6 +55,11 @@ std::optional<std::string> unlinkedRootFrameBlocker(const Function& func);
 // module, sees the caller's frame.
 std::optional<std::string> unlinkedInstrBlocker(const Instr& instr);
 
+// Record whether sys._getframe reveals hidden frames. Calling the original
+// directly from a function with a hidden root frame would hand CPython that
+// frame, so selectFrameMode() uses FrameMode::kHiddenRoot only if it does.
+void setGetframeRevealsHiddenFrames(bool reveals);
+
 // Choose the frame mode to compile `func` with from the JIT config and
 // the applicable frame blockers.
 FrameMode selectFrameMode(const Function& func);
