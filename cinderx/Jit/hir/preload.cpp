@@ -803,6 +803,19 @@ bool Preloader::preload(
   BorrowedRef<> executable = code_.getObj();
 #endif
   executable_immortal_ = executable != nullptr && _Py_IsImmortal(executable);
+#ifdef Py_GIL_DISABLED
+  // On free-threaded builds code objects use deferred reference counting, and
+  // the interpreter stores them in f_executable as deferred-tagged stackrefs,
+  // so calling a function never writes to the (shared) code object's
+  // refcount. Do the same for JIT frames: LIRGenerator stores the tagged
+  // pointer and no incref/decref is emitted. (Generators keep their frame in
+  // the generator object, so they are left alone.)
+  if (!executable_immortal_ && executable != nullptr &&
+      !(code_->co_flags & kCoFlagsAnyGenerator) &&
+      _PyObject_HasDeferredRefcount(executable)) {
+    executable_immortal_ = true;
+  }
+#endif
 
   bool is_static = code_->co_flags & CI_CO_STATICALLY_COMPILED;
   if (is_static && !preloadStatic()) {
