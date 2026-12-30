@@ -1,6 +1,7 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
 import contextlib
+import functools
 import gc
 import platform
 import signal
@@ -1051,6 +1052,26 @@ class HiddenRootFrameTest(unittest.TestCase):
         _CALLBACK.clear()
         _CALLBACK.append(lambda: None)
         self.assertEqual(calls_callback(2), 3)
+
+    @functools.partial(
+        run_in_fresh_process,
+        additional_env={
+            "CINDERX_JIT_NO_FRAMES": "1",
+            "CINDERX_JIT_RECOMPILE_THRESHOLD": "10",
+        },
+    )
+    def test_recompile_from_hidden_frame(self) -> None:
+        # The recompile check in the prologue finds the compilation through
+        # the hidden frame, and schedules a background recompile.
+        self.compile(calls_len)
+        compiled = cinderx.jit.get_compiled_function(calls_len)
+        deadline = time.monotonic() + 30
+        while cinderx.jit.get_compiled_function(calls_len) is compiled:
+            self.assertEqual(calls_len([1, 2]), 2)
+            self.assertLess(time.monotonic(), deadline, "never recompiled")
+            time.sleep(0.01)
+        self.assertEqual(_get_frame_mode(calls_len), "hidden_root")
+        self.assertEqual(calls_len([1, 2, 3]), 3)
 
     def run_spin_calls(
         self, handler: Callable[[int, types.FrameType | None], None]

@@ -182,9 +182,6 @@ std::optional<std::string> hiddenRootFrameBlocker(const Function& func) {
   if (auto blocker = codeBlocker(func, /*allow_cells=*/false)) {
     return blocker;
   }
-  if (getConfig().recompile_threshold != 0) {
-    return "recompile checks find their compilation through the current frame";
-  }
   for (const auto& block : func.cfg.blocks) {
     for (const auto& instr : block) {
       if (auto blocker = hiddenInstrBlocker(instr)) {
