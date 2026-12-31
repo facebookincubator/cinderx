@@ -403,6 +403,11 @@ class MultiWorkerCinderRegrtest:
             for field in dataclasses.fields(libregrtest_runtests.RunTests)
         ):
             extra_opts["peak_memory_usage"] = False
+        if any(
+            field.name == "tmp_dir"
+            for field in dataclasses.fields(libregrtest_runtests.RunTests)
+        ):
+            extra_opts["tmp_dir"] = None
 
         self._runtests_config = libregrtest_runtests.RunTests(
             tests=tuple(tests),
